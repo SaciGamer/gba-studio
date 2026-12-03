@@ -21,6 +21,7 @@ const sceneId = 'd47b02c6-4fb3-4cc3-b8ea-f5b36348440a';
 const objectId = 'e5a5d338-5362-47fb-bac1-04892e10d3c6';
 const bundle = await build({ stdin: { resolveDir: path.resolve('src/renderer/frontend/src'), loader: 'ts', contents: `
 import { isModalOpen } from './utils/isModalOpen';
+import { isTextEditingTarget } from './utils/isTextEditingTarget';
 let cleanup=()=>{};
 window.mountKeyboard=(type)=>{
  cleanup();
@@ -44,6 +45,12 @@ try {
   for (const type of ['actor', 'trigger']) {
     await page.evaluate(type => window.mountKeyboard(type), type);
     await page.locator('#canvas-focus').focus();
+    for (const key of ['1', '2', '3', '4', '5']) {
+      await page.keyboard.press(key);
+      const selection = await page.evaluate(() => window.currentSelection());
+      assert.equal(selection.utils.tileEditLayerId, 4, 'Layer shortcuts must preserve the object editing layer');
+      assert.equal(selection.utils.activeSceneObject.type, type);
+    }
     await page.keyboard.press('Escape');
     const { utils, scene } = await page.evaluate(() => window.currentSelection());
     assert.equal(utils.activeSceneObject, null);
@@ -54,8 +61,15 @@ try {
     assert.equal(utils.tileEditLayerId, 4);
     assert.deepEqual(utils.selectedSceneIds, [sceneId]);
     await page.keyboard.press('Escape');
-    assert.equal((await page.evaluate(() => window.currentSelection())).scene.id, sceneId);
+    const exited = await page.evaluate(() => window.currentSelection());
+    assert.equal(exited.scene.id, sceneId);
+    assert.equal(exited.utils.tileEditSceneId, null, 'Second Escape exits scene editing');
+    assert.equal(exited.utils.tileEditLayerId, null);
   }
+  await page.evaluate(() => window.mountKeyboard('actor'));
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  assert.equal((await page.evaluate(() => window.currentSelection())).utils.tileEditSceneId, null, 'Escape exits when no object remains selected');
   await page.evaluate(() => window.mountKeyboard('actor'));
   await page.locator('#field').focus();
   await page.keyboard.press('Escape');
@@ -70,5 +84,5 @@ try {
   assert.equal((await page.evaluate(() => window.currentSelection())).utils.activeSceneObject.type, 'actor');
   await page.keyboard.press('Escape');
   assert.equal((await page.evaluate(() => window.currentSelection())).utils.activeSceneObject, null);
-  console.log('Escape deselects actors and triggers, keeps scene/edit layer selected, and respects field editing, modal dialogs and handled keys.');
+  console.log('Escape deselects actors/triggers first, then exits editing while retaining the scene and respecting fields, modals and handled keys.');
 } finally { await browser.close(); }

@@ -1,4 +1,4 @@
-import { ReactNode, useState, createContext, Dispatch, SetStateAction, useRef } from "react";
+import { ReactNode, useState, createContext, Dispatch, SetStateAction, useRef, useCallback, useContext, useMemo } from "react";
 import { ISceneSettings } from "./contexts/interfaces/ISceneElement";
 import { IBackgroundSettings } from "./contexts/interfaces/IBackgroundElement";
 import { IProjectSettings } from "./contexts/interfaces/IProjectElement";
@@ -11,18 +11,60 @@ import { IScriptsSettings } from './contexts/interfaces/IScriptElement';
 import { IPalettesSettings } from './contexts/interfaces/IPalettesElement';
 import { createEmptyPrefabs, IPrefabsSettings } from './contexts/interfaces/IPrefabElement';
 
-// Criar os providers com nomes personalizados
-export const { Context: SettingsUtilsContext, Provider: SettingsUtilsProvider } = createProvider<ISettingUtils>(
+type GameElementSettingUtils = Pick<ISettingUtils,
+    'activeButton' | 'activeSubButton' | 'autoTileSlotHover' | 'collisionBrushSize' | 'collisionSide' |
+    'localImagePath' | 'localImagePathHD' | 'pendingPrefabPlacement' | 'projectPathFile' | 'selectedAutoTileSlot' |
+    'showTileLayerGhost' | 'tileEditLayerId' | 'tileEditSceneId' | 'tileFlipHorizontal' | 'tileFlipVertical' | 'tileSourceHover'>;
+
+export const GameElementSettingsUtilsContext = createContext<GameElementSettingUtils | undefined>(undefined);
+
+const settingsUtilsProvider = createProvider<ISettingUtils>(
     {} as ISettingUtils,
     { valueName: "settingUtils", setValueName: "setSettingUtils", ignoredFields: ["_saved"] }
 );
+export const SettingsUtilsContext = settingsUtilsProvider.Context;
+export const SettingsUtilsSetterContext = settingsUtilsProvider.SetterContext;
+const SettingsUtilsStateProvider = settingsUtilsProvider.Provider;
+export const SettingsUtilsProvider = ({ children }: { children: ReactNode }) => <SettingsUtilsStateProvider>
+    <GameElementSettingsUtilsProjection>{children}</GameElementSettingsUtilsProjection>
+</SettingsUtilsStateProvider>;
+
+function GameElementSettingsUtilsProjection({ children }: { children: ReactNode }) {
+    const context = useContext(SettingsUtilsContext);
+    if (!context) throw new Error('GameElementSettingsUtilsProjection requires SettingsUtilsProvider');
+    const settingUtils = context.settingUtils;
+    const projected = useMemo<GameElementSettingUtils>(() => ({
+        activeButton: settingUtils.activeButton,
+        activeSubButton: settingUtils.activeSubButton,
+        autoTileSlotHover: settingUtils.autoTileSlotHover,
+        collisionBrushSize: settingUtils.collisionBrushSize,
+        collisionSide: settingUtils.collisionSide,
+        localImagePath: settingUtils.localImagePath,
+        localImagePathHD: settingUtils.localImagePathHD,
+        pendingPrefabPlacement: settingUtils.pendingPrefabPlacement,
+        projectPathFile: settingUtils.projectPathFile,
+        selectedAutoTileSlot: settingUtils.selectedAutoTileSlot,
+        showTileLayerGhost: settingUtils.showTileLayerGhost,
+        tileEditLayerId: settingUtils.tileEditLayerId,
+        tileEditSceneId: settingUtils.tileEditSceneId,
+        tileFlipHorizontal: settingUtils.tileFlipHorizontal,
+        tileFlipVertical: settingUtils.tileFlipVertical,
+        tileSourceHover: settingUtils.tileSourceHover,
+    }), [settingUtils.activeButton, settingUtils.activeSubButton, settingUtils.autoTileSlotHover,
+        settingUtils.collisionBrushSize, settingUtils.collisionSide, settingUtils.localImagePath,
+        settingUtils.localImagePathHD, settingUtils.pendingPrefabPlacement, settingUtils.projectPathFile,
+        settingUtils.selectedAutoTileSlot, settingUtils.showTileLayerGhost, settingUtils.tileEditLayerId,
+        settingUtils.tileEditSceneId, settingUtils.tileFlipHorizontal, settingUtils.tileFlipVertical,
+        settingUtils.tileSourceHover]);
+    return <GameElementSettingsUtilsContext.Provider value={projected}>{children}</GameElementSettingsUtilsContext.Provider>;
+}
 
 export const { Context: ProjectContext, Provider: ProjectProvider } = createProvider<IProjectSettings | null>(
     null, 
     { valueName: "project", setValueName: "setProject",  ignoredFields: ["_saved"] }
 );
 
-export const { Context: SettingsContext, Provider: SettingsProvider } = createProvider<IMainSettings>(
+export const { Context: SettingsContext, SetterContext: SettingsSetterContext, Provider: SettingsProvider } = createProvider<IMainSettings>(
     {} as IMainSettings,
     { valueName: "settings", setValueName: "setSettings", ignoredFields: ["_saved"] }
 );
@@ -32,12 +74,12 @@ export const { Context: UserSettingsContext, Provider: UserSettingsProvider } = 
     { valueName: "userSettings", setValueName: "setUserSettings", ignoredFields: ["_saved"] }
 );
 
-export const { Context: SceneContext, Provider: SceneProvider } = createProvider<ISceneSettings[]>(
+export const { Context: SceneContext, SetterContext: SceneSetterContext, Provider: SceneProvider } = createProvider<ISceneSettings[]>(
     [], 
     { valueName: "scenes", setValueName: "setScenes", ignoredFields: ["_saved"] }
 );
 
-export const { Context: ElementContext, Provider: ElementProvider } = createProvider<any | null>(
+export const { Context: ElementContext, SetterContext: ElementSetterContext, Provider: ElementProvider } = createProvider<any | null>(
     null, 
     { valueName: "elementSelected", setValueName: "setElementSelected", ignoredFields: ["_saved"] }
 );
@@ -97,19 +139,20 @@ function createProvider<T>(
     };
 
     const Context = createContext<ContextType | undefined>(undefined);
+    const SetterContext = createContext<Dispatch<SetStateAction<T>> | undefined>(undefined);
 
     const Provider = ({ children }: { children: ReactNode }) => {
         const stateValueRef = useRef<T>(defaultValue); // Armazena o valor diretamente
         const [stateValue, setStateValue] = useState<T>(defaultValue); // Sincroniza com o Tick da UI
 
         // Função para atualizar tanto o estado quanto a ref
-        const updateValue = (newValue: T | ((prev: T) => T)) => {
+        const updateValue = useCallback((newValue: T | ((prev: T) => T)) => {
             // Updates can arrive several times between React renders (for
             // example during a drag), so always build from the latest value.
             const nextValue = newValue instanceof Function ? newValue(stateValueRef.current) : newValue;
             stateValueRef.current = nextValue; // Atualiza o valor na ref
             setStateValue(nextValue); // Atualiza o estado (se precisar refletir na UI)
-        };
+        }, []);
 
         // Gera os valores do contexto com os nomes personalizados
         const contextValue = {
@@ -119,8 +162,8 @@ function createProvider<T>(
             ignoredFields: customNames.ignoredFields || [],
         } as ContextType;
 
-        return <Context.Provider value={contextValue}>{children}</Context.Provider>;
+        return <Context.Provider value={contextValue}><SetterContext.Provider value={updateValue}>{children}</SetterContext.Provider></Context.Provider>;
     };
 
-    return { Context, Provider };
+    return { Context, SetterContext, Provider };
 }

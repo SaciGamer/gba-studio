@@ -1,3 +1,4 @@
+import { BuildCancelledError } from '../../services/BuildCancellation';
 import { spawn, type ChildProcess } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -75,7 +76,10 @@ const compileGBA = (options: CompileOptions | { cwd?: string }): Promise<Compile
     }
 
     // Helper to broadcast progress/errors to all renderer windows
-    const broadcast = (channel: string, payload: any) => sendMainWindowMessage(channel, payload);
+    const broadcast = (channel: string, payload: any) => {
+      if (compileOptions.managed && (channel === 'compile-error' || payload.status === 'finished' || compileOptions.cancellation?.cancelled)) return;
+      sendMainWindowMessage(channel, payload);
+    };
 
     // Notify renderer that compilation started
     broadcast('compile-progress', {
@@ -90,6 +94,21 @@ const compileGBA = (options: CompileOptions | { cwd?: string }): Promise<Compile
 
       // Build make arguments
       const makeArgs = buildMakeArgs(compileOptions);
+      // Make does not track command-line flags as dependencies of existing objects.
+      const configFile = path.join(compileOptions.buildDir, '.compile-config.json');
+      const config = JSON.stringify({ optimization: compileOptions.optimizationLevel || 'O2',
+        devkit: envForMake.DEVKITARM, butano: envForMake.BUTANO });
+      if (!fs.existsSync(configFile) || fs.readFileSync(configFile, 'utf8') !== config) {
+        const retireObjects = (directory: string) => {
+          for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+            const file = path.join(directory, entry.name);
+            if (entry.isDirectory()) retireObjects(file);
+            else if (/\.(o|d|gba|elf|map)$/i.test(file)) fs.rmSync(file, { force: true });
+          }
+        };
+        retireObjects(compileOptions.buildDir);
+        fs.writeFileSync(configFile, config);
+      }
 
       console.log('..: Executando: make', makeArgs.join(' '), 'em', compileOptions.buildDir);
       console.log('..: Ambiente:', {
@@ -102,12 +121,14 @@ const compileGBA = (options: CompileOptions | { cwd?: string }): Promise<Compile
       let fullStdout = '';
       let fullStderr = '';
 
+      compileOptions.cancellation?.check();
       const proc = spawn('make', makeArgs, {
         windowsHide: true,
         cwd: compileOptions.buildDir,
         env: envForMake,
         shell: true,
       });
+      compileOptions.cancellation?.track(proc);
       activeCompileProcess = proc;
       activeCompileCancelled = false;
       activeCompileDone = new Promise<void>((resolve) => {
@@ -134,11 +155,11 @@ const compileGBA = (options: CompileOptions | { cwd?: string }): Promise<Compile
       proc.on('error', (err) => {
         console.error('..: Erro ao executar make:', err);
         broadcast('compile-error', { message: String(err) });
-        reject(err);
+        // close follows error, including spawn failures.
       });
 
       proc.on('close', (code) => {
-        const wasCancelled = activeCompileCancelled;
+        const wasCancelled = activeCompileCancelled || compileOptions.cancellation?.cancelled;
         activeCompileProcess = null;
         resolveActiveCompileDone?.();
         resolveActiveCompileDone = null;
@@ -146,8 +167,7 @@ const compileGBA = (options: CompileOptions | { cwd?: string }): Promise<Compile
 
         if (wasCancelled) {
           const message = 'Compilação cancelada pelo usuário';
-          broadcast('compile-error', { message, cancelled: true });
-          reject(new Error(message));
+          reject(Object.assign(new Error(message), { name: 'BuildCancelledError' }));
           return;
         }
 

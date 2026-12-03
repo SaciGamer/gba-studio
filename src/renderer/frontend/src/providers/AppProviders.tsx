@@ -8,7 +8,7 @@ const composeProviders = (...providers: ComponentType<{ children: ReactNode }>[]
         providers.reduceRight((acc, Provider) => <Provider>{acc}</Provider>, children);
 }
 
-const AppProvider = composeProviders(
+const ProjectProviders = composeProviders(
     BuildStateProvider, // BuildStateProvider is placed early so UI can read building/running state
     SettingsUtilsProvider,
     UserSettingsProvider,
@@ -25,4 +25,8 @@ const AppProvider = composeProviders(
     HistoryProvider,
 );
 
-export default AppProvider; 
+/** Auxiliary windows do not load project resources, history or editor workers. */
+const AppProvider = ({ children, enabled = true }: { children: ReactNode; enabled?: boolean }) =>
+    enabled ? <ProjectProviders>{children}</ProjectProviders> : <>{children}</>;
+
+export default AppProvider;

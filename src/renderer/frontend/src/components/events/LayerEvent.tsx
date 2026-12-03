@@ -1,3 +1,4 @@
+import { useI18n } from '@/i18n/I18n';
 import { Dropdown, Flex, Form, Segmented, Select, Space, Switch, Tabs, Typography } from "antd";
 import StepInputNumber, { InputNumber } from '../StepInputNumber';
 import { IChangeBackgroundArgs, ILayerOptions, ILayerMovement, LayerMultiProps, MultiLayers } from "./interfaces/ILayer";
@@ -25,6 +26,7 @@ interface LayerEventProps {
 }
 
 export function ChangeLayerEvent({ event, onValueChange }: LayerEventProps) {
+  const { t } = useI18n();
 	const { elementSelected, backgrounds, settingUtils } = useAppContexts();
 	const args = event?.args as IChangeBackgroundArgs;
 	const isHDScene = elementSelected?.sceneType === ETypeScene.LOGO || elementSelected?.sceneType === ETypeScene.POINTNCLICK;
@@ -38,21 +40,21 @@ export function ChangeLayerEvent({ event, onValueChange }: LayerEventProps) {
 	}, [args, event?.id, layerId, onValueChange, selectableBackgrounds]);
 
 	return <Form layout="vertical">
-		<Form.Item label="Current background">
+		<Form.Item label={t("dialogue.events.currentBackground")}>
 			<Segmented
 				value={layerId}
 				onChange={(value) => update({ layerId: value as number })}
-				options={(isHDScene ? [2] : [0, 1, 2, 3]).map(value => ({ value, label: `Layer ${value}` }))}
+				options={(isHDScene ? [2] : [0, 1, 2, 3]).map(value => ({ value, label: t("dialogue.events.layer2", { value0: String(value) }) }))}
 			/>
 		</Form.Item>
 		<CurrentBackgroundThumbnail eventId={event?.id} layerId={layerId} />
-		<Form.Item label="Change to">
+		<Form.Item label={t("backgrounds.events.changeTo")}>
 			<Select
-				placeholder="No Background"
+				placeholder={t("backgrounds.events.noBackground")}
 				value={args?.backgroundId ?? null}
 				onChange={(backgroundId) => update({ backgroundId: backgroundId ?? null })}
 				style={{ height: 40 }}
-				options={[{ value: null, label: 'No Background' }, ...selectableBackgrounds.map(background => ({
+				options={[{ value: null, label: t("backgrounds.events.noBackground") }, ...selectableBackgrounds.map(background => ({
 					value: background.id,
 					label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 36, lineHeight: 1 }}><img src={`${background.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath}/${background.filename}`} alt="" style={{ display: 'block', flex: '0 0 36px', width: 36, height: 24, objectFit: 'cover', imageRendering: 'pixelated' }} />{background.name}</span>,
 				}))]}
@@ -62,22 +64,24 @@ export function ChangeLayerEvent({ event, onValueChange }: LayerEventProps) {
 }
 
 export function MoveLayerEvent({ event, onValueChange }: LayerEventProps) {
+  const { t } = useI18n();
 	const args = event?.args as LayerMultiProps;
     
   return (
     <Form layout="vertical">
 			<Typography.Text>
-				Layer Move {args.layerId}
+
+				{t("backgrounds.events.layerMove")} {args.layerId}
       </Typography.Text>
 
       {/* Move Layer */}
-      <Flex style={{ flex: 1, textAlign: 'left' }}>
+      <Flex style={{ flex: 1, textAlign: 'start' }}>
         <Form.Item label="X" style={{ flex: 1 }}>
 					<InputNumber
 						addonBefore="X"
 							defaultValue={0}
 							placeholder="X"
-							style={{ width: '100%', textAlign: 'left' }}
+							style={{ width: '100%', textAlign: 'start' }}
         onChange={(x) => moveLayer(args.layerId, { x: x ?? undefined })}
 						/>
 				</Form.Item>
@@ -87,29 +91,29 @@ export function MoveLayerEvent({ event, onValueChange }: LayerEventProps) {
 							addonBefore="Y"
 							defaultValue={0}
 							placeholder="Y"
-							style={{ width: '100%', textAlign: 'left' }}
+							style={{ width: '100%', textAlign: 'start' }}
         onChange={(y) => moveLayer(args.layerId, { y: y ?? undefined })}
 						/>
 				</Form.Item>
       </Flex>
 
 			<Flex>
-				<Form.Item label="SpeedX" style={{ flex: 1 }}>
+				<Form.Item label={t("backgrounds.events.speedx")} style={{ flex: 1 }}>
 					<InputNumber
 							addonBefore="Speed X"
 							defaultValue={0}
-							placeholder="SpeedX"
-							style={{ width: '100%', textAlign: 'left' }}
+							placeholder={t("backgrounds.events.speedx")}
+							style={{ width: '100%', textAlign: 'start' }}
         onChange={(speedX) => moveLayer(args.layerId, { speedX: speedX ?? undefined })}
 						/>
 				</Form.Item>
 
-				<Form.Item label="SpeedY" style={{ flex: 1, marginLeft: "10px"  }}>
+				<Form.Item label={t("backgrounds.events.speedy")} style={{ flex: 1, marginLeft: "10px"  }}>
 					<InputNumber
 							addonBefore="Speed Y"
 							defaultValue={0}
-							placeholder="SpeedY"
-							style={{ width: '100%', textAlign: 'left' }}
+							placeholder={t("backgrounds.events.speedy")}
+							style={{ width: '100%', textAlign: 'start' }}
         onChange={(speedY) => moveLayer(args.layerId, { speedY: speedY ?? undefined })}
 						/>
 				</Form.Item>

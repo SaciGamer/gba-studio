@@ -6,7 +6,7 @@ import { SceneEvent } from "./SceneEvent";
 import WaitEvent from "./WaitEvent";
 import { EVENT_DEFAULTS } from '../../../../../shared/events/eventCatalog';
 
-export type VariableEventPreset = 'value' | 'false' | 'true';
+export type VariableEventPreset = 'value' | 'false' | 'true' | 'random';
 
 export default function DefaultValueEvents(command: string | undefined, scenes?: ISceneSettings[], variablePreset: VariableEventPreset = 'value'): IArgs | undefined {
   if (!command) return undefined;
@@ -35,6 +35,13 @@ export default function DefaultValueEvents(command: string | undefined, scenes?:
         right: { kind: 'literal', type: 'number', value: 0 },
       };
     case EEvents.VARIABLE:
+      if (variablePreset === 'random') {
+        return {
+          variableId: '',
+          variableSymbol: '',
+          value: { kind: 'expression', operation: 'random', left: { kind: 'number', value: 0 }, right: { kind: 'number', value: 100 } },
+        };
+      }
       if (variablePreset === 'false' || variablePreset === 'true') {
         return {
           variableId: '',

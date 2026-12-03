@@ -2,28 +2,36 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { build } from 'esbuild';
 import { chromium, expect } from '@playwright/test';
+import express from 'express';
 
 const frontend=path.resolve('src/renderer/frontend/src');
 const bundle=await build({stdin:{resolveDir:frontend,loader:'tsx',contents:`
 import React,{useState}from'react';import{createRoot}from'react-dom/client';import{App,ConfigProvider}from'antd';
 import{I18nProvider}from'./i18n/I18n';import Panel from'./components/events/RuntimeEventPanel';
 import{EVENT_DEFAULTS}from'../../../shared/events/eventCatalog';import{getEventPendingFields}from'../../../shared/events/eventPendingFields';
-window.electronAPI=new Proxy({getCommonFontImages:async()=>({})},{get:(target,key)=>target[key]??(async()=>({status:'success',fileImages:[],projects:[],sounds:[],localPath:''}))});
+window.electronAPI=new Proxy({getCommonFontImages:async()=>Object.fromEntries(['common_fixed_8x8_font.bmp','common_fixed_8x16_font.bmp'].map(name=>[name,'/fonts/'+name]))},{get:(target,key)=>target[key]??(async()=>({status:'success',fileImages:[],projects:[],sounds:[],localPath:''}))});
 function Harness(){const[language,setLanguage]=useState('en_US');const[fadeDirection,setFadeDirection]=useState(0);window.setFadeDirection=setFadeDirection;const[event,setEvent]=useState({id:'f42e7a80-bbd0-4bfd-a513-b122e5be2fd8',command:'EVENT_DIALOGUE_CHOICE',args:{...EVENT_DEFAULTS.EVENT_DIALOGUE_CHOICE}});
 window.setLanguage=setLanguage;window.args=event.args;window.setEvent=setEvent;window.pending=()=>getEventPendingFields(event.command,event.args);
 window.context={elementSelected:{id:'scene',actors:[]},variables:{variables:[]},settings:{fadeDirection},settingUtils:{},scenes:[],spriteResources:[],prefabs:{prefabs:[]}};
 return <ConfigProvider theme={{token:{motion:false}}}><App><I18nProvider language={language}><div data-testid="panel" style={{width:400,padding:20,marginLeft:400}}><Panel event={event} onValueChange={(_id,args)=>setEvent(previous=>({...previous,args}))}/></div></I18nProvider></App></ConfigProvider>;
 }createRoot(document.getElementById('root')).render(<Harness/>);
-`},bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',alias:{'@':frontend},loader:{'.png':'dataurl','.jpg':'dataurl','.css':'empty'},define:{'process.env.NODE_ENV':'"production"'},plugins:[{name:'context',setup(builder){builder.onResolve({filter:/AppContexts$/},()=>({path:'context',namespace:'fixture'}));builder.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export default()=>window.context;',loader:'js'}));}}]});
+`},bundle:true,write:false,platform:'browser',format:'esm',jsx:'automatic',alias:{'@':frontend},loader:{'.png':'dataurl','.jpg':'dataurl','.css':'empty'},define:{'process.env.NODE_ENV':'"production"'},plugins:[{name:'context',setup(builder){builder.onResolve({filter:/AppContexts$/},()=>({path:'context',namespace:'fixture'}));builder.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export default()=>window.context;',loader:'js'}));}}]});
+const worker = await build({ entryPoints: [path.join(frontend, 'components/events/glyphPreview.worker.ts')], write: false, format: 'esm' });
+const app = express();
+app.get('/', (_, response) => response.type('html').send('<div data-event-preview-center-view style="position:absolute;width:400px;height:100vh"></div><div id="root"></div><script type="module" src="/fixture.js"></script>'));
+app.get('/fixture.js', (_, response) => response.type('js').send(bundle.outputFiles[0].text));
+app.get('/glyphPreview.worker.ts', (_, response) => response.type('js').send(worker.outputFiles[0].text));
+app.use('/fonts', express.static(path.resolve('tools/butano/common/graphics')));
 const browser=await chromium.launch({headless:true});
+const server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
 try {
  const page=await browser.newPage();page.setDefaultTimeout(8000);
- await page.setContent('<div id="root"></div>');await page.addScriptTag({content:bundle.outputFiles[0].text});
+ await page.goto(`http://127.0.0.1:${server.address().port}`);
  await page.getByRole('textbox',{name:'Option A',exact:true}).hover();
  const preview=page.getByTestId('menu-preview');
  await expect(preview).toHaveCSS('background-color','rgb(255, 255, 255)');
  await page.evaluate(()=>window.setFadeDirection(1));
- await expect(preview).toHaveCSS('background-color','rgb(0, 0, 0)');
+ await expect(preview).toHaveCSS('background-color','rgb(255, 255, 255)');
  const font=page.getByRole('combobox',{name:'Font',exact:true});
  const select=font.locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," ant-select ")][1]');
  await expect(select).toHaveClass(/ant-select-lg/);
@@ -33,14 +41,51 @@ try {
  await expect(select).toContainText('Font S');
  await page.evaluate(()=>window.setEvent({id:'74736d3c-e705-42cb-a529-92522f73b553',command:'EVENT_MENU_OPEN',args:{options:['One','Two']}}));
  await page.getByRole('combobox',{name:'Options',exact:true}).hover();
- await expect(preview).toHaveCSS('background-color','rgb(0, 0, 0)');
+ await expect(preview).toHaveCSS('background-color','rgb(255, 255, 255)');
  await page.evaluate(()=>window.setFadeDirection(0));
  await expect(preview).toHaveCSS('background-color','rgb(255, 255, 255)');
  await page.evaluate(()=>window.setEvent({id:'61673e92-455a-4d2a-967d-3f649c343892',command:'EVENT_DISPLAY_DIALOGUE',args:{text:'ilMW',dialogueFont:'fixed8x8'}}));
  await page.getByRole('textbox',{name:'Text',exact:true}).hover();
- await expect(page.getByLabel('Dialogue preview',{exact:true})).toHaveCSS('background-color','rgb(255, 255, 255)');
+ const dialogue = page.getByLabel('Dialogue preview',{exact:true});
+ const canvas = dialogue.locator('canvas');
+ const rowHasGlyphs = (start, rows) => canvas.evaluate((element, { start, rows }) => {
+   const pixels = element.getContext('2d').getImageData(0, start, element.width, rows).data;
+   return pixels.some((channel, index) => index % 4 === 3 && channel > 0);
+ }, { start, rows });
+ await expect(dialogue).toHaveCSS('background-color','rgb(255, 255, 255)');
+ await expect(canvas).toHaveCSS('height','8px');
+ await expect.poll(() => rowHasGlyphs(0, 8)).toBe(true);
+ // Updates from outside the event panel must reach a preview that is already open.
+ await page.evaluate(()=>window.setEvent(event=>({...event,args:{...event.args,text:'ilMW ãé\nilMW',dialogueFont:'fixed8x16',horizontalAlign:'right'}})));
+ await expect(canvas).toHaveCSS('height','32px');
+ await expect.poll(() => rowHasGlyphs(16, 16)).toBe(true);
+ await expect(dialogue).toHaveCSS('text-align','right');
+ const text = page.getByRole('textbox',{name:'Text',exact:true});
+ await text.fill('ilMW ãé');
+ await expect(canvas).toHaveCSS('height','16px');
+ await expect.poll(() => rowHasGlyphs(0, 16)).toBe(true);
+ await text.blur();
+ await expect(canvas).toHaveCSS('height','16px');
+ await expect.poll(()=>page.evaluate(()=>window.args.text)).toBe('ilMW ãé');
  await page.evaluate(()=>window.setFadeDirection(1));
- await expect(page.getByLabel('Dialogue preview',{exact:true})).toHaveCSS('background-color','rgb(0, 0, 0)');
- await expect(select).toContainText('Font S');
- console.log('Dialogue, Choice and Menu fade backgrounds and shared font selector passed.');
-}finally{await browser.close();}
+ await expect(page.getByLabel('Dialogue preview',{exact:true})).toHaveCSS('background-color','rgb(255, 255, 255)');
+ await expect(select).toContainText('Font M');
+ const waitAction = page.getByRole('switch', { name: 'Wait Action', exact: true });
+ const confirmEveryThreeLines = page.getByRole('switch', { name: 'Confirm every three lines', exact: true });
+ await expect(waitAction).toBeChecked();
+ await expect(confirmEveryThreeLines).toBeVisible();
+ assert.equal((await waitAction.boundingBox()).y, (await confirmEveryThreeLines.boundingBox()).y);
+ await confirmEveryThreeLines.click();
+ await expect(confirmEveryThreeLines).toBeChecked();
+ await waitAction.click();
+ await expect(waitAction).not.toBeChecked();
+ await expect(confirmEveryThreeLines).toHaveCount(0);
+ assert.equal(await page.evaluate(() => window.args.confirmEveryThreeLines), false);
+ await waitAction.click();
+ await expect(confirmEveryThreeLines).not.toBeChecked();
+
+ await page.evaluate(() => window.setEvent(event => ({ ...event, command: 'EVENT_DIALOGUE_SHOW', args: { text: 'Hello' } })));
+ await expect(waitAction).not.toBeChecked();
+ await expect(confirmEveryThreeLines).toHaveCount(0);
+ console.log('Dialogue preview updates open canvases for external edits and live drafts; shared menu backdrop and font selector passed.');
+}finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

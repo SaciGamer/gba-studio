@@ -4,6 +4,8 @@ import { IBaseSettings } from "./IBaseSettings";
 
 export interface ISpriteAnimation {
     id: string;
+    /** Preset behavior, independent of identity and display name. */
+    key?: string;
     name: string;
     frames: number[];
     type?: string;
@@ -11,6 +13,7 @@ export interface ISpriteAnimation {
 }
 
 export interface ISpriteFramePiece {
+    paletteSlot?: number;
     id: string;
     sourceX: number;
     sourceY: number;
@@ -54,6 +57,8 @@ export interface IMainSettings extends IBaseSettings {
     startAnimSpeed: number;
     startDirection: 'up' | 'down' | 'left' | 'right';
     fadeDirection: 0 | 1;
+    backgroundColorMode?: 'black' | 'white' | 'custom';
+    backgroundColor?: string;
     inputMap?: Record<string, string[]>;
     inputMapsBySceneType?: import('../../../../../../shared/inputMap').SceneInputMaps;
     inputGroups?: import('../../../../../../shared/inputGroups').InputGroups;
@@ -83,6 +88,7 @@ export interface IMainSettings extends IBaseSettings {
     playerSpriteId?: string | null;
     uiCursorImage?: string | null;
     uiFrameImage?: string | null;
+    uiDialoguePauseImage?: string | null;
     font8x8Image?: string | null;
     font8x16Image?: string | null;
     font8x8VariablesImage?: string | null;

@@ -43,13 +43,23 @@ try {
   assert.match(header, /EVENT_VARIABLE/);
   assert.match(header, /VariableSetValueData.*7, false/);
   assert.match(header, /EVENT_CHANGE_SCENE/);
-  assert.match(header, /static const SceneChangeEventData SCENE_CHARACTERIZATION_ARGS_0 = \{ "next", 4, 8, "right", 2 \};/);
+  assert.match(header, /static const SceneChangeEventData SCENE_CHARACTERIZATION_ARGS_0 = \{ "next", 64, 128, "right", 2 \};/);
   assert.match(header, /CHARACTERIZATION_SCRIPTS\[\]/);
-  assert.match(header, /\{ "wait", "EVENT_WAIT", &SCENE_CHARACTERIZATION_ARGS_4, 0, 1, 1, 5, -1 \}/);
-  assert.match(header, /\{ "branch", "EVENT_IF", [^,]+, 0, 1, 2, 4, -1 \}/);
-  assert.match(header, /\{ "fade", "EVENT_FADE_OUT", [^,]+, 0, 1, 3, 5, -1 \}/);
-  assert.match(header, /\{ "change", "EVENT_CHANGE_SCENE", [^,]+, 0, 1, 5, 5, -1 \}/);
-  assert.match(header, /\{ "variable", "EVENT_VARIABLE", [^,]+, 0, 1, 3, 5, -1 \}/);
+  assert.match(header, /\{ "EVENT_WAIT", &SCENE_CHARACTERIZATION_ARGS_4, 1, 5, -1 \}/);
+  assert.match(header, /\{ "EVENT_IF", SCENE_CHARACTERIZATION_ARGS_1, 2, 4, -1 \}/);
+  assert.match(header, /\{ "EVENT_FADE_OUT", &SCENE_CHARACTERIZATION_ARGS_2, 3, 5, -1 \}/);
+  assert.match(header, /\{ "EVENT_CHANGE_SCENE", &SCENE_CHARACTERIZATION_ARGS_0, 5, 5, -1 \}/);
+  assert.match(header, /\{ "EVENT_VARIABLE", SCENE_CHARACTERIZATION_ARGS_3, 3, 5, -1 \}/);
+  await builder.writeScriptSourceMap();
+  const sourceMap = JSON.parse(fs.readFileSync(path.join(tempDir, 'runtime-script-source-map.json'), 'utf8'));
+  assert.deepEqual(sourceMap.programs.SCENE_CHARACTERIZATION_SCRIPTS.map(({ id, index, nextIndex, falseIndex }) =>
+    [id, index, nextIndex, falseIndex]), [
+    ['wait', 0, 1, 5],
+    ['branch', 1, 2, 4],
+    ['fade', 2, 3, 5],
+    ['change', 3, 5, 5],
+    ['variable', 4, 3, 5],
+  ]);
   const cameraHeader = builder.processResourceObject({
     _resourceType: 'scene', id: 'camera-characterization', backgrounds: [],
     script: [{ id: 'camera', command: 'EVENT_PAN_CAMERA', args: { x: 12, y: 24 } }],
@@ -100,11 +110,12 @@ try {
     _resourceType: 'scene', id: 'graph-invalid', backgrounds: [], script: [],
     eventGraphs: { script: { version: 1, entryNodeId: 'missing', nodes: [], edges: [] } },
   }), /Invalid event graph 'script'.*entry node does not exist/);
-  await assert.rejects(() => builder.generateResourceRegistryClass([
-    { resourceName: 'scene_bad_res.h', resourceType: 'gbasres', headerContent: Buffer.from(''), jsonContent: {
-      _resourceType: 'scene', id: 'scene-a', script: [{ id: 'bad-scene', command: 'EVENT_CHANGE_SCENE', args: { sceneId: 'missing' } }],
-    } },
-  ], { projectName: 'test', authorName: '', version: '1.0.0' }), /scene 'missing' does not exist/);
+  const missingDestination = builder.processResourceObject({
+    _resourceType: 'scene', id: 'scene-a', script: [{ id: 'bad-scene', command: 'EVENT_CHANGE_SCENE', args: { sceneId: 'missing' } }],
+  });
+  await assert.rejects(() => builder.generateResourceRegistryClass(
+    [missingDestination], { projectName: 'test', authorName: '', version: '1.0.0' },
+  ), /scene 'missing' does not exist/);
   console.log('Event-flow characterization passed.');
 } finally {
   fs.rmSync(tempDir, { recursive: true, force: true });

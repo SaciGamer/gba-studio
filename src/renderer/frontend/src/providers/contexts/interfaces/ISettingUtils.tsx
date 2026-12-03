@@ -19,6 +19,7 @@ interface IZoom {
 export interface ISettingUtils extends IBaseSettings, IActiveButtons, IImages, IZoom {
     referenceTarget?: { eventId?: string; tab?: string; requestId: number };
     _resourceType: string;
+    projectId?: string;
     projectPathFile: string | null;
     projectDirectory: string | null;
     baseTitle: string;
@@ -35,11 +36,11 @@ export interface ISettingUtils extends IBaseSettings, IActiveButtons, IImages, I
     /** Tile stamp flips stay independent from the selected paint brush. */
     tileFlipHorizontal?: boolean;
     tileFlipVertical?: boolean;
+    /** Show inactive tile layers as ghosts while editing a background layer. */
+    showTileLayerGhost?: boolean;
     /** Independent selections used by the Events-layer collision tool. */
     collisionBrushSize?: '8px' | 'bucket';
     collisionSide?: 'solid' | 'top' | 'down' | 'left' | 'right' | 'ladder';
-    /** Runtime-only Colorize palette-bank accounting for the edited scene. */
-    colorizePaletteUsage?: { sceneId: string; originalSlots: number; colorizePaletteIds: string[]; usedSlots: number } | null;
     /** Trigger selected while editing the active tile layout. */
     activeTriggerId?: string | null;
     activeSceneObject?: { sceneId: string; type: 'actor' | 'trigger'; id: string } | null;

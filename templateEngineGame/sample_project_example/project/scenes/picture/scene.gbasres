@@ -48,6 +48,7 @@
     },
     {
       "id": "23a1eb40-facf-407b-9d16-8fa5bb781cd2",
+      "version": 1,
       "command": "EVENT_FADE_IN",
       "args": {
         "speed": 2,

@@ -8,6 +8,7 @@ import { variableOptions } from './variableOptions';
 import { isWritableScriptValue, validateScriptArgument, validateScriptArgumentDomain, scriptParameterLabel, type ScriptArgument, type ScriptParameter } from '../../../../../shared/scriptParameters';
 import { useI18n } from '@/i18n/I18n';
 import { useEffect, useRef } from 'react';
+import useActorSelf from './useActorSelf';
 
 const normalizeSearch = (value: unknown) => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
 
@@ -15,6 +16,7 @@ export default function CallScriptEvent({ event, onValueChange }: { event: IScri
   const { scripts, variables, scenes, elementSelected, settingUtils } = useAppContexts();
   const parameterVariables = useScriptParameterVariables();
   const { t } = useI18n();
+  const self = useActorSelf();
   const args = (event.args as ICallScriptArgs | undefined) ?? { scriptId: '' };
   const scriptId = args.scriptId;
   const activeScripts = scripts.scripts.filter(script => !script._deleted);
@@ -24,7 +26,7 @@ export default function CallScriptEvent({ event, onValueChange }: { event: IScri
   const textVariables = [...parameterVariables, ...variables.variables].filter(isActiveProjectEntry).filter(variable => variable.type === 'string');
   const scene = scenes.find(scene => !scene._deleted && scene.id === elementSelected?.id);
   const owner = settingUtils.activeSceneObject;
-  const domain = { actors: [...(owner?.type === 'actor' && scene?.actors?.some(actor => actor.id === owner.id) ? ['__SELF__'] : []), ...(scene && !owner ? ['__PLAYER__'] : []), ...(scene?.actors ?? []).filter(actor => !owner || owner.type === 'actor' && actor.id === owner.id).map(actor => actor.id!)],
+  const domain = { actors: [...self.options.map(option => option.value), ...(scene && !owner ? ['__PLAYER__'] : []), ...(scene?.actors ?? []).filter(actor => !owner || owner.type === 'actor' && actor.id === owner.id).map(actor => actor.id!)],
     triggers: (scene?.triggers ?? []).filter(trigger => !owner || owner.type === 'trigger' && trigger.id === owner.id).map(trigger => trigger.id!),
     scene: !!scene && !owner, variables: new Map([...parameterVariables, ...variables.variables].filter(isActiveProjectEntry).map(variable => [variable.id, variable.type])) };
   const defaultValue = (parameter: ScriptParameter): ScriptArgument['value'] => {

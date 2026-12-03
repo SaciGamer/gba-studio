@@ -1,4 +1,5 @@
 import { isActiveProjectEntry } from '../../../../../shared/projectCollectionEntries';
+import { imageAssetFilenameFromResponse } from '../../../../../shared/imageAssetIdentity';
 import CoordinateInputs from './CoordinateInputs';
 import { coordinateScale } from '../../../../../shared/events/coordinateUnits';
 import React, { useEffect, useState } from 'react';
@@ -29,8 +30,10 @@ export default function VariableTextEvent({ event, onValueChange }: Props) {
   const [assetReloadVersion, setAssetReloadVersion] = useState(0);
   useEffect(() => {
     const reload = () => setAssetReloadVersion(version => version + 1);
+    const rename_reload = (event: Event) => { const detail = (event as CustomEvent).detail; if (['fonts'].includes(detail.asset.folder)) reload(); };
+    window.addEventListener('gba-studio:image-renamed', rename_reload);
     window.addEventListener('gba-studio:assets-reloaded', reload);
-    return () => window.removeEventListener('gba-studio:assets-reloaded', reload);
+    return () => { window.removeEventListener('gba-studio:image-renamed', rename_reload); window.removeEventListener('gba-studio:assets-reloaded', reload); };
   }, []);
   const args: any = event.args ?? {};
   const selectedFont = (['variable8x8', 'variable8x16', 'variable16x16'].includes(args.font) ? args.font : 'variable8x16') as PreviewFontId;
@@ -56,6 +59,7 @@ export default function VariableTextEvent({ event, onValueChange }: Props) {
   };
   const variableOptions = groupedVariableOptions(variables.variables, t);
   useEffect(() => {
+    let mounted = true;
     void Promise.all([window.electronAPI.getCommonFontImages(), window.electronAPI.fetchImages('fonts')]).then(async ([images, fontsResponse]: [Record<string, string>, any]) => {
       const sources = { ...(images ?? {}) };
       const customByFont: Array<[PreviewFontId, string | null | undefined]> = [
@@ -65,22 +69,24 @@ export default function VariableTextEvent({ event, onValueChange }: Props) {
       ];
       if (fontsResponse?.status === 'success') {
         customByFont.forEach(([font, filename]) => {
-          if (filename) sources[PREVIEW_FONTS[font].image] = `${fontsResponse.localPath}/${filename}`;
+          if (filename) { const resolved = imageAssetFilenameFromResponse(fontsResponse, filename); sources[PREVIEW_FONTS[font].image] = resolved ? `${fontsResponse.localPath}/${resolved}` : ''; }
         });
       }
+      if (!mounted) return;
       setFontSources(sources);
       const colors = await Promise.all(Object.entries(sources).map(async ([name, source]) => [name, await getPaletteIndexZeroColor(source)] as const));
-      setPaletteColors(Object.fromEntries(colors.filter(([, color]) => Boolean(color)) as Array<[string, string]>));
+      if (mounted) setPaletteColors(Object.fromEntries(colors.filter(([, color]) => Boolean(color)) as Array<[string, string]>));
     }).catch(() => undefined);
+    return () => { mounted = false; };
   }, [settings?.font8x8VariablesImage, settings?.font8x16VariablesImage, settings?.font16x16VariablesImage, assetReloadVersion]);
   const fontOptions = (['variable8x8', 'variable8x16', 'variable16x16'] as PreviewFontId[]).map(font => ({
     value: font,
-    label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 32 }}><FontOptionPreview font={font} fontSources={fontSources} paletteColors={paletteColors} />{font === 'variable8x8' ? 'Font S Variables' : font === 'variable8x16' ? 'Font M Variables' : 'Font L Variables'}</span>,
+    label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 32 }}><FontOptionPreview font={font} fontSources={fontSources} paletteColors={paletteColors} />{font === 'variable8x8' ? t("settings.interface.fontSVariables") : font === 'variable8x16' ? t("settings.interface.fontMVariables") : t("settings.interface.fontLVariables")}</span>,
   }));
 
   return <Form layout="vertical">
-    <Form.Item label="Variable"><Select showSearch value={args.variableId || undefined} options={variableOptions} placeholder="Select variable" onChange={variableId => update({ variableId })} /></Form.Item>
-    <Form.Item label="Font"><Select size="large" value={args.font ?? 'variable8x16'} options={fontOptions} onChange={font => update({ font })} /></Form.Item>
-    <Form.Item label="Position"><CoordinateInputs args={args} onChange={update} min={[0, 0]} max={[maxX, maxY]} /></Form.Item>
+    <Form.Item label={t("values.variable")}><Select showSearch value={args.variableId || undefined} options={variableOptions} placeholder={t("values.selectVariable")} onChange={variableId => update({ variableId })} /></Form.Item>
+    <Form.Item label={t("dialogue.events.font")}><Select size="large" value={args.font ?? 'variable8x16'} options={fontOptions} onChange={font => update({ font })} /></Form.Item>
+    <Form.Item label={t("music.inspector.position")}><CoordinateInputs args={args} onChange={update} min={[0, 0]} max={[maxX, maxY]} /></Form.Item>
   </Form>;
 }

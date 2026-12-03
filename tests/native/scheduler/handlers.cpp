@@ -12,6 +12,17 @@ bool ActorEventHandler::animation(const void*) { std::abort(); }
 #include "variable_manager.h"
 #include "hooks.h"
 #include "rumble_manager.h"
+#include "resource_registry.h"
+#include "resources.h"
+#include "runtime_name.h"
+
+const ScriptDefinition* get_script_by_id(const char* script_id) {
+    if(!script_id) return nullptr;
+    for(int index = 0; index < SCRIPT_DEFINITIONS_COUNT; ++index) {
+        if(runtime_name_equal(SCRIPT_DEFINITIONS[index].id, script_id)) return &SCRIPT_DEFINITIONS[index];
+    }
+    return nullptr;
+}
 #ifdef GBA_STUDIO_NATIVE_SCENE_LIFECYCLE
 #include "event_change_scene.h"
 #endif
@@ -91,12 +102,15 @@ UNTESTED_HANDLER(ShooterEventHandler, clear_enemies)
 UNTESTED_HANDLER(ShooterEventHandler, spawn_boss)
 UNTESTED_HANDLER(ShooterEventHandler, stat)
 UNTESTED_HANDLER(ShooterEventHandler, set_player_enabled)
-UNTESTED_HANDLER(DialogueEventHandler, display)
-UNTESTED_HANDLER(DialogueEventHandler, show)
+bool DialogueEventHandler::display(const void*, const char*) { std::abort(); }
+bool DialogueEventHandler::display(const DialogueEventData& args, const char* actor_id) { return display(&args, actor_id); }
+bool DialogueEventHandler::reveal_finished() { return true; }
+UNTESTED_HANDLER(DialogueEventHandler, set_ui_images)
 UNTESTED_HANDLER(DialogueEventHandler, hide)
-UNTESTED_HANDLER(DialogueEventHandler, choice)
+bool DialogueEventHandler::choice(const void*, const void*, const char*) { std::abort(); }
 UNTESTED_HANDLER(VariableTextEventHandler, display)
 UNTESTED_HANDLER(UiEventHandler, set_text)
+UNTESTED_HANDLER(UiEventHandler, set_image)
 UNTESTED_HANDLER(UiEventHandler, set_value)
 UNTESTED_HANDLER(UiEventHandler, animate)
 // Test dispatch/status only; sprite ownership is tested by ui-lifecycle-native.
@@ -123,7 +137,14 @@ bool UiEventHandler::show(const void* args) {
 UNTESTED_HANDLER(UiEventHandler, stop_animation)
 UNTESTED_HANDLER(SpriteEventHandler, effect)
 bool SpriteEventHandler::effect(const SpriteEffectEventData&) { std::abort(); }
-EventStatus FadeEventHandler::execute_status(const bn::string<64>&, const void*, Fade&) { std::abort(); }
+EventStatus FadeEventHandler::execute_status(const bn::string<64>& command, const void* args, Fade& state) {
+#ifdef GBA_STUDIO_NATIVE_REAL_FADE
+    return run_fade_status(*static_cast<const FadeEventData*>(args), command == "EVENT_FADE_IN" ? FadeType::IN : FadeType::OUT, state);
+#else
+    (void) command; (void) args; (void) state;
+    std::abort();
+#endif
+}
 bool ChangeLayerEventHandler::execute(const void*, const bn::string<64>&) { std::abort(); }
 bool ChangePaletteBackgroundEventHandler::execute(const void*, const bn::string<64>&) { std::abort(); }
 bool run_visible_background(const void*, const bn::string<64>) { std::abort(); }
@@ -132,7 +153,9 @@ bool SaveEventHandler::execute(const void*) { std::abort(); }
 bool ShooterEventHandler::boss_phase(const void*) { std::abort(); }
 bool ShooterEventHandler::grant(const void*) { std::abort(); }
 bool HbeEventHandler::execute(const void*) { std::abort(); }
+bool HbeEventHandler::execute_window(const void*) { std::abort(); }
 bool BlendEventHandler::set_alpha(const void*) { std::abort(); }
+bool BackgroundColorEventHandler::execute(const void*) { std::abort(); }
 bool run_background_scroll(const void*, const bn::string<64>) { std::abort(); }
 bool run_background_parallax(const void*, const bn::string<64>) { std::abort(); }
 bool run_background_transform(const void*, int) { std::abort(); }

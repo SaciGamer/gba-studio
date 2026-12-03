@@ -38,8 +38,9 @@ export const settingsHandlers = () => {
     });
 
     
-    ipcMain.handle('send-data', (event, dataToSave) => {
-        return responseSaveChanges(dataToSave);
+    ipcMain.handle('send-data', (event, dataToSave, requestId) => {
+        if (typeof requestId !== 'number') return false;
+        return responseSaveChanges(dataToSave, requestId);
     });
 
     // Receive serialized project fallback (JSON + base64 assets)

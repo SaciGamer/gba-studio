@@ -1,6 +1,6 @@
 import { coordinatePixels } from '../../../../../shared/events/coordinateUnits';
-import { floatingPreviewTop } from '../../utils/floatingPreviewPosition';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import useEventPreviewPosition from './useEventPreviewPosition';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import useAppContexts from '@/providers/contexts/AppContexts';
 import { ETypeScene, type IScriptsElement } from '@/providers/contexts/interfaces/ISceneElement';
@@ -10,20 +10,24 @@ import { loadAutoTileAssets, toAutoTileSourceKey } from '@/utils/autoTileAssets'
 import { drawSceneBackground } from '@/utils/drawSceneBackground';
 import { getPreviewPalettes, loadPaletteLibrary, normalizePalette } from '../resourceEditors/paletteLibrary';
 import useEventPreviewArea from './useEventPreviewArea';
+import useEventScene from './useEventScene';
+import { EventScriptContext } from './ActorSpriteContext';
 
 /** A temporary viewport beside the inspector; never writes preview values to the scene. */
 export default function BackgroundTransformPreview({ event, layerId, children }: { event: IScriptsElement; layerId: number; children: ReactNode }) {
-  const { elementSelected: scene, backgrounds, settingUtils, palettes, settings } = useAppContexts();
+  const { backgrounds, settingUtils, palettes, settings } = useAppContexts();
+  const { scene } = useEventScene();
+  const scriptContext = useContext(EventScriptContext);
   const body = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const placement = useEventPreviewPosition(anchor, 240, 160);
   const close = () => setAnchor(null);
   useEffect(() => {
     const opened = (e: Event) => { if ((e as CustomEvent).detail?.eventId !== event.id) close(); };
     window.addEventListener('gba-studio:event-preview-open', opened);
     return () => window.removeEventListener('gba-studio:event-preview-open', opened);
   }, [event.id]);
-  useEffect(() => { close(); }, [event.id, event.args?.__collapse, scene?.id]);
   useEffect(() => {
     if (!anchor) return;
     const reposition = () => {
@@ -35,11 +39,12 @@ export default function BackgroundTransformPreview({ event, layerId, children }:
     return () => { window.removeEventListener('scroll', reposition, true); window.removeEventListener('resize', reposition); };
   }, [Boolean(anchor)]);
   useEffect(() => {
-    if (!anchor || !scene) return;
+    if (!anchor || !placement || !scene) return;
     let cancelled = false;
     const render = async () => {
       const layer = scene.backgrounds?.find((item: { layerId: number }) => item.layerId === layerId);
-      const previous = (scene.script ?? []).slice(0, Math.max(0, (scene.script ?? []).findIndex((item: IScriptsElement) => item.id === event.id)))
+      const scripts = scriptContext ?? scene.script ?? [];
+      const previous = scripts.slice(0, Math.max(0, scripts.findIndex((item: IScriptsElement) => item.id === event.id)))
         .filter((item: IScriptsElement) => item.args?.__comment !== true && Number(item.args?.layerId) === layerId);
       const change = previous.filter((item: IScriptsElement) => item.command === 'EVENT_CHANGE_LAYER').at(-1);
       const backgroundId = change?.args?.backgroundId ?? layer?.backgroundId;
@@ -114,19 +119,24 @@ export default function BackgroundTransformPreview({ event, layerId, children }:
       if (bitmap) output.drawImage(composed, 0, 0);
       else {
         const pattern = output.createPattern(composed, 'repeat');
-        if (pattern) { output.fillStyle = pattern; output.fillRect(-4096, -4096, 8192, 8192); }
+        if (pattern) {
+          pattern.setTransform(output.getTransform());
+          output.resetTransform();
+          output.fillStyle = pattern;
+          output.fillRect(0, 0, 240, 160);
+        }
       }
       output.restore();
     };
     void render().catch(() => { if (!cancelled) canvas.current?.getContext('2d')?.clearRect(0, 0, 240, 160); });
     return () => { cancelled = true; };
-  }, [Boolean(anchor), event, layerId, scene, backgrounds, settingUtils.localImagePath, settingUtils.localImagePathHD, settingUtils.projectPathFile, palettes, settings?.colorPaletteIds]);
+  }, [Boolean(anchor && placement), event, layerId, scene, scriptContext, backgrounds, settingUtils.localImagePath, settingUtils.localImagePathHD, settingUtils.projectPathFile, palettes, settings?.colorPaletteIds]);
   const previewArea = useEventPreviewArea(body, event.id, area => {
     window.dispatchEvent(new CustomEvent('gba-studio:event-preview-open', { detail: { eventId: event.id } }));
     setAnchor(area.getBoundingClientRect());
-  }, close, event.args?.__collapse);
+  }, close, event.args?.__collapse, scene?.id);
   return <div ref={body}>
     {children}
-    {anchor && createPortal(<canvas ref={canvas} width={240} height={160} aria-label="Background transform preview" style={{ position: 'fixed', left: Math.max(8, anchor.left - 252), top: floatingPreviewTop(anchor.top, 160), width: 240, height: 160, pointerEvents: 'none', zIndex: 2000, imageRendering: 'pixelated', background: '#222', boxShadow: '0 2px 12px #0008' }} />, document.body)}
+    {anchor && placement && createPortal(<canvas ref={canvas} width={240} height={160} aria-label="Background transform preview" style={{ position: 'fixed', left: placement.left, top: placement.top, width: 240, height: 160, pointerEvents: 'none', zIndex: 2000, imageRendering: 'pixelated', background: '#222', boxShadow: '0 2px 12px #0008' }} />, document.body)}
   </div>;
 }

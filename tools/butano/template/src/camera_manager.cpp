@@ -53,7 +53,11 @@ void CameraManager::set_position(int next_x, int next_y)
     y = next_y;
     last_render_x = x;
     last_render_y = y;
-    GraphicsManager::instance().set_camera_position(x, y);
+    auto& graphics = GraphicsManager::instance();
+    // Animated pans can round to the same integer position for several
+    // consecutive frames. Do not reposition every actor and BG again then.
+    if(graphics.get_camera_x() != x || graphics.get_camera_y() != y)
+        graphics.set_camera_position(x, y);
 }
 
 void CameraManager::shake(int frames, int amplitude, int axis)
@@ -99,5 +103,7 @@ void CameraManager::update()
     }
     last_render_x = render_x;
     last_render_y = render_y;
-    GraphicsManager::instance().set_camera_position(render_x, render_y);
+    auto& graphics = GraphicsManager::instance();
+    if(graphics.get_camera_x() != render_x || graphics.get_camera_y() != render_y)
+        graphics.set_camera_position(render_x, render_y);
 }

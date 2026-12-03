@@ -14,12 +14,13 @@ import React,{useState,useRef} from 'react';import {createRoot} from 'react-dom/
 import {App,ConfigProvider,Layout,Typography,Input,InputNumber,Flex,Space,Divider,Dropdown,Button,Checkbox,Tabs,Tag,Select,Radio,Tooltip} from 'antd';
 import {SettingOutlined,CopyOutlined,DeleteOutlined,ArrowRightOutlined,CaretLeftFilled,CaretRightFilled,CaretUpFilled,CaretDownFilled} from '@ant-design/icons';
 import {I18nProvider,useI18n} from './i18n/I18n';
+import {resolvePrefabInstance,unlinkPrefabInstance,updatePrefabEventOverrides,applyPrefabEventOverrides} from '../../../shared/prefabInstances';
 const {Content}=Layout;const useAppContexts=()=>window.context;const useNameHoverStyle=()=>({});const useSceneObjectSnapSize=()=>8;
 const countEventAttention=()=>0,attentionLabel=label=>label,hasAssetReferenceWarning=()=>false;
 const sceneObjectAxisBounds=()=>({min:0,max:240}),sceneObjectAxisPosition=value=>value,uuidv4=()=>crypto.randomUUID();
 const actorMoveSpeedOptions=[{value:2,label:'Normal',ppf:2}],actorAnimationSpeedOptions=[];
 const AdditionalEventWarnings=()=>null,ActorSpriteSheetPicker=()=>null,ActorOffscreenControl=()=>null,DirectionRadioGroup=Radio.Group;
-function CollapseEventManager({scripts,onScriptsChange,storageKey}){window.attemptEdit=(text='Changed')=>onScriptsChange([{...scripts[0],args:{text}}]);return <div role="button" tabIndex={0} aria-label="Edit event" onClick={()=>window.attemptEdit()}>{scripts[0]?.args?.text}</div>;}
+function CollapseEventManager({scripts,onScriptsChange,storageKey,disabled}){window.attemptEdit=(text='Changed')=>onScriptsChange([{...scripts[0],args:{text}}]);return <fieldset disabled={disabled} {...{inert:disabled?'':undefined}}><div role="button" tabIndex={0} aria-label="Edit event" onClick={()=>window.attemptEdit()}>{scripts[0]?.args?.text}</div></fieldset>;}
 const SelectNewEvent=()=>null;
 ${form}
 const sceneId='03fb9ac7-5667-41ec-b8f5-d07d67993d61',objectId='168c1928-514c-4cfa-a06a-9a4588f52cf5',prefabId='24a5a698-c1bc-4d31-b8be-519a899055af';
@@ -49,7 +50,9 @@ try {
     await customControl.click();
     const field = type === 'trigger' ? 'onEnterScript' : 'onInteractScript';
     assert.equal(await page.evaluate(({type,field}) => window.snapshot.prefabs.prefabs[0][type][field][0].args.text, {type,field}), 'Changed');
-    await page.evaluate(() => window.setMode(false, true));await expect(page.locator('fieldset[inert]')).toHaveCount(0);
+    await page.evaluate(() => window.setMode(false, true));
+    await expect.poll(() => page.evaluate(type => window.snapshot.scenes[0][type === 'actor' ? 'actors' : 'triggers'][0].prefabEventsDetached, type)).toBe(true);
+    await expect(page.locator('fieldset[inert]')).toHaveCount(0);
     await page.evaluate(() => window.attemptEdit('Local'));
     assert.equal(await page.evaluate(({type,field}) => window.snapshot.scenes[0][type === 'actor' ? 'actors' : 'triggers'][0][field][0].args.text, {type,field}), 'Local');
     assert.equal(await page.evaluate(({type,field}) => window.snapshot.prefabs.prefabs[0][type][field][0].args.text, {type,field}), 'Changed');

@@ -1,0 +1,19 @@
+{
+  "id": "a03b1df3-bc8a-4c67-b752-2c54db97ee17",
+  "_resourceType": "image-asset",
+  "folder": "backgrounds",
+  "filename": "saci_gamer.bmp",
+  "sourceFilename": "saci_gamer.bmp",
+  "aliases": [
+    "saci_gamer.bmp",
+    "saci_gamer"
+  ],
+  "fingerprint": "413191eb677e54c09c33bd64feaf2de3937bfa8bc657d4fa197fa405c6640741",
+  "sourceSize": 66614,
+  "sourceModifiedAt": 1789602719608.2092,
+  "sourceFileId": "1090506678:17169973580149389",
+  "paletteTreatment": {
+    "equalize": true,
+    "limit": 0
+  }
+}

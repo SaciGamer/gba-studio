@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { DeleteOutlined } from '@ant-design/icons';
+import { DeleteOutlined } from '@/components/common/EditorIcons';
 import { Button, Flex, Input, Modal, Popconfirm, Select, Space, Tabs, Timeline, Tooltip, Typography, theme } from 'antd';
 import { useI18n } from '@/i18n/I18n';
 import { joinLocalAssetPath } from '@/utils/localAssetUrl';
@@ -49,7 +49,7 @@ const BlobMaskGuide: React.FC<{ mask: number; label: string; hint: string }> = (
   const { token } = theme.useToken();
   return <div style={{ display: 'grid', gap: 6, minWidth: 140 }}>
     <Typography.Text strong>{label}</Typography.Text>
-    <div aria-hidden="true" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 16px)', gap: 2, width: 'max-content' }}>
+    <div dir="ltr" aria-hidden="true" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 16px)', gap: 2, width: 'max-content' }}>
       {MASK_GUIDE_CELLS.map(({ bit }, index) => {
         const isCurrentTile = bit === 0;
         const isConnectedNeighbor = !isCurrentTile && (mask & bit) !== 0;
@@ -111,7 +111,7 @@ const AutoTileProgressMask: React.FC<{ stage: number; label: string }> = ({ stag
   const { token } = theme.useToken();
   const cells = PROGRESS_PREVIEW_CELLS[Math.max(0, Math.min(PROGRESS_PREVIEW_CELLS.length - 1, stage))];
   const filledCells = new Set(cells.map(([x, y]) => `${x}:${y}`));
-  return <div role="img" aria-label={label} data-testid="auto-tile-progress-mask" style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 14px)', gap: 2, width: 'max-content' }}>
+  return <div dir="ltr" role="img" aria-label={label} data-testid="auto-tile-progress-mask" style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 14px)', gap: 2, width: 'max-content' }}>
     {Array.from({ length: 25 }, (_, index) => {
       const x = index % 5;
       const y = Math.floor(index / 5);
@@ -460,7 +460,7 @@ const TilesetAutoTileView: React.FC<TilesetAutoTileViewProps> = ({ slots, autoTi
               <AutoTileProgressCanvas image={activeSourceImage?.image} imageWidth={imageWidth} imageHeight={imageHeight} parts={activeParts} stage={progressPreviewStage} tileSize={activeTileSize} displaySize={72} fitToPreview />
             </div>
           </Tooltip>
-          <div data-testid="auto-tile-part-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(8, 42px)', gridTemplateRows: 'repeat(6, 42px)', gap: 2 }}>
+          <div dir="ltr" data-testid="auto-tile-part-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(8, 42px)', gridTemplateRows: 'repeat(6, 42px)', gap: 2 }}>
             {BLOB47_MASKS.map((_, partIndex) => {
               const mask = BLOB47_MASKS[partIndex];
               const selectedTile = activeParts[partIndex];
@@ -557,7 +557,7 @@ const TilesetAutoTileView: React.FC<TilesetAutoTileViewProps> = ({ slots, autoTi
             role="group"
             aria-label={t('tiles.viewAutoTileImage')}
             title={t('tiles.viewInstructionZoom')}
-            data-testid="auto-tile-source-view"
+            dir="ltr" data-testid="auto-tile-source-view"
             onWheel={handleSourceWheel}
             onPointerDown={handleSourcePointerDown}
             onPointerMove={handleSourcePointerMove}

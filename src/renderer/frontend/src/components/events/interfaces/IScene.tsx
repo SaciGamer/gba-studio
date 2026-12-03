@@ -15,5 +15,7 @@ export interface IChangeScene extends IArgs {
   xUnit?: 'tiles' | 'pixels',
   yUnit?: 'tiles' | 'pixels',
   direction?: string,
-  fadeSpeed?: number,
+  fadeSpeed?: number | NumericValue,
+  transitionMask?: string,
+  invertTransition?: boolean,
 }

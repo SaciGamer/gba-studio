@@ -1,0 +1,16 @@
+{
+  "id": "188e4e35-871a-4cb2-898a-7c35c956d107",
+  "_resourceType": "image-asset",
+  "folder": "avatars",
+  "filename": "skeleton-face-16x16.bmp",
+  "sourceFilename": "skeleton-face-16x16.bmp",
+  "aliases": [
+    "skeleton-face-16x16.bmp",
+    "skeleton-face-16x16",
+    "skeleton_face_16x16"
+  ],
+  "fingerprint": "ac7017c61325561682053d56a93d3b0ea1903cd68ff29a8cf6f0af3d85962f22",
+  "sourceSize": 1334,
+  "sourceModifiedAt": 1791764543856.4597,
+  "sourceFileId": "1090506678:9570149208225995"
+}

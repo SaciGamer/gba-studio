@@ -3,6 +3,7 @@
 #include "script_trigger_manager.h"
 #include "script_command_manager.h"
 #include "event_change_scene.h"
+#include "graphics_manager.h"
 
 ChangeScene changeScene;
 
@@ -163,6 +164,71 @@ int main() {
         trigger.enabled = false;
         tick(manager, scene);
         require(scheduler.records[programs].starts == 1, "disabled trigger must not start a script");
+    }
+    {
+        scheduler = ScriptCommand();
+        const ScriptCommandData leave{"TEST", nullptr, -1, -1, -1};
+        scheduler.durations = {{programs, 1}, {programs + 1, 1}, {&leave, 1}};
+        ScriptTriggerManager manager;
+        ScriptTrigger triggers[] = {make_trigger(TriggerActivation::enter, 1), make_trigger(TriggerActivation::enter)};
+        triggers[0].x = 5;
+        triggers[1].on_leave = &leave;
+        triggers[0].exclusivity_group = triggers[1].exclusivity_group = 0;
+        const auto scene = make_scene(triggers, 2);
+        manager.update(scene, 2, 5, false, false, false);
+        manager.update(scene, 7, 5, false, false, false);
+        require(scheduler.activations == std::vector<const ScriptCommandData*>{programs},
+                "the earlier entry must own the group even when it is listed later");
+        manager.update(scene, 12, 5, false, false, false);
+        require(scheduler.activations == std::vector<const ScriptCommandData*>{programs, &leave, programs + 1},
+                "the previous owner's exit must run before the waiting entry in the same frame");
+        manager.reset();
+        scheduler.activations.clear();
+        manager.update(scene, 7, 5, false, false, false);
+        require(scheduler.activations == std::vector<const ScriptCommandData*>{programs + 1},
+                "simultaneous entries must use scene order");
+        manager.reset();
+        scheduler.activations.clear();
+        triggers[1].exclusivity_group = 1;
+        manager.update(scene, 7, 5, false, false, false);
+        require(scheduler.activations == std::vector<const ScriptCommandData*>{programs + 1, programs},
+                "separate groups must activate independently");
+    }
+    {
+        scheduler = ScriptCommand();
+        scheduler.durations = {{programs, 1}, {programs + 1, 1}};
+        auto& graphics = GraphicsManager::instance();
+        const char* actor = "a18f93fa-a437-4246-ae81-ec80e198a63e";
+        const char* selected[] = {actor};
+        graphics.trigger_actors_count = 2;
+        graphics.trigger_actors[0] = {actor, 12, 5, 1, 1};
+        graphics.trigger_actors[1] = {"ad5d95f1-8d75-4ee8-b598-6e664bacd1e1", 12, 5, 1, 1};
+        ScriptTriggerManager manager;
+        ScriptTrigger triggers[] = {make_trigger(TriggerActivation::enter), make_trigger(TriggerActivation::enter, 1)};
+        triggers[0].exclusivity_group = triggers[1].exclusivity_group = 0;
+        triggers[1].x = 5;
+        const auto scene = make_scene(triggers, 2);
+        manager.update(scene, 2, 5, false, false, false);
+        require(scheduler.activators == std::vector<std::string>{"__PLAYER__"}, "legacy trigger ignores NPC overlap");
+        triggers[1].activators = TriggerActivators::selected;
+        triggers[1].activator_ids = selected;
+        triggers[1].activator_count = 1;
+        manager.update(scene, 7, 5, false, false, false);
+        require(scheduler.activators == std::vector<std::string>{"__PLAYER__", actor},
+                "selected actor can enter its own group while the player owns another trigger");
+        manager.update(scene, 12, 5, false, false, false);
+        require(scheduler.activators == std::vector<std::string>{"__PLAYER__", actor, "__PLAYER__"},
+                "player exit retains player context and selected trigger excludes the player");
+        graphics.trigger_actors[0].width = 0;
+        manager.update(scene, 12, 5, false, false, false);
+        require(scheduler.activators == std::vector<std::string>{"__PLAYER__", actor, "__PLAYER__", actor},
+                "actor exit keeps its identity when its collider is removed");
+        triggers[1].activators = TriggerActivators::any;
+        manager.reset();
+        scheduler.activators.clear();
+        manager.update(scene, 12, 5, false, false, false);
+        require(scheduler.activators == std::vector<std::string>{"__PLAYER__", graphics.trigger_actors[1].id},
+                "any actor accepts both player and NPC");
     }
     std::cout << "Native trigger behavior passed (production manager, scheduler test double).\n";
 }

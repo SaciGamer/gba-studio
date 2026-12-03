@@ -23,12 +23,14 @@ try {
     const builder = new AssetBuilder(path.resolve('dist'), output, magick);
     await builder.copyAssets(assets, resources, { preserveStructure: false });
     let active = 0, peak = 0;
-    const compose = builder.composeTileLayer.bind(builder);
-    builder.composeTileLayer = async (...args) => {
+    const compose = AssetBuilder.prototype.composeTileLayer;
+    AssetBuilder.prototype.composeTileLayer = async function (...args) {
       peak = Math.max(peak, ++active);
-      try { return await compose(...args); } finally { --active; }
+      try { return await compose.apply(this, args); } finally { --active; }
     };
-    const derived = await builder.materializeTileLayerEdits(resources, parallel);
+    let derived;
+    try { derived = await builder.materializeTileLayerEdits(resources, parallel); }
+    finally { AssetBuilder.prototype.composeTileLayer = compose; }
     assert.equal(peak, parallel);
     assert.equal(derived.length, 4);
     builds.push({ derived, resources, images: derived.map(resource => fs.readFileSync(path.join(output, 'graphics', resource.filename))) });

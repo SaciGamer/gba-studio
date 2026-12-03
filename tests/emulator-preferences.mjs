@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import { normalizeEmulatorPreferences, emulatorLaunchSettings } from '../dist/shared/emulatorPreferences.js';
+assert.deepEqual(normalizeEmulatorPreferences(undefined), { emulatorPauseWhenHidden: true });
+assert.deepEqual(normalizeEmulatorPreferences({ emulatorThreads: false, emulatorPreferEditor: true, emulatorPauseWhenHidden: false }), { emulatorPauseWhenHidden: false });
+const preferences = normalizeEmulatorPreferences(undefined);
+const project = { controls: { 0: { 4: { value: 'w' } } }, demoShowCPU: true, demoShowFPS: true, demoAudioVolume: 0.4, demoAudioMuted: true, demoJoystick: { deadzone: 0.2 }, demoFilter: 'crt', uiFrameImage: 'private.png', emulatorThreads: false };
+const snapshot = structuredClone(project);
+const launch = emulatorLaunchSettings(project, { demoAudioVolume: 0.7, demoShowMenu: false, useThreadedCore: false }, preferences, 8);
+assert.deepEqual(launch.controls, project.controls);assert.equal(launch.demoAudioVolume, 0.7);assert.equal(launch.demoAudioMuted, true);
+assert.deepEqual(launch.demoJoystick, project.demoJoystick);assert.equal(launch.demoShowCPU, true);assert.equal(launch.demoShowFPS, true);assert.equal(launch.demoFilter, 'crt');
+assert.equal(launch.useThreadedCore, true, 'Use available CPU parallelism to choose the core');
+assert.equal(emulatorLaunchSettings(project, { useThreadedCore: true }, preferences, 1).useThreadedCore, false);
+assert.equal(emulatorLaunchSettings(project, undefined, preferences).useThreadedCore, undefined);
+assert.equal(launch.emulatorThreads, undefined, 'Ignore retired settings from old projects');
+assert.equal(launch.uiFrameImage, undefined, 'Unrelated project data must not be copied to emulator URLs');
+assert.deepEqual(project, snapshot);
+console.log('Emulator defaults, one-CPU fallback and isolated preview settings passed.');

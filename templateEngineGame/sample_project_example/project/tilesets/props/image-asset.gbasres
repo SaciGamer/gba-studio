@@ -1,0 +1,16 @@
+{
+  "id": "ab865b5a-43a6-439e-9d10-f148bcb8f79e",
+  "_resourceType": "image-asset",
+  "folder": "tilesets",
+  "filename": "Props.png",
+  "sourceFilename": "Props.png",
+  "aliases": [
+    "Props.png",
+    "Props",
+    "props"
+  ],
+  "fingerprint": "a050c39acaa4da5b07acd365315cdf042523f1d2c00be70efe0cb31fff87a6c9",
+  "sourceSize": 1416,
+  "sourceModifiedAt": 1697461380000,
+  "sourceFileId": "1090506678:5629499534398765"
+}

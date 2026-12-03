@@ -16,11 +16,6 @@ export function variableOptions(variables: IVariableDefinition[], t: Translate) 
   return groups.map(group => ({ label: t(group.key), options: variables.filter(isActiveProjectEntry).filter(variable => group.accepts(variable.id))
     .map(variable => ({ value: variable.id, label: variableOptionLabel(variable, t), searchText: `${variable.name ?? ''} ${variable.symbol ?? ''} ${variable.id}` })) })).filter(group => group.options.length);
 }
-export const variableCascaderPath = (id: string) => ['Variables', isScriptParameter(id) ? 'Parameter' : isLocalVariable(id) ? 'Local' : 'Global', id];
-export function variableCascaderOptions(variables: IVariableDefinition[], t: Translate) {
-  return groups.map(group => ({ value: group.value, label: t(group.key), children: variables.filter(isActiveProjectEntry).filter(variable => group.accepts(variable.id))
-    .map(variable => ({ value: variable.id, label: variableOptionLabel(variable, t) })) })).filter(group => group.children.length);
-}
 
 const normalizeVariableSearch = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
 export function filterVariableOption(input: string, option?: { label?: unknown; searchText?: string }) {

@@ -1,4 +1,8 @@
+import { initialPlayerSpriteId } from '../../../../../shared/playerSprite';
+import { fetchCachedProjectImages, loadCachedProjectResource } from '@/utils/projectAssetCache';
 import { resolveTextTemplate } from '../../../../../shared/textTemplate';
+import { imageAssetFilenameFromResponse } from '../../../../../shared/imageAssetIdentity';
+import { isTextEditingTarget } from '@/utils/isTextEditingTarget';
 import { coordinatePixels } from '../../../../../shared/events/coordinateUnits';
 import { sceneObjectAxisPosition } from '@/utils/sceneObjectPosition';
 import ActorColliderOverlay from '../ActorColliderOverlay';
@@ -9,10 +13,12 @@ import React, { CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useS
 import { createPortal } from 'react-dom';
 import { v4 as uuidv4 } from 'uuid';
 
-import useAppContexts from '@/providers/contexts/AppContexts';
+import { useGameElementContexts } from '@/providers/contexts/AppContexts';
 import { useI18n } from '@/i18n/I18n';
+import { publishSceneColorBudget } from '@/utils/sceneColorBudgets';
+import { usesIndexedBackgroundColorBudget } from '@/utils/sceneColorBudgetEligibility';
 import { ETypeScene, IBackgroundElement, ISceneSettings } from '@/providers/contexts/interfaces/ISceneElement';
-import { EditOutlined, EyeInvisibleOutlined, PlaySquareTwoTone, WarningOutlined } from '@ant-design/icons';
+import { EditOutlined, EyeInvisibleOutlined, PlaySquareTwoTone, WarningOutlined } from '@/components/common/EditorIcons';
 import { Badge, Button, Tooltip, message } from 'antd';
 import { Content } from 'antd/es/layout/layout';
 import { AntdToken } from '../common/AntDToken';
@@ -22,20 +28,26 @@ import { addCanvasTiles } from '@/utils/tileCount';
 import { drawSceneBackground } from '@/utils/drawSceneBackground';
 import { paintAnimatedTileset, useSceneTileAnimationFrames } from '@/utils/tileAnimationPreview';
 import { loadPaletteTransparentImage } from '@/utils/paletteTransparency';
+import { loadMappedFontPreview } from '@/utils/mappedFontPreview';
 import { BLOB47_MASK_INDEX, BLOB47_MASKS, getBlob47Mask } from '@/utils/blobAutoTile';
 import { getConfiguredPalettes, getPaletteSlotOptions, getPreviewPalettes, loadPaletteLibrary, normalizePalette } from '../resourceEditors/paletteLibrary';
-import { clearImageCache, loadCachedImage } from '@/utils/imageCache';
+import { clearImageCache, loadCachedGbaImage } from '@/utils/imageCache';
 import { clearPaletteTransparentImageCache } from '@/utils/paletteTransparency';
 import { fontCharacterWidth, fontGlyphIndex, PREVIEW_FONTS, type PreviewFontId } from '@/utils/fontMetrics';
 import { getSceneCollisionColor, getSceneCollisionFill, getCollisionSideForScene, drawLadderCollisionIcon, drawUnknownCollisionReference } from '@/utils/collisionColors';
 import { loadTilesetAssets } from '@/utils/tilesetAssets';
 import { AUTO_TILE_VIEW_KEY, loadAutoTileAssets, toAutoTileSourceKey } from '@/utils/autoTileAssets';
 import { loadProjectAssetFiles } from '@/utils/projectAssetCache';
+import { findTransitionAsset, loadTransitionAssetFiles, loadTransitionMask } from '@/utils/transitionAssets';
 import { cacheSceneCanvas, getCachedSceneCanvas, getCachedSceneRenderParts } from '@/utils/sceneRenderCache';
 import { createSceneLayerComposition } from '@/utils/sceneLayerComposition';
+import { collectAnimationVramTiles } from '@/utils/sceneVramTiles';
+import type { SceneLayerBudgetPalettes } from '@/utils/sceneLayerColorBudget.worker';
+import { previewBackgroundColor } from '../../../../../shared/backgroundColor';
 import { copyMixedTileSelection, clearMixedTileSelection, pasteMixedTileSelection, mixedTilePasteOrigin, expandMixedTileSelection, type MixedTileClipboard, type TileSelectionData } from '@/utils/mixedTileSelection';
 import { countObjectAttention, countSceneAttention } from '../../../../../shared/events/eventAttention';
-import { calculateSceneSpriteBudget } from '../../../../../shared/sceneSpriteBudget';
+import { calculateSceneSpriteBudget, GBA_OBJ_LIMIT } from '../../../../../shared/sceneSpriteBudget';
+import { transitionMaskKey, TRANSITION_SPRITE_COUNT } from '../../../../../shared/transitionMask';
 
 function drawCamera(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, sceneElement: any) {
   const screenBaseX = 240;
@@ -232,7 +244,7 @@ interface GameElementProps {
   onEditTiles?: (scene: ISceneSettings) => void;
   isDimmed?: boolean;
   selectedObject?: { type: 'actor' | 'trigger'; id: string } | null;
-  onSelectObject?: (type: 'actor' | 'trigger', id: string) => void;
+  onSelectObject?: (sceneId: string, type: 'actor' | 'trigger', id: string) => void;
   onSceneMouseMove?: (scene: ISceneSettings, x: number, y: number) => void;
   onSceneMouseLeave?: () => void;
   // onElementHovered: (elementHovered: boolean) => void;
@@ -254,6 +266,8 @@ const GameElement: React.FC<GameElementProps> = ({ sceneElement, sceneObjectSnap
   const [triggerEnd, setTriggerEnd] = useState<{ col: number; row: number } | null>(null);
   const [areaTool, setAreaTool] = useState<'trigger' | 'collision' | 'erase' | null>(null);
   const [renderedTileCount, setRenderedTileCount] = useState<number | null>(null);
+  const [sceneColorCount, setSceneColorCount] = useState<number | null>(null);
+  const exceedsIndexedColorBudget = usesIndexedBackgroundColorBudget(sceneElement) && (sceneColorCount ?? 0) > 255;
   const [imageLoading, setImageLoading] = useState(true);
   const hasRenderedSceneRef = useRef(false);
   // Pointer capture can finish before React publishes the state update from
@@ -268,22 +282,50 @@ const GameElement: React.FC<GameElementProps> = ({ sceneElement, sceneObjectSnap
   const [resizingTrigger, setResizingTrigger] = useState<{ id: string; edges: string; x: number; y: number; width: number; height: number } | null>(null);
   const [resizePreview, setResizePreview] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const tileStrokeRef = useRef<{ tool: 'pencil' | 'square' | 'same'; start: { col: number; row: number }; last: { col: number; row: number }; map: number[][]; initialMap: number[][]; tilesetIds: Array<Array<string | null>>; initialTilesetIds: Array<Array<string | null>>; overrides: NonNullable<IBackgroundElement['tileMapCellOverrides']>; initialOverrides: NonNullable<IBackgroundElement['tileMapCellOverrides']>; flipHorizontal: boolean; flipVertical: boolean } | null>(null);
+  const immediateTilePreviewRef = useRef<((stroke: NonNullable<typeof tileStrokeRef.current>) => void) | null>(null);
+  const pendingTilePreviewRef = useRef<NonNullable<typeof tileStrokeRef.current> | null>(null);
   const autoTileStrokeRef = useRef<{ tool: 'pencil' | 'square'; slotIndex: number; start: { col: number; row: number }; last: { col: number; row: number }; map: number[][]; initialMap: number[][] } | null>(null);
-  const colorizeStrokeRef = useRef<{ last: { col: number; row: number }; paletteMap: Array<Array<string | null>> } | null>(null);
+  const colorizeStrokeRef = useRef<{ start?: { col: number; row: number }; last: { col: number; row: number }; paletteMap: Array<Array<string | null>> } | null>(null);
+  const [colorizeRectangle, setColorizeRectangle] = useState<{ start: { col: number; row: number }; end: { col: number; row: number }; erase: boolean } | null>(null);
   const [tileStrokePreview, setTileStrokePreview] = useState<{ tool: 'pencil' | 'square'; start: { col: number; row: number }; last: { col: number; row: number } } | null>(null);
   const [autoTileStrokePreview, setAutoTileStrokePreview] = useState<{ tool: 'pencil' | 'square'; start: { col: number; row: number }; last: { col: number; row: number } } | null>(null);
   const [tileHover, setTileHover] = useState<{ col: number; row: number } | null>(null);
   const [prefabPlacementHover, setPrefabPlacementHover] = useState<{ x: number; y: number } | null>(null);
+  // Picker selection changes do not alter the rendered layer graphics.
+  const graphicsLayersRef = useRef(sceneElement.backgrounds);
+  const previousGraphicsLayers = graphicsLayersRef.current;
+  const nextGraphicsLayers = sceneElement.backgrounds;
+  if (previousGraphicsLayers !== nextGraphicsLayers) {
+    const unchanged = previousGraphicsLayers?.length === nextGraphicsLayers?.length
+      && (nextGraphicsLayers ?? []).every((layer, index) => {
+        const previous = previousGraphicsLayers?.[index];
+        if (!previous) return false;
+        const keys = new Set([...Object.keys(previous), ...Object.keys(layer)]);
+        return [...keys].every(key => key === 'selectedTiles'
+          || (previous as any)[key] === (layer as any)[key]);
+      });
+    if (!unchanged) graphicsLayersRef.current = nextGraphicsLayers;
+  }
+  const graphicsLayers = graphicsLayersRef.current;
   const [selectedTileCells, setSelectedTileCells] = useState<Array<{ col: number; row: number }>>([]);
   const [tileSelectionPreview, setTileSelectionPreview] = useState<{ start: { col: number; row: number }; current: { col: number; row: number }; mode: 'select' | 'move'; cells: Array<{ col: number; row: number }> } | null>(null);
   const tileSelectionDragRef = useRef<{ clipboard?: MixedTileClipboard; mode: 'select' | 'move'; start: { col: number; row: number }; current: { col: number; row: number }; cells: Array<{ col: number; row: number }>; map: number[][]; paletteIds: Array<Array<string | null>>; tilesetIds: Array<Array<string | null>>; overrides: NonNullable<IBackgroundElement['tileMapCellOverrides']> } | null>(null);
   const tileHoverRef = useRef<{ col: number; row: number } | null>(null);
-  const { backgrounds, settingUtils, setSettingUtils, settings, setSettings, setScenes, setElementSelected, userSettings, palettes, spriteResources, variables, prefabs, scripts } = useAppContexts();
+  const { backgrounds, settingUtils, setSettingUtils, settings, setSettings, setScenes, setElementSelected, userSettings, palettes, spriteResources, variables, prefabs, scripts } = useGameElementContexts();
+  const playerSpriteId = initialPlayerSpriteId(sceneElement, settings);
+
   
   const animationLayerTilesetIds = useMemo(() => Object.fromEntries((sceneElement.backgrounds ?? []).map(layer => [
     layer.layerId, layer.selectedTilesetId ?? layer.backgroundId ?? sceneElement.selectedTilesetId ?? '',
   ])), [sceneElement.backgrounds, sceneElement.selectedTilesetId]);
-  const tileAnimationFrames = useSceneTileAnimationFrames(sceneElement.id ?? '', sceneElement.tileAnimations, userSettings.hiddenTileAnimations, isSelected, animationLayerTilesetIds);
+  const isTileEditingScene = settingUtils.tileEditSceneId === sceneElement.id;
+  const tileAnimationFrames = useSceneTileAnimationFrames(
+    sceneElement.id ?? '',
+    sceneElement.tileAnimations,
+    userSettings.hiddenTileAnimations,
+    isSelected && !isTileEditingScene,
+    animationLayerTilesetIds,
+  );
   const [tilesetImage, setTilesetImage] = useState<HTMLImageElement | null>(null);
   const [tilesetImagesById, setTilesetImagesById] = useState<Record<string, HTMLImageElement>>({});
   const [actorSpritePreviews, setActorSpritePreviews] = useState<Record<string, { url: string; width: number; height: number }>>({});
@@ -292,6 +334,8 @@ const GameElement: React.FC<GameElementProps> = ({ sceneElement, sceneObjectSnap
   const [assetReloadVersion, setAssetReloadVersion] = useState(0);
   const [commonFontImages, setCommonFontImages] = useState<Record<string, string>>({});
   const canvasRef = useRef<HTMLCanvasElement>(null);
+
+
   const [draggingInitialPosition, setDraggingInitialPosition] = useState(false);
   const variableTextEvents = useMemo(() => [
     ...collectVariableTextEvents(sceneElement.script ?? []),
@@ -303,7 +347,8 @@ const GameElement: React.FC<GameElementProps> = ({ sceneElement, sceneObjectSnap
   ].filter((event, index, events) => events.findIndex(candidate => candidate.id === event.id) === index), [sceneElement.script, sceneElement.eventGraphs]);
   const pendingEventCount = useMemo(() => countSceneAttention(sceneElement, settings), [sceneElement, settings]);
   useEffect(() => {
-    void Promise.all([window.electronAPI.getCommonFontImages(), window.electronAPI.fetchImages('fonts')]).then(async ([images, fontsResponse]: [Record<string, string>, any]) => {
+    let mounted = true;
+    void Promise.all([loadCachedProjectResource(settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '', 'common-fonts', () => window.electronAPI.getCommonFontImages()), fetchCachedProjectImages('fonts', settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '')]).then(async ([images, fontsResponse]: [Record<string, string>, any]) => {
       const sources = { ...(images ?? {}) };
       const customByFont: Array<[PreviewFontId, string | null | undefined]> = [
         ['fixed8x8', settings?.font8x8Image],
@@ -314,39 +359,45 @@ const GameElement: React.FC<GameElementProps> = ({ sceneElement, sceneObjectSnap
       ];
       if (fontsResponse?.status === 'success') {
         customByFont.forEach(([font, filename]) => {
-          if (filename) sources[PREVIEW_FONTS[font].image] = `${fontsResponse.localPath}/${filename}`;
+          if (filename) { const resolved = imageAssetFilenameFromResponse(fontsResponse, filename); sources[PREVIEW_FONTS[font].image] = resolved ? `${fontsResponse.localPath}/${resolved}` : ''; }
         });
       }
       const processed = await Promise.all(
         Object.entries(sources).map(async ([name, source]) => {
-          const canvas = await loadPaletteTransparentImage(source);
+          const canvas = await loadMappedFontPreview(source);
           return [name, canvas?.toDataURL('image/png') ?? source] as const;
         }),
       );
 
-      setCommonFontImages(Object.fromEntries(processed));
+      if (mounted) setCommonFontImages(Object.fromEntries(processed));
     }).catch(() => undefined);
-  }, [settings?.font8x8Image, settings?.font8x16Image, settings?.font8x8VariablesImage, settings?.font8x16VariablesImage, settings?.font16x16VariablesImage]);
+    return () => { mounted = false; };
+  }, [settings?.font8x8Image, settings?.font8x16Image, settings?.font8x8VariablesImage, settings?.font8x16VariablesImage, settings?.font16x16VariablesImage, assetReloadVersion, settingUtils.projectPathFile]);
   useEffect(() => {
     let cancelled = false;
     const reloadSpriteAssets = () => {
       loadProjectAssetFiles('sprites', settingUtils.projectPathFile ?? settingUtils.localImagePath).then(files => {
         if (cancelled) return;
-        const paths = Object.fromEntries(files.map(file => [file.id, file.path]));
+        const paths = Object.fromEntries(spriteResources.flatMap(sprite => {
+          const file = files.find(file => file.name === sprite.filename);
+          return file ? [[sprite.id, file.path]] : [];
+        }));
         setSpriteAssetPaths(paths);
       }).catch(() => undefined);
     };
     reloadSpriteAssets();
+    const rename_reloadSpriteAssets = (event: Event) => { const detail = (event as CustomEvent).detail; if (detail.asset.folder === 'sprites') reloadSpriteAssets(); };
+    window.addEventListener('gba-studio:image-renamed', rename_reloadSpriteAssets);
     window.addEventListener('gba-studio:assets-reloaded', reloadSpriteAssets);
     return () => {
       cancelled = true;
-      window.removeEventListener('gba-studio:assets-reloaded', reloadSpriteAssets);
+      window.removeEventListener('gba-studio:image-renamed', rename_reloadSpriteAssets); window.removeEventListener('gba-studio:assets-reloaded', reloadSpriteAssets);
     };
-  }, [settingUtils.projectPathFile, settingUtils.localImagePath]);
+  }, [settingUtils.projectPathFile, settingUtils.localImagePath, spriteResources]);
   useEffect(() => {
     let cancelled = false;
     const previews: Record<string, { url: string; width: number; height: number }> = {};
-    const previewActors = [...(sceneElement.actors ?? []), ...(settings?.playerSpriteId ? [{ id: '__PLAYER__', spriteId: settings.playerSpriteId, direction: settings.startDirection ?? 'right' }] : [])];
+    const previewActors = [...(sceneElement.actors ?? []), ...(playerSpriteId ? [{ id: '__PLAYER__', spriteId: playerSpriteId, direction: settings.startDirection ?? 'right' }] : [])];
     const jobs = previewActors.map(async (actor: any) => {
       const spriteId = actor.spriteId ?? actor.actorId;
       const sprite = spriteResources.find((item: any) => item.id === spriteId) as any;
@@ -355,9 +406,9 @@ const GameElement: React.FC<GameElementProps> = ({ sceneElement, sceneObjectSnap
       const state = (sprite.playerAnimationStates ?? []).find((item: any) => item.id === actor.animationStateId)
         ?? (sprite.playerAnimationStates ?? [])[0];
       const animations = state?.animations ?? [];
-      const directionalIdle = animations.find((item: any) => item.id === `idle-${direction}` && (item.frames?.length || item.canvasFrames?.length));
-      const directionalMovement = animations.find((item: any) => item.id === `moving-${direction}` && (item.frames?.length || item.canvasFrames?.length));
-      const fallback = animations.find((item: any) => item.id === 'idle' && (item.frames?.length || item.canvasFrames?.length))
+      const directionalIdle = animations.find((item: any) => (item.key ?? item.id) === `idle-${direction}` && (item.frames?.length || item.canvasFrames?.length));
+      const directionalMovement = animations.find((item: any) => (item.key ?? item.id) === `moving-${direction}` && (item.frames?.length || item.canvasFrames?.length));
+      const fallback = animations.find((item: any) => (item.key ?? item.id) === 'idle' && (item.frames?.length || item.canvasFrames?.length))
         ?? animations.find((item: any) => (item.frames?.length || item.canvasFrames?.length))
         ?? animations[0];
       const animation = directionalIdle ?? directionalMovement ?? fallback;
@@ -377,7 +428,7 @@ const GameElement: React.FC<GameElementProps> = ({ sceneElement, sceneObjectSnap
       const context = canvas.getContext('2d');
       if (!context) return;
       context.imageSmoothingEnabled = false;
-      const shouldFlip = direction === 'left' && ['idle-right', 'moving-right', 'idle', 'running', 'moving'].includes(animation?.id ?? '') && state?.flipRightToCreateLeftFacingFrames !== false;
+      const shouldFlip = direction === 'left' && ['idle-right', 'moving-right', 'idle', 'running', 'moving'].includes(animation?.key ?? animation?.id ?? '') && state?.flipRightToCreateLeftFacingFrames !== false;
       if (shouldFlip) {
         context.save();
         context.translate(canvas.width, 0);
@@ -395,19 +446,29 @@ const GameElement: React.FC<GameElementProps> = ({ sceneElement, sceneObjectSnap
     });
     Promise.all(jobs).then(() => { if (!cancelled) setActorSpritePreviews(previews); });
     return () => { cancelled = true; };
-  }, [sceneElement.actors, settings?.playerSpriteId, settings?.startDirection, settingUtils.localImagePath, spriteAssetPaths, spriteResources]);
+  }, [sceneElement.actors, playerSpriteId, settings?.startDirection, settingUtils.localImagePath, spriteAssetPaths, spriteResources]);
 // Layer 4 is editor-only: it holds the scene's interactive components rather
 // than tile data. Tile layers remain 0–3.
 const EVENTS_LAYER_ID = 4;
 const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (settingUtils.tileEditLayerId ?? 2) : (settingUtils.tileEditLayerId ?? sceneElement.backgrounds?.[0]?.layerId ?? 0);
   const isEventsLayer = settingUtils.tileEditSceneId === sceneElement.id && editingLayerId === EVENTS_LAYER_ID;
-  const isTileEditingScene = settingUtils.tileEditSceneId === sceneElement.id;
   const shouldDimInactiveLayers = isTileEditingScene && !isEventsLayer;
   const editingLayer = sceneElement.backgrounds?.find(layer => layer.layerId === editingLayerId);
   // Legacy scene tile maps are still read so existing projects remain editable,
   // while all newly-painted data is persisted on the selected background layer.
   const editingTileMap = isEventsLayer ? undefined : editingLayer?.tileMap ?? sceneElement.tileMap;
   const activeTilesetId = editingLayer?.selectedTilesetId ?? sceneElement.selectedTilesetId ?? null;
+  useLayoutEffect(() => {
+    const pending = pendingTilePreviewRef.current;
+    // Undo or another edit supersedes the optimistic result.
+    if (pending && !tileStrokeRef.current && editingTileMap !== pending.map) {
+      pendingTilePreviewRef.current = null;
+    }
+  }, [editingTileMap]);
+  useLayoutEffect(() => {
+    immediateTilePreviewRef.current = null;
+    pendingTilePreviewRef.current = null;
+  }, [sceneElement.id, editingLayerId, isTileEditingScene, isEventsLayer, activeTilesetId]);
   const editingTileMapTilesetIds = editingLayer?.tileMapTilesetIds;
   const autoTileFactor = (slot: number) => Math.max(1, (settings?.autoTileSlots?.[slot]?.tileSize ?? 16) / 8);
   const saveMixedTileSelection = (data: TileSelectionData) => {
@@ -424,8 +485,14 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
     if (!isSelected || settingUtils.tileEditSceneId !== sceneElement.id || isEventsLayer) return;
     const handleTileClipboardAndDelete = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+      if (isTextEditingTarget(target) || isTextEditingTarget(document.activeElement)) return;
       const key = event.key.toLowerCase();
+      if (key === 'escape' && selectedTileCells.length > 0 && !event.defaultPrevented && !event.repeat && (!event.isComposing || event.key === 'Dead')) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setSelectedTileCells([]);
+        return;
+      }
       const hasClipboardModifier = (event.ctrlKey || event.metaKey) && !event.altKey;
       const copying = hasClipboardModifier && (key === 'c' || key === 'x') && selectedTileCells.length > 0;
       const pasting = hasClipboardModifier && key === 'v' && Boolean(tileClipboard);
@@ -448,7 +515,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
       }
       if (pasting) {
         const clipboard = tileClipboard!;
-        if (clipboard.grid !== grid) { message.warning('Os tiles copiados usam outra grade.'); return; }
+        if (clipboard.grid !== grid) { message.warning(t("world.scene.copiedTileGridMismatch")); return; }
         const origin = mixedTilePasteOrigin(clipboard, tileHoverRef.current ?? selectedTileCells[0] ?? { col: 0, row: 0 }, columns, rows);
         if (!origin) return;
         saveMixedTileSelection(pasteMixedTileSelection(data, clipboard, origin, autoTileFactor));
@@ -462,7 +529,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
     };
     document.addEventListener('keydown', handleTileClipboardAndDelete, true);
     return () => document.removeEventListener('keydown', handleTileClipboardAndDelete, true);
-  }, [selectedTileCells, isSelected, settingUtils.tileEditSceneId, sceneElement, isEventsLayer, editingLayerId, editingLayer, editingTileMap, tilesetImagesById, settings?.autoTileSlots, setElementSelected, setScenes]);
+  }, [selectedTileCells, isSelected, settingUtils.tileEditSceneId, sceneElement, isEventsLayer, editingLayerId, editingLayer, editingTileMap, tilesetImagesById, settings?.autoTileSlots, setElementSelected, setScenes, t]);
   useEffect(() => {
     setSelectedTileCells([]);
     setTileSelectionPreview(null);
@@ -470,6 +537,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
   }, [sceneElement.id, editingLayerId]);
   // A shared background contributes its tile data once, not once per layer.
   // Tile maps also reuse the same tileset entry across every placement.
+  const uniqueTileCount = useMemo(() => {
   const uniqueTileKeys = new Set<string>();
   (sceneElement.backgrounds ?? []).forEach(layer => {
     const background = backgrounds.find(item => !item._deleted && item.id === layer.backgroundId);
@@ -483,13 +551,42 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
       if (Number.isInteger(tile) && tile >= 0) uniqueTileKeys.add(`tileset:${tilesetId}:${tile}`);
     }));
   });
-  const layerTileCount = renderedTileCount ?? uniqueTileKeys.size;
-  const hasInitialPlayer = Boolean(settings?.playerSpriteId);
-  const spriteBudget = useMemo(() => calculateSceneSpriteBudget(sceneElement, {
+  return uniqueTileKeys.size;
+  }, [graphicsLayers, backgrounds, sceneElement.selectedTilesetId]);
+  const layerTileCount = renderedTileCount ?? uniqueTileCount;
+  const hasInitialPlayer = Boolean(playerSpriteId);
+  const spriteBudgetOptions = useMemo(() => ({
     sprites: spriteResources, prefabs: prefabs?.prefabs ?? [], scripts: scripts?.scripts ?? [],
-    playerSpriteId: settings?.playerSpriteId, hasPlayer: hasInitialPlayer,
-  }), [sceneElement, spriteResources, prefabs, scripts, settings?.playerSpriteId, hasInitialPlayer]);
+    playerSpriteId, hasPlayer: hasInitialPlayer, variables: variables?.variables,
+  }), [spriteResources, prefabs, scripts, playerSpriteId, hasInitialPlayer, variables?.variables]);
+  const baseSpriteBudget = useMemo(() => calculateSceneSpriteBudget(sceneElement, spriteBudgetOptions),
+    [sceneElement.actors, sceneElement.triggers, sceneElement.script, spriteBudgetOptions]);
+  const maskScope = settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '';
+  const [maskCosts, setMaskCosts] = useState<{
+    scope: string; version: number; masks: typeof baseSpriteBudget.transitionMasks; costs: ReadonlyMap<string, number>;
+  }>();
+  const transitionMasks = baseSpriteBudget.transitionMasks;
+  useEffect(() => {
+    if (!transitionMasks.length || !window.electronAPI?.fetchImages) return;
+    let active = true;
+    void loadTransitionAssetFiles(maskScope).then(async files => {
+      const costs = new Map<string, number>();
+      await Promise.all(transitionMasks.map(async ({ filename, invert }) => {
+        const asset = findTransitionAsset(files, filename);
+        if (!asset) return;
+        const mask = await loadTransitionMask(maskScope, asset.path, invert).catch(() => null);
+        if (mask?.kind === 'sprites') costs.set(transitionMaskKey(filename, invert), TRANSITION_SPRITE_COUNT);
+      }));
+      if (active) setMaskCosts({ scope: maskScope, version: assetReloadVersion, masks: transitionMasks, costs });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [transitionMasks, maskScope, assetReloadVersion]);
+  const spriteBudget = useMemo(() => maskCosts?.masks === transitionMasks && maskCosts.scope === maskScope
+    && maskCosts.version === assetReloadVersion && maskCosts.costs.size
+    ? calculateSceneSpriteBudget(sceneElement, { ...spriteBudgetOptions, transitionMaskSprites: maskCosts.costs })
+    : baseSpriteBudget, [baseSpriteBudget, maskCosts, maskScope, assetReloadVersion, spriteBudgetOptions, transitionMasks]);
   const actorCount = spriteBudget.peakSprites;
+  const exceedsSpriteLimit = actorCount > GBA_OBJ_LIMIT;
   const triggerCount = sceneElement.triggers?.length ?? 0;
   const counterStyle = (value: number, limit: number): CSSProperties => ({
     padding: '1px 5px',
@@ -588,9 +685,11 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
       setTilesetImage(null);
       setAssetReloadVersion(version => version + 1);
     };
+    const rename_reloadAssets = (event: Event) => { const detail = (event as CustomEvent).detail; if (['tilesets', 'auto-tiles', 'sprites', 'backgrounds', 'backgrounds-hd'].includes(detail.asset.folder) && (JSON.stringify(sceneElement).includes(detail.asset.id) || JSON.stringify(sceneElement).includes(detail.oldFilename))) { setTilesetImage(null); setAssetReloadVersion(version => version + 1); } };
+    window.addEventListener('gba-studio:image-renamed', rename_reloadAssets);
     window.addEventListener('gba-studio:assets-reloaded', reloadAssets);
-    return () => window.removeEventListener('gba-studio:assets-reloaded', reloadAssets);
-  }, []);
+    return () => { window.removeEventListener('gba-studio:image-renamed', rename_reloadAssets); window.removeEventListener('gba-studio:assets-reloaded', reloadAssets); };
+  }, [sceneElement]);
 
   useEffect(() => {
     let cancelled = false;
@@ -599,7 +698,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
       if (selectedTilesetId) {
         try {
           const asset = (await loadTilesetAssets(settingUtils.projectPathFile ?? settingUtils.localImagePath)).find(item => item.id === selectedTilesetId);
-          const image = asset ? await loadCachedImage(asset.path) : null;
+          const image = asset ? await loadCachedGbaImage(asset.path) : null;
           if (!cancelled) setTilesetImage(image);
         } catch (error) {
           console.error('Error loading tileset image:', error);
@@ -643,7 +742,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
         const loadedEntries = await Promise.all([...referencedTilesetIds].map(async id => {
           const asset = autoTileAssets.get(id) ?? tileAssets.get(id);
           if (!asset) return null;
-          const image = await loadCachedImage(asset.path);
+          const image = await loadCachedGbaImage(asset.path);
           return image ? [id, image] as const : null;
         }));
         if (!cancelled) setTilesetImagesById(Object.fromEntries(loadedEntries.filter((entry): entry is readonly [string, HTMLImageElement] => Boolean(entry))));
@@ -653,7 +752,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
     };
     loadReferencedTilesets();
     return () => { cancelled = true; };
-  }, [sceneElement.backgrounds, sceneElement.tileAnimations, settings?.autoTileSlots, sceneElement.selectedTilesetId, activeTilesetId, settingUtils.localImagePath, settingUtils.projectPathFile, assetReloadVersion]);
+  }, [graphicsLayers, sceneElement.tileAnimations, settings?.autoTileSlots, sceneElement.selectedTilesetId, activeTilesetId, settingUtils.localImagePath, settingUtils.projectPathFile, assetReloadVersion]);
 
   // Render elementos
   useEffect(() => {
@@ -668,7 +767,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
     const cachedParts = getCachedSceneRenderParts(sceneElement.id);
     const cachedScene = !isTileEditingScene && cachedParts ? cachedParts.background : getCachedSceneCanvas(sceneElement.id);
     const displayCanvasOnStart = canvasRef.current;
-    if (cachedScene && displayCanvasOnStart) {
+    if (cachedScene && displayCanvasOnStart && !pendingTilePreviewRef.current) {
       if (displayCanvasOnStart.width !== cachedScene.width) displayCanvasOnStart.width = cachedScene.width;
       if (displayCanvasOnStart.height !== cachedScene.height) displayCanvasOnStart.height = cachedScene.height;
       const cachedContext = displayCanvasOnStart.getContext('2d', { willReadFrequently: true });
@@ -787,6 +886,9 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
     // BACKGROUNDS END
 
     Promise.all(bgPromises).then(async images => {
+      if (pendingTilePreviewRef.current) {
+        await new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+      }
       if (cancelled) return;
       const animatedSources = new Map<HTMLImageElement | HTMLCanvasElement, Map<string, HTMLImageElement | HTMLCanvasElement>>();
       const animatedSource = (image: HTMLImageElement | HTMLCanvasElement, layer: number, tilesetId: string) => {
@@ -798,6 +900,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
         return result;
       };
       const renderedTileKeys = new Set<string>();
+      const colorComposition = createSceneLayerComposition(canvas.width, canvas.height);
       let editedLayerTileCanvas: HTMLCanvasElement | null = null;
       const availablePalettes = getPreviewPalettes(palettes.palettes.length ? palettes.palettes : loadPaletteLibrary(), settings?.colorPaletteIds);
       // Colorize is also valid for a source background with no TileSet. Build
@@ -817,62 +920,22 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
         }));
         if (cancelled) return;
         const overlay = document.createElement('canvas');
-        overlay.width = canvas.width;
-        overlay.height = canvas.height;
+        // Keep the palette overlay in source-image space. Regular backgrounds
+        // repeat in the scene preview, so the same colorized cells must repeat
+        // with the source instead of being painted only at the first origin.
+        overlay.width = imageData.image.width;
+        overlay.height = imageData.image.height;
         const overlayContext = overlay.getContext('2d');
         if (!overlayContext) return;
         const grid = sceneElement.gridSize ?? 8;
-        const offsetX = imageData.x;
-        const offsetY = imageData.y;
         layer.tilePaletteIds?.forEach((row, rowIndex) => row.forEach((paletteId, colIndex) => {
           if (!paletteId || paletteId === '__original__') return;
           const paletteImage = paletteImages.get(paletteId);
           if (!paletteImage) return;
-          overlayContext.drawImage(paletteImage, colIndex * grid, rowIndex * grid, grid, grid, imageData.x + colIndex * grid, imageData.y + rowIndex * grid, grid, grid);
+          overlayContext.drawImage(paletteImage, colIndex * grid, rowIndex * grid, grid, grid, colIndex * grid, rowIndex * grid, grid, grid);
         }));
         colorizedBackgroundOverlays.set(layer.layerId, overlay);
       }));
-      // Count the palette banks still required by the original pixels. This
-      // is the same `unique colors / 16` rule used by Change Palette, but it
-      // excludes cells fully replaced by Colorize. Thus recoloring an entire
-      // layer with one palette genuinely releases its original banks.
-      const grid = sceneElement.gridSize ?? 8;
-      let originalSlots = 0;
-      images.forEach(imageData => {
-        const layer = sceneElement.backgrounds?.find(item => item.layerId === imageData.layerId);
-        const source = imageData.counterImage;
-        if (!layer || !source) return;
-        const context = source.getContext('2d', { willReadFrequently: true });
-        if (!context) return;
-        const colors = new Set<string>();
-        const offsetX = imageData.x;
-        const offsetY = imageData.y;
-        const pixels = context.getImageData(0, 0, source.width, source.height).data;
-        for (let pixel = 0; pixel < pixels.length; pixel += 4) {
-          if (pixels[pixel + 3] === 0) continue;
-          const sourcePixel = pixel / 4;
-          const sourceX = sourcePixel % source.width;
-          const sourceY = Math.floor(sourcePixel / source.width);
-          const row = Math.floor((sourceY + offsetY) / grid);
-          const col = Math.floor((sourceX + offsetX) / grid);
-          const paletteId = layer.tilePaletteIds?.[row]?.[col];
-          if (paletteId && paletteId !== '__original__') continue;
-          colors.add(`${pixels[pixel]},${pixels[pixel + 1]},${pixels[pixel + 2]}`);
-        }
-        originalSlots += Math.ceil(colors.size / 16);
-      });
-      const colorizePaletteIds = [...new Set((sceneElement.backgrounds ?? [])
-        .flatMap(layer => layer.tilePaletteIds ?? [])
-        .flat()
-        .filter((paletteId): paletteId is string => Boolean(paletteId) && paletteId !== '__original__'))];
-      const usedSlots = originalSlots + colorizePaletteIds.length;
-      if (settingUtils.tileEditSceneId === sceneElement.id) {
-        setSettingUtils(previous => {
-          const current = previous.colorizePaletteUsage;
-          if (current?.sceneId === sceneElement.id && current.originalSlots === originalSlots && current.usedSlots === usedSlots && current.colorizePaletteIds.join('|') === colorizePaletteIds.join('|')) return previous;
-          return { ...previous, colorizePaletteUsage: { sceneId: sceneElement.id, originalSlots, colorizePaletteIds, usedSlots } };
-        });
-      }
       const nonEditingTileLayers = (sceneElement.backgrounds ?? [])
         .filter(layer => layer.layerId !== editingLayerId && layer.tileMap?.some(row => row.some(tile => tile >= 0)))
         .sort((left, right) => left.layerId - right.layerId);
@@ -881,6 +944,10 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
       const repeatBackground = sceneElement.sceneType !== ETypeScene.LOGO && sceneElement.sceneType !== ETypeScene.POINTNCLICK;
       images.forEach(({ image, counterImage, layerId, backgroundId, x, y, visible }) => {
         if (!image) return;
+        const colorContext = colorComposition.context(layerId);
+        drawSceneBackground(colorContext, image, x, y, canvas.width, canvas.height, repeatBackground);
+        const paletteOverlay = colorizedBackgroundOverlays.get(layerId);
+        if (paletteOverlay) drawSceneBackground(colorContext, paletteOverlay, x, y, canvas.width, canvas.height, repeatBackground);
         // The selected layer's map overwrites pixels in its source image. Count
         // that composed result below instead of adding the source and paint
         // tiles separately (which would over-count a replaced tile).
@@ -904,7 +971,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
         const displayedBackground = backgroundId ? animatedSource(image, layerId, backgroundId) : image;
         drawSceneBackground(layerContext, displayedBackground, drawX, drawY, canvas.width, canvas.height, repeatBackground, originalBackgroundLayer === layerId);
         const colorizedOverlay = colorizedBackgroundOverlays.get(layerId);
-        if (colorizedOverlay) layerContext.drawImage(colorizedOverlay, 0, 0);
+        if (colorizedOverlay) drawSceneBackground(layerContext, colorizedOverlay, drawX, drawY, canvas.width, canvas.height, repeatBackground);
         layerContext.restore();
         if (shouldDimInactiveLayers && layerId !== editingLayerId) {
           layerContext.fillStyle = 'rgba(0, 0, 0, .18)';
@@ -935,7 +1002,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
             if (fallbackId) ids.add(fallbackId);
             await Promise.all([...ids].map(async id => {
               if (loadedTilesets.has(id) || !tilePaths.get(id)) return;
-              const image = await loadCachedImage(tilePaths.get(id)!);
+              const image = await loadCachedGbaImage(tilePaths.get(id)!);
               if (image) loadedTilesets.set(id, image);
             }));
           }));
@@ -969,9 +1036,10 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
             // scene preview shows colorized inactive layers as well.
             await Promise.all([...paletteSources.entries()].map(async ([key, source]) => {
               const palette = normalizePalette(availablePalettes.find(item => item.id === source.paletteId) ?? {});
-              const image = palette ? await loadPaletteTransparentImage(source.tileset.src, palette.colors) : null;
+              const image = palette ? await loadPaletteTransparentImage(source.tileset.dataset.gbaSource ?? source.tileset.src, palette.colors) : null;
               if (image) paletteImages.set(key, image);
             }));
+            const cellOverrides = new Map(layer.tileMapCellOverrides?.map(item => [item.index, item]));
             layer.tileMap?.forEach((row, rowIndex) => row.forEach((tileIndex, colIndex) => {
               if(tileIndex < 0) return;
               const sourceId = layer.tileMapTilesetIds?.[rowIndex]?.[colIndex] ?? layer.selectedTilesetId ?? sceneElement.selectedTilesetId ?? '';
@@ -980,7 +1048,18 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
               const tilesPerRow = Math.max(1, Math.floor(tileset.naturalWidth / grid));
               const storedPaletteId = layer.tilePaletteIds?.[rowIndex]?.[colIndex];
               const sourceTileset = storedPaletteId && storedPaletteId !== '__original__' ? (paletteImages.get(`${sourceId}:${storedPaletteId}`) ?? tileset) : tileset;
-              overlayContext.drawImage(animatedSource(sourceTileset, layer.layerId, sourceId), (tileIndex % tilesPerRow) * grid, Math.floor(tileIndex / tilesPerRow) * grid, grid, grid, layerX + colIndex * grid, layerY + rowIndex * grid, grid, grid);
+              const override = cellOverrides.get(rowIndex * Math.ceil(sceneElement.width / grid) + colIndex);
+              const flipX = override?.horizontalFlip === true;
+              const flipY = override?.verticalFlip === true;
+              const drawTile = (target: CanvasRenderingContext2D, source: CanvasImageSource) => {
+                target.save();
+                target.translate(layerX + colIndex * grid + (flipX ? grid : 0), layerY + rowIndex * grid + (flipY ? grid : 0));
+                target.scale(flipX ? -1 : 1, flipY ? -1 : 1);
+                target.drawImage(source, (tileIndex % tilesPerRow) * grid, Math.floor(tileIndex / tilesPerRow) * grid, grid, grid, 0, 0, grid, grid);
+                target.restore();
+              };
+              drawTile(overlayContext, animatedSource(sourceTileset, layer.layerId, sourceId));
+              drawTile(colorComposition.context(layer.layerId), sourceTileset);
             }));
             // Count the same composition that the build pipeline receives,
             // before the dimming-only preview treatment is applied.
@@ -993,6 +1072,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
               if (composedContext) drawSceneBackground(composedContext, source, sourceImage?.x ?? 0, sourceImage?.y ?? 0, canvas.width, canvas.height, repeatBackground);
             }
             composedContext?.drawImage(overlay, 0, 0);
+            // VRAM planning uses the immutable source tiles, independent of the preview clock.
             addCanvasTiles(composedLayer, renderedTileKeys);
             if (userSettings.hiddenBackgroundLayers?.includes(`${sceneElement.id}:${layer.layerId}`)) continue;
             if (shouldDimInactiveLayers) {
@@ -1032,14 +1112,23 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
           if (!sourceImage) return;
           const palette = normalizePalette(availablePalettes.find(item => item.id === source.paletteId) ?? {});
           if (!palette) return;
-          const image = await loadPaletteTransparentImage(sourceImage.src, palette.colors);
+          const image = await loadPaletteTransparentImage(sourceImage.dataset.gbaSource ?? sourceImage.src, palette.colors);
           if (image) paletteTilesets.set(key, image);
         }));
         if (cancelled) return;
+        // Preserve the layer beneath its tile recipe, including its transparency.
+        // Immediate strokes replay the same drawing code as the final renderer.
+        const layerBase = document.createElement('canvas');
+        layerBase.width = canvas.width;
+        layerBase.height = canvas.height;
+        layerBase.getContext('2d')?.drawImage(contextForLayer(editingLayerId).canvas, 0, 0);
         const mapColumns = Math.max(1, Math.ceil(sceneElement.width / grid));
-        editingTileMap.forEach((mapRow, row) => mapRow.forEach((tileIndex, col) => {
+        const drawTileRecipe = (map: number[][], ids: Array<Array<string | null>> | undefined,
+          overrides: IBackgroundElement['tileMapCellOverrides'], immediate = false) => {
+        const cellOverrides = new Map(overrides?.map(item => [item.index, item]));
+        map.forEach((mapRow, row) => mapRow.forEach((tileIndex, col) => {
           if (tileIndex < 0) return;
-          const tilesetId = editingTileMapTilesetIds?.[row]?.[col] ?? activeTilesetId;
+          const tilesetId = ids?.[row]?.[col] ?? activeTilesetId;
           const cellTileset = tilesetId ? tilesetImagesById[tilesetId] ?? (tilesetId === activeTilesetId ? tilesetImage : null) : tilesetImage;
           if (!cellTileset) return;
           const tilesPerRow = Math.max(1, Math.floor(cellTileset.naturalWidth / grid));
@@ -1047,14 +1136,14 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
           const storedPaletteId = editingLayer?.tilePaletteIds?.[row]?.[col];
           const paletteId = storedPaletteId === '__original__' ? undefined : (storedPaletteId);
           const tileSource = paletteId ? paletteTilesets.get(`${tilesetId ?? ''}:${paletteId}`) ?? cellTileset : cellTileset;
-          if(!editedLayerTileCanvas) {
+          if(!immediate && !editedLayerTileCanvas) {
             editedLayerTileCanvas = document.createElement('canvas');
             editedLayerTileCanvas.width = canvas.width;
             editedLayerTileCanvas.height = canvas.height;
           }
           const layerX = editingLayer?.x ?? 0;
           const layerY = editingLayer?.y ?? 0;
-          const override = editingLayer?.tileMapCellOverrides?.find(item => item.index === row * mapColumns + col);
+          const override = cellOverrides.get(row * mapColumns + col);
           const flipX = override?.horizontalFlip === true;
           const flipY = override?.verticalFlip === true;
           const sourceX = (tileIndex % tilesPerRow) * grid;
@@ -1068,17 +1157,32 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
             target.drawImage(source, sourceX, sourceY, grid, grid, 0, 0, grid, grid);
             target.restore();
           };
-          const editedContext = editedLayerTileCanvas.getContext('2d', { willReadFrequently: true });
+          const editedContext = !immediate ? editedLayerTileCanvas?.getContext('2d', { willReadFrequently: true }) : null;
           if (editedContext) drawCell(editedContext, cellTileset);
+          if (!immediate) drawCell(colorComposition.context(editingLayerId), tileSource);
           if (!userSettings.hiddenBackgroundLayers?.includes(`${sceneElement.id}:${editingLayerId}`)) {
             drawCell(contextForLayer(editingLayerId), animatedSource(tileSource, editingLayerId, tilesetId ?? activeTilesetId ?? ''));
           }
         }));
+        };
+        drawTileRecipe(editingTileMap, editingTileMapTilesetIds, editingLayer?.tileMapCellOverrides);
+        immediateTilePreviewRef.current = stroke => {
+          const layerContext = contextForLayer(editingLayerId);
+          layerContext.clearRect(0, 0, canvas.width, canvas.height);
+          layerContext.drawImage(layerBase, 0, 0);
+          drawTileRecipe(stroke.map, stroke.tilesetIds, stroke.overrides, true);
+          const display = canvasRef.current?.getContext('2d', { willReadFrequently: true });
+          if (!display) return;
+          display.clearRect(0, 0, canvas.width, canvas.height);
+          layerComposition.draw(display, null,
+            settingUtils.showTileLayerGhost === false ? editingLayerId : undefined);
+        };
       }
       if(editedLayerTileCanvas) addCanvasTiles(editedLayerTileCanvas, renderedTileKeys);
       if(!cancelled) setRenderedTileCount(renderedTileKeys.size);
       if (cancelled) return;
-      layerComposition.draw(ctx, !isTileEditingScene ? foregroundContext : null);
+      layerComposition.draw(ctx, !isTileEditingScene ? foregroundContext : null,
+        isTileEditingScene && !isEventsLayer && settingUtils.showTileLayerGhost === false ? editingLayerId : undefined);
 
       // Scene events are an editor-only layer and must not cover tile layers.
       if (isEventsLayer) {
@@ -1113,13 +1217,54 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
             hasRenderedSceneRef.current = true;
           }
         }
+        const pending = pendingTilePreviewRef.current;
+        if (pending && isTileEditingScene && !isEventsLayer) {
+          if (editingTileMap === pending.map && !tileStrokeRef.current) pendingTilePreviewRef.current = null;
+          else immediateTilePreviewRef.current?.(pending);
+        }
         setImageLoading(false);
       }
+      // Present the painted scene before computing editor diagnostics. A frame
+      // followed by a task lets the browser paint; obsolete renders skip the work.
+      await new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+      if (cancelled) return;
+      if(!cancelled) {
+        const animationTiles = await collectAnimationVramTiles(sceneElement, async (id, paletteId) => {
+          const source = tilesetImagesById[id] ?? images.find(image => image?.backgroundId === id)?.counterImage;
+          if (!source) return null;
+          if (!paletteId) return source;
+          const palette = normalizePalette(availablePalettes.find(item => item.id === paletteId) ?? {});
+          const image = tilesetImagesById[id];
+          const filename = image?.dataset.gbaSource ?? image?.src ?? images.find(image => image?.backgroundId === id)?.sourcePath;
+          return palette && filename ? await loadPaletteTransparentImage(filename, palette.colors) : source;
+        });
+        if (cancelled) return;
+        const slots: SceneLayerBudgetPalettes['slots'] = new Map();
+        for (const { id, colors } of availablePalettes) {
+          if (id === '__original__' || !colors || slots.has(id)) continue;
+          const slot = id.startsWith('__slot__:') ? Number(id.slice(9)) : settings?.colorPaletteIds?.indexOf(id) ?? -1;
+          if (slot >= 0 && slot < 16) slots.set(id, { slot, colors });
+        }
+        try {
+          const budget = await colorComposition.colorBudget(animationTiles, {
+            grid: sceneElement.gridSize === 16 ? 16 : 8,
+            idsByLayer: new Map((sceneElement.backgrounds ?? []).map(layer => [layer.layerId, layer.tilePaletteIds])),
+            slots,
+          }, () => !cancelled);
+          if (!cancelled && budget) {
+            setSceneColorCount(budget.total);
+            publishSceneColorBudget(sceneElement.id, budget);
+          }
+        } catch (error) {
+          if (!cancelled) console.warn('Unable to calculate scene color budget:', error);
+        }
+      }
+
     });
     return () => {
       cancelled = true;
     };
-  }, [originalBackgroundLayer, sceneElement.showCamera, sceneElement.sceneType, sceneElement.cameraPosition?.x, sceneElement.cameraPosition?.y, editingTileMap, editingTileMapTilesetIds, activeTilesetId, editingLayerId, isEventsLayer, sceneElement.gridSize, sceneElement.triggers, sceneElement.actors, sceneElement.collisions, tilesetImage, tilesetImagesById, assetReloadVersion, sceneElement.width, sceneElement.height, sceneElement.backgrounds, settings?.autoTileSlots, backgrounds, palettes.palettes, settings?.paletteIds, settings?.colorPaletteIds, settingUtils.tileEditSceneId, settingUtils.localImagePath, settingUtils.localImagePathHD, settingUtils.tileFlipHorizontal, settingUtils.tileFlipVertical, userSettings.hiddenBackgroundLayers, tileAnimationFrames]);
+  }, [originalBackgroundLayer, sceneElement.showCamera, sceneElement.sceneType, sceneElement.cameraPosition?.x, sceneElement.cameraPosition?.y, editingTileMap, editingTileMapTilesetIds, activeTilesetId, editingLayerId, isEventsLayer, sceneElement.gridSize, sceneElement.triggers, sceneElement.actors, sceneElement.collisions, tilesetImage, tilesetImagesById, assetReloadVersion, sceneElement.width, sceneElement.height, graphicsLayers, settings?.autoTileSlots, backgrounds, palettes.palettes, settings?.paletteIds, settings?.colorPaletteIds, settingUtils.tileEditSceneId, settingUtils.localImagePath, settingUtils.localImagePathHD, settingUtils.tileFlipHorizontal, settingUtils.tileFlipVertical, settingUtils.showTileLayerGhost, userSettings.hiddenBackgroundLayers, tileAnimationFrames]);
 
   const computedElementStyle: CSSProperties = elementStyle(
     transform,
@@ -1156,7 +1301,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
     event.preventDefault();
     event.stopPropagation();
     const rect = event.currentTarget.getBoundingClientRect();
-    const sprite = spriteResources.find(item => item.id === settings?.playerSpriteId);
+    const sprite = spriteResources.find(item => item.id === playerSpriteId);
     playerTargetDrag.current = {
       grabX: (event.clientX - rect.left) / Math.max(1, rect.width) * 16,
       grabY: (event.clientY - rect.top) / Math.max(1, rect.height) * 16,
@@ -1393,9 +1538,13 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
     const source = stroke.tool === 'square' ? stroke.initialMap : stroke.map;
     const sourceTilesetIds = stroke.tool === 'square' ? stroke.initialTilesetIds : stroke.tilesetIds;
     const sourceOverrides = stroke.tool === 'square' ? stroke.initialOverrides : stroke.overrides;
-    const map = source.map(line => [...line]);
-    const tilesetIds = sourceTilesetIds.map(line => [...line]);
-    let overrides = sourceOverrides.map(override => ({ ...override }));
+    const map = source.slice();
+    const tilesetIds = sourceTilesetIds.slice();
+    const overrides = new Map(sourceOverrides.map(override => [override.index, override]));
+    for (let targetRow = top; targetRow <= bottom && targetRow < rows; targetRow += 1) {
+      map[targetRow] = [...source[targetRow]];
+      tilesetIds[targetRow] = [...sourceTilesetIds[targetRow]];
+    }
     for (let targetRow = top; targetRow <= bottom; targetRow += 1) {
       for (let targetCol = left; targetCol <= right; targetCol += 1) {
         const offsetX = (targetCol - left) % selectionWidth;
@@ -1407,10 +1556,10 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
           map[targetRow][targetCol] = tile;
           tilesetIds[targetRow][targetCol] = activeTilesetId;
           const index = targetRow * columns + targetCol;
-          const previous = overrides.find(override => override.index === index);
-          overrides = overrides.filter(override => override.index !== index);
+          const previous = overrides.get(index);
+          overrides.delete(index);
           if (stroke.flipHorizontal || stroke.flipVertical || previous?.paletteId !== undefined) {
-            overrides.push({ ...previous, index, tileIndex: tile,
+            overrides.set(index, { ...previous, index, tileIndex: tile,
               horizontalFlip: stroke.flipHorizontal || undefined,
               verticalFlip: stroke.flipVertical || undefined });
           }
@@ -1419,8 +1568,10 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
     }
     stroke.map = map;
     stroke.tilesetIds = tilesetIds;
-    stroke.overrides = overrides;
+    stroke.overrides = [...overrides.values()];
     stroke.last = { col, row };
+    pendingTilePreviewRef.current = stroke;
+    immediateTilePreviewRef.current?.(stroke);
     setTileStrokePreview({ tool: stroke.tool === 'square' ? 'square' : 'pencil', start: stroke.start, last: stroke.last });
   };
 
@@ -1443,17 +1594,22 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
     // also covers layers whose reference comes from an already painted tile.
     const context = canvasRef.current?.getContext('2d', { willReadFrequently: true });
     if (!context) return [{ col, row }];
-    const target = context.getImageData(col * grid, row * grid, grid, grid).data;
-    const equalsTarget = (candidate: Uint8ClampedArray) => {
-      for (let index = 0; index < target.length; index += 1) {
-        if (target[index] !== candidate[index]) return false;
+    const pixels = context.getImageData(0, 0, context.canvas.width, context.canvas.height).data;
+    const canvasWidth = context.canvas.width;
+    const equalsTarget = (candidateCol: number, candidateRow: number) => {
+      for (let y = 0; y < grid; y += 1) for (let x = 0; x < grid; x += 1) {
+        const targetOffset = ((row * grid + y) * canvasWidth + col * grid + x) * 4;
+        const candidateOffset = ((candidateRow * grid + y) * canvasWidth + candidateCol * grid + x) * 4;
+        for (let channel = 0; channel < 4; channel += 1) {
+          if ((pixels[targetOffset + channel] ?? 0) !== (pixels[candidateOffset + channel] ?? 0)) return false;
+        }
       }
       return true;
     };
     const matches: Array<{ col: number; row: number }> = [];
     for (let mapRow = 0; mapRow < rows; mapRow += 1) {
       for (let mapCol = 0; mapCol < columns; mapCol += 1) {
-        if (equalsTarget(context.getImageData(mapCol * grid, mapRow * grid, grid, grid).data)) matches.push({ col: mapCol, row: mapRow });
+        if (equalsTarget(mapCol, mapRow)) matches.push({ col: mapCol, row: mapRow });
       }
     }
     return matches;
@@ -1464,23 +1620,27 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
     if (!stroke) return;
     const selectedTile = (editingLayer?.selectedTiles ?? sceneElement.selectedTiles ?? [])[0];
     if (!Number.isInteger(selectedTile)) {
-      message.warning('Selecione um tile para pintar todas as ocorrências iguais.');
+      message.warning(t("world.scene.selectMatchingTile"));
       return;
     }
     const columns = Math.max(1, Math.ceil(sceneElement.width / (sceneElement.gridSize ?? 8)));
+    const overrides = new Map(stroke.overrides.map(override => [override.index, override]));
     matchingCells(col, row).forEach(cell => {
       stroke.map[cell.row][cell.col] = selectedTile;
       stroke.tilesetIds[cell.row][cell.col] = activeTilesetId;
       const index = cell.row * columns + cell.col;
-      const previous = stroke.overrides.find(override => override.index === index);
-      stroke.overrides = stroke.overrides.filter(override => override.index !== index);
+      const previous = overrides.get(index);
+      overrides.delete(index);
       if (stroke.flipHorizontal || stroke.flipVertical || previous?.paletteId !== undefined) {
-        stroke.overrides.push({ ...previous, index, tileIndex: selectedTile,
+        overrides.set(index, { ...previous, index, tileIndex: selectedTile,
           horizontalFlip: stroke.flipHorizontal || undefined,
           verticalFlip: stroke.flipVertical || undefined });
       }
     });
+    stroke.overrides = [...overrides.values()];
     stroke.last = { col, row };
+    pendingTilePreviewRef.current = stroke;
+    immediateTilePreviewRef.current?.(stroke);
   };
 
   const commitTileStroke = () => {
@@ -1527,24 +1687,8 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
     const library = palettes.palettes.length ? palettes.palettes : loadPaletteLibrary();
     const configuredPalettes = [...getConfiguredPalettes(library, settings?.colorPaletteIds), ...getPaletteSlotOptions(library, settings?.colorPaletteIds)];
     if (settingUtils.activeSubButton !== 'subAction2' && !configuredPalettes.some(palette => palette.id === paletteId)) {
-      message.warning('Selecione uma paleta antes de usar o Colorize.');
+      message.warning(t("world.scene.selectColorizePalette"));
       return;
-    }
-    if (settingUtils.activeSubButton !== 'subAction2' && paletteId) {
-      // Regular backgrounds share the GBA's 16 palette banks. A palette used
-      // in any layer occupies one shared slot, rather than granting 16 slots
-      // to every individual layer.
-      const usedPalettes = new Set((sceneElement.backgrounds ?? [])
-        .flatMap(layer => layer.tilePaletteIds ?? [])
-        .flat()
-        .filter(id => id && id !== '__original__'));
-      const slotUsage = settingUtils.colorizePaletteUsage?.sceneId === sceneElement.id
-        ? settingUtils.colorizePaletteUsage.usedSlots
-        : usedPalettes.size;
-      if (!usedPalettes.has(paletteId) && slotUsage >= 16) {
-        message.warning('O limite compartilhado de 16 paletas desta cena foi atingido.');
-        return;
-      }
     }
     next[row][col] = settingUtils.activeSubButton === 'subAction2' ? '__original__' : paletteId;
     stroke.paletteMap = next;
@@ -1627,19 +1771,13 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
       const sourceTilesetId = layerTilesetIds[row]?.[col] ?? null;
       let cells: Array<{ col: number; row: number }> = [];
       if (event.shiftKey && tile >= 0) {
-        const pending = [{ col, row }];
-        const visited = new Set<string>();
-        while (pending.length) {
-          const current = pending.pop()!;
-          const key = `${current.col}:${current.row}`;
-          const currentTilesetId = editingLayer?.tileMapTilesetIds?.[current.row]?.[current.col] ?? editingLayer?.selectedTilesetId ?? sceneElement.selectedTilesetId ?? null;
-          if (visited.has(key) || map[current.row]?.[current.col] !== tile || currentTilesetId !== sourceTilesetId) continue;
-          visited.add(key);
-          cells.push(current);
-          pending.push(
-            { col: current.col - 1, row: current.row }, { col: current.col + 1, row: current.row },
-            { col: current.col, row: current.row - 1 }, { col: current.col, row: current.row + 1 },
-          );
+        const anchor = selectedTileCells[0] ?? { col, row };
+        const left = Math.min(anchor.col, col), right = Math.max(anchor.col, col);
+        const top = Math.min(anchor.row, row), bottom = Math.max(anchor.row, row);
+        for (let selectionRow = top; selectionRow <= bottom; selectionRow++) {
+          for (let selectionCol = left; selectionCol <= right; selectionCol++) {
+            if ((map[selectionRow]?.[selectionCol] ?? -1) >= 0) cells.push({ col: selectionCol, row: selectionRow });
+          }
         }
       } else if (tile >= 0) {
         cells = selectedTileCells.some(cell => cell.col === col && cell.row === row)
@@ -1647,6 +1785,22 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
           : [{ col, row }];
       }
       cells = expandAutoTileCells(cells);
+
+      if ((event.ctrlKey || event.metaKey) && tile >= 0) {
+        const toggled = new Set(selectedTileCells.map(cell => `${cell.col}:${cell.row}`));
+        const shouldAdd = cells.some(cell => !toggled.has(`${cell.col}:${cell.row}`));
+        for (const cell of cells) {
+          const key = `${cell.col}:${cell.row}`;
+          if (shouldAdd) toggled.add(key);
+          else toggled.delete(key);
+        }
+        setSelectedTileCells(Array.from(toggled, key => {
+          const [cellCol, cellRow] = key.split(':').map(Number);
+          return { col: cellCol, row: cellRow };
+        }));
+        setTileSelectionPreview(null);
+        return;
+      }
 
       if (!event.shiftKey && (tile < 0 || !selectedTileCells.some(cell => cell.col === col && cell.row === row))) {
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -1678,13 +1832,10 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
       return;
     }
     if (tool === 'add' && subTool === 'Actor') {
-      if (actorCount >= 128) {
-        message.warning('Esta cena já atingiu o limite de 128 sprites, incluindo o Player inicial.');
-      }
       // Actors are anchored at their centre. A 16×8 actor therefore expands
       // evenly around the grid origin rather than drifting right/down.
       const actorId = uuidv4();
-      const actor = { id: actorId, actorId, name: `Actor ${(sceneElement.actors?.length ?? 0) + 1}`, x: Math.floor(x / 16) * 16 + 8, y: y + 4, width: 16, height: 8, anchor: 'center', direction: 'right', spriteId: spriteResources[0]?.id };
+        const actor = { id: actorId, actorId, name: `Actor ${(sceneElement.actors?.length ?? 0) + 1}`, x: Math.floor(x / 16) * 16 + 8, y: y + 4, width: 16, height: 8, anchor: 'center', direction: 'right', collideActors: true, spriteId: spriteResources[0]?.id };
       update({ actors: [...(sceneElement.actors ?? []), actor] });
       setSettingUtils(previous => ({ ...previous, activeSceneObject: { sceneId: sceneElement.id, type: 'actor', id: actor.id }, activeTriggerId: null }));
       return;
@@ -1774,22 +1925,31 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
     const isColorizeTool = !isEventsLayer && tool === 'colorize' && (subTool === 'subAction1' || subTool === 'subAction2' || subTool === 'subAction3');
     if (isColorizeTool) {
       if (!tilesetImage && !editingLayer?.backgroundId) {
-        message.warning('Selecione um TileSet ou um background nesta layer antes de usar o Colorize.');
+        message.warning(t("world.scene.selectColorizeSource"));
         return;
       }
       const paletteMap = Array.from({ length: rows }, (_, mapRow) => Array.from({ length: columns }, (_, mapCol) => editingLayer?.tilePaletteIds?.[mapRow]?.[mapCol] ?? null));
       colorizeStrokeRef.current = { last: { col: -1, row: -1 }, paletteMap };
       if (subTool === 'subAction3') {
         if (!editingLayer?.paintPaletteId && !settings?.colorPaletteIds?.[0]) {
-          message.warning('Selecione uma paleta antes de usar o Colorize.');
+          message.warning(t("world.scene.selectColorizePalette"));
         } else {
           matchingCells(col, row).forEach(cell => paintColorize(cell.col, cell.row));
           commitColorizeStroke();
         }
         colorizeStrokeRef.current = null;
       } else {
+        const paletteId = editingLayer?.paintPaletteId ?? (settings?.colorPaletteIds?.[0] ? '__slot__:0' : null);
+        const library = palettes.palettes.length ? palettes.palettes : loadPaletteLibrary();
+        if (subTool !== 'subAction2' && ![...getConfiguredPalettes(library, settings?.colorPaletteIds), ...getPaletteSlotOptions(library, settings?.colorPaletteIds)].some(palette => palette.id === paletteId)) {
+          colorizeStrokeRef.current = null;
+          message.warning(t("world.scene.selectColorizePalette"));
+          return;
+        }
+        colorizeStrokeRef.current.start = { col, row };
+        colorizeStrokeRef.current.last = { col, row };
+        setColorizeRectangle({ start: { col, row }, end: { col, row }, erase: subTool === 'subAction2' });
         event.currentTarget.setPointerCapture(event.pointerId);
-        paintColorize(col, row);
       }
       return;
     }
@@ -1879,7 +2039,10 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
     }
     if (autoTileStrokeRef.current) paintAutoTileStroke(col, row);
     if (tileStrokeRef.current) paintTiles(col, row);
-    if (colorizeStrokeRef.current) paintColorize(col, row);
+    if (colorizeStrokeRef.current?.start) {
+      colorizeStrokeRef.current.last = { col, row };
+      setColorizeRectangle({ start: colorizeStrokeRef.current.start, end: { col, row }, erase: settingUtils.activeSubButton === 'subAction2' });
+    }
   };
 
   const finishTriggerDrag = () => {
@@ -1894,8 +2057,16 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
       return;
     }
     if (colorizeStrokeRef.current) {
+      const stroke = colorizeStrokeRef.current;
+      if (stroke.start) {
+        const left = Math.min(stroke.start.col, stroke.last.col), right = Math.max(stroke.start.col, stroke.last.col);
+        const top = Math.min(stroke.start.row, stroke.last.row), bottom = Math.max(stroke.start.row, stroke.last.row);
+        stroke.last = { col: -1, row: -1 };
+        for (let row = top; row <= bottom; row++) for (let col = left; col <= right; col++) paintColorize(col, row);
+      }
       commitColorizeStroke();
       colorizeStrokeRef.current = null;
+      setColorizeRectangle(null);
       return;
     }
     const tileSelectionDrag = tileSelectionDragRef.current;
@@ -2013,9 +2184,11 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
           name: pieces.length > 1 ? `${collision.name ?? 'Collision'} ${index + 1}` : collision.name,
         }));
       });
+      const tileMapCellOverrides = (editingLayer?.tileMapCellOverrides ?? []).filter(cell =>
+        (map[Math.floor(cell.index / columns)]?.[cell.index % columns] ?? -1) >= 0);
       const layerMap = sceneElement.backgrounds?.some(layer => layer.layerId === editingLayerId)
-        ? sceneElement.backgrounds.map(layer => layer.layerId === editingLayerId ? { ...layer, tileMap: map, tileMapTilesetIds: tilesetIds, tilePaletteIds, ...(editingLayer?.autoTileMap ? { autoTileMap } : {}) } : layer)
-        : [...(sceneElement.backgrounds ?? []), { layerId: editingLayerId, tileMap: map, tileMapTilesetIds: tilesetIds, tilePaletteIds, ...(editingLayer?.autoTileMap ? { autoTileMap } : {}) }];
+        ? sceneElement.backgrounds.map(layer => layer.layerId === editingLayerId ? { ...layer, tileMap: map, tileMapTilesetIds: tilesetIds, tilePaletteIds, tileMapCellOverrides, ...(editingLayer?.autoTileMap ? { autoTileMap } : {}) } : layer)
+        : [...(sceneElement.backgrounds ?? []), { layerId: editingLayerId, tileMap: map, tileMapTilesetIds: tilesetIds, tilePaletteIds, tileMapCellOverrides, ...(editingLayer?.autoTileMap ? { autoTileMap } : {}) }];
       const updated = {
         ...sceneElement,
         ...(isEventsLayer ? {
@@ -2028,8 +2201,8 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
       };
       setElementSelected(updated);
       setScenes(previous => previous.map(scene => scene.id === updated.id ? updated : scene));
-      if (isEventsLayer && ((settingUtils.activeSceneObject?.type === 'actor' && erasedActorIds.has(settingUtils.activeSceneObject.id)) ||
-          (settingUtils.activeSceneObject?.type === 'trigger' && erasedTriggerIds.has(settingUtils.activeSceneObject.id)))) {
+      if (isEventsLayer && ((selectedObject?.type === 'actor' && erasedActorIds.has(selectedObject.id)) ||
+          (selectedObject?.type === 'trigger' && erasedTriggerIds.has(selectedObject.id)))) {
         setSettingUtils(previous => ({ ...previous, activeSceneObject: null, activeTriggerId: null }));
       }
       triggerStartRef.current = null;
@@ -2068,7 +2241,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
     setScenes(previous => previous.map(scene => scene.id === updated.id ? updated : scene));
     if (trigger) {
       setSettingUtils(previous => ({ ...previous, activeSceneObject: { sceneId: sceneElement.id, type: 'trigger', id: trigger.id }, activeTriggerId: trigger.id }));
-      onSelectObject?.('trigger', trigger.id);
+      onSelectObject?.(sceneElement.id, 'trigger', trigger.id);
     }
     triggerStartRef.current = null;
     triggerEndRef.current = null;
@@ -2080,7 +2253,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
 
   const startObjectDrag = (type: 'actor' | 'trigger', object: { id?: string; x: number; y: number }, event: React.PointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
-    onSelectObject?.(type, object.id!);
+    onSelectObject?.(sceneElement.id, type, object.id!);
     if (settingUtils.activeButton !== 'select') return;
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -2136,7 +2309,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
     if (event.button !== 0 || settingUtils.activeButton !== 'select') return;
     event.preventDefault();
     event.stopPropagation();
-    onSelectObject?.('trigger', trigger.id);
+    onSelectObject?.(sceneElement.id, 'trigger', trigger.id);
     event.currentTarget.setPointerCapture(event.pointerId);
     const initial = { id: trigger.id, edges, x: trigger.x, y: trigger.y, width: trigger.width, height: trigger.height };
     setResizingTrigger(initial);
@@ -2219,13 +2392,13 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
       onMouseLeave={() => handleHovered(false) }
     >
       {/* PLAYER INITIAL POSITION */}
-      <Content style={{ position: 'relative', width: sceneElement.width, height: sceneElement.height, flex: 'none', overflow: 'visible', backgroundColor: 'black', isolation: 'isolate' }}
+      <Content style={{ position: 'relative', width: sceneElement.width, height: sceneElement.height, flex: 'none', overflow: 'visible', backgroundColor: previewBackgroundColor(settings), isolation: 'isolate' }}
       >
         {imageLoading && (
-          <div aria-label="Carregando imagem da cena" style={{ position: 'absolute', left: 0, top: 0, width: sceneElement.width, height: sceneElement.height, background: `linear-gradient(110deg, ${token.colorFillSecondary} 30%, ${token.colorFillTertiary} 45%, ${token.colorFillSecondary} 60%)`, backgroundSize: '200% 100%', animation: 'gba-scene-skeleton 1.4s ease-in-out infinite', zIndex: 20, pointerEvents: 'none' }} />
+          <div aria-label={t("world.scene.loadingSceneImage")} style={{ position: 'absolute', left: 0, top: 0, width: sceneElement.width, height: sceneElement.height, background: `linear-gradient(110deg, ${token.colorFillSecondary} 30%, ${token.colorFillTertiary} 45%, ${token.colorFillSecondary} 60%)`, backgroundSize: '200% 100%', animation: 'gba-scene-skeleton 1.4s ease-in-out infinite', zIndex: 20, pointerEvents: 'none' }} />
         )}
         {/* Renderiza tileMap se disponivel */}
-        <canvas ref={canvasRef} data-scene-id={sceneElement.id} data-edit-tool={`${settingUtils.activeButton}:${settingUtils.activeSubButton}`} data-tile-editing={settingUtils.tileEditSceneId === sceneElement.id ? 'true' : 'false'} data-tile-grid={settingUtils.tileEditSceneId === sceneElement.id && (userSettings.showTileEditorGrid ?? true) ? 'visible' : 'hidden'} data-selected={isSelected ? 'true' : 'false'} data-active-object={settingUtils.activeSceneObject?.id ?? ''} onPointerDown={editCanvas} onPointerMove={event => { updateTriggerDrag(event); updatePrefabPlacementHover(event); }} onPointerUp={finishTriggerDrag} onPointerLeave={() => { tileHoverRef.current = null; setTileHover(null); setPrefabPlacementHover(null); onSceneMouseLeave?.(); }} onClick={event => {
+        <canvas ref={canvasRef} data-scene-id={sceneElement.id} data-edit-tool={`${settingUtils.activeButton}:${settingUtils.activeSubButton}`} data-tile-editing={settingUtils.tileEditSceneId === sceneElement.id ? 'true' : 'false'} data-tile-grid={settingUtils.tileEditSceneId === sceneElement.id && (userSettings.showTileEditorGrid ?? true) ? 'visible' : 'hidden'} data-selected={isSelected ? 'true' : 'false'} data-active-object={selectedObject?.id ?? ''} onPointerDown={editCanvas} onPointerMove={event => { updateTriggerDrag(event); updatePrefabPlacementHover(event); }} onPointerUp={finishTriggerDrag} onPointerLeave={() => { tileHoverRef.current = null; setTileHover(null); setPrefabPlacementHover(null); onSceneMouseLeave?.(); }} onClick={event => {
           // While the tile editor is active, clicks belong to its canvas
           // tools, including Shift+click for selecting connected tiles.
           if (settingUtils.tileEditSceneId === sceneElement.id) event.stopPropagation();
@@ -2245,7 +2418,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
           Number(sceneElement.cameraPosition?.y ?? 0),
           Number(sceneElement.width) || canvasRef.current?.width || 0,
           Number(sceneElement.height) || canvasRef.current?.height || 0,
-        ).map((rect, index) => <span key={`show-camera-view-${index}`} aria-label="Show Camera on View" style={{ position: 'absolute', left: rect.left, top: rect.top, width: rect.width, height: rect.height, boxSizing: 'border-box', background: 'rgba(130, 133, 130, .3)', pointerEvents: 'none', zIndex: 10 }}>
+        ).map((rect, index) => <span key={`show-camera-view-${index}`} aria-label={t("world.properties.showCameraOnView")} style={{ position: 'absolute', left: rect.left, top: rect.top, width: rect.width, height: rect.height, boxSizing: 'border-box', background: 'rgba(130, 133, 130, .3)', pointerEvents: 'none', zIndex: 10 }}>
           <NonScalingOutline width={rect.width} height={rect.height} color="rgba(149, 149, 149, .9)" strokeWidth={1} dashed />
         </span>)}
         {isTileEditingScene && (userSettings.showTileEditorGrid ?? true) && <svg aria-hidden="true" viewBox={`0 0 ${sceneElement.width} ${sceneElement.height}`} width={sceneElement.width} height={sceneElement.height} style={{ position: 'absolute', left: 0, top: 0, width: sceneElement.width, height: sceneElement.height, overflow: 'visible', pointerEvents: 'none', zIndex: 1 }}>
@@ -2328,12 +2501,12 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
             height: (Math.abs(preview.current.row - preview.start.row) + 1) * grid,
           } : null;
           return <div aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 5 }}>
-            {selectedTileCells.map(cell => <span key={`selected-tile-${cell.col}-${cell.row}`} style={{ position: 'absolute', left: cell.col * grid, top: cell.row * grid, width: grid, height: grid, background: 'rgba(22,119,255,.12)' }} />)}
-            {selectedRects.map((rect, index) => <span key={`selected-tile-rect-${index}`} style={{ position: 'absolute', left: rect.left * grid, top: rect.top * grid, width: (rect.right - rect.left + 1) * grid, height: (rect.bottom - rect.top + 1) * grid }}><NonScalingOutline width={(rect.right - rect.left + 1) * grid} height={(rect.bottom - rect.top + 1) * grid} color="#1677ff" strokeWidth={1} /></span>)}
-            {marquee && <span style={{ position: 'absolute', ...marquee, background: 'rgba(22,119,255,.08)' }}><NonScalingOutline width={marquee.width} height={marquee.height} color="#1677ff" strokeWidth={1} dashed /></span>}
-            {previewCells.map(cell => <span key={`moving-tile-${cell.col}-${cell.row}`} style={{ position: 'absolute', left: (cell.col + offsetCol) * grid, top: (cell.row + offsetRow) * grid, width: grid, height: grid, background: 'rgba(22,119,255,.24)' }} />)}
-            {previewRects.map((rect, index) => <span key={`moving-tile-rect-${index}`} style={{ position: 'absolute', left: rect.left * grid, top: rect.top * grid, width: (rect.right - rect.left + 1) * grid, height: (rect.bottom - rect.top + 1) * grid }}><NonScalingOutline width={(rect.right - rect.left + 1) * grid} height={(rect.bottom - rect.top + 1) * grid} color="#1677ff" strokeWidth={1} dashed /></span>)}
-            {tileHover && hoveredTile >= 0 && !hoveredIsSelected && !marquee && <span style={{ position: 'absolute', left: tileHover.col * grid, top: tileHover.row * grid, width: grid, height: grid }}><NonScalingOutline width={grid} height={grid} color="#faad14" strokeWidth={1} /></span>}
+            {selectedTileCells.map(cell => <span key={`selected-tile-${cell.col}-${cell.row}`} style={{ position: 'absolute', left: cell.col * grid, top: cell.row * grid, width: grid, height: grid, background: `color-mix(in srgb, ${token.colorPrimary} 12%, transparent)` }} />)}
+            {selectedRects.map((rect, index) => <span key={`selected-tile-rect-${index}`} style={{ position: 'absolute', left: rect.left * grid, top: rect.top * grid, width: (rect.right - rect.left + 1) * grid, height: (rect.bottom - rect.top + 1) * grid }}><NonScalingOutline width={(rect.right - rect.left + 1) * grid} height={(rect.bottom - rect.top + 1) * grid} color={token.colorPrimary} strokeWidth={1} /></span>)}
+            {marquee && <span style={{ position: 'absolute', ...marquee, background: `color-mix(in srgb, ${token.colorPrimary} 8%, transparent)` }}><NonScalingOutline width={marquee.width} height={marquee.height} color={token.colorPrimary} strokeWidth={1} dashed /></span>}
+            {previewCells.map(cell => <span key={`moving-tile-${cell.col}-${cell.row}`} style={{ position: 'absolute', left: (cell.col + offsetCol) * grid, top: (cell.row + offsetRow) * grid, width: grid, height: grid, background: `color-mix(in srgb, ${token.colorPrimary} 24%, transparent)` }} />)}
+            {previewRects.map((rect, index) => <span key={`moving-tile-rect-${index}`} style={{ position: 'absolute', left: rect.left * grid, top: rect.top * grid, width: (rect.right - rect.left + 1) * grid, height: (rect.bottom - rect.top + 1) * grid }}><NonScalingOutline width={(rect.right - rect.left + 1) * grid} height={(rect.bottom - rect.top + 1) * grid} color={token.colorPrimary} strokeWidth={1} dashed /></span>)}
+            {tileHover && hoveredTile >= 0 && !hoveredIsSelected && !marquee && <span style={{ position: 'absolute', left: tileHover.col * grid, top: tileHover.row * grid, width: grid, height: grid }}><NonScalingOutline width={grid} height={grid} color={token.colorPrimary} strokeWidth={1} /></span>}
           </div>;
         })()}
         <div aria-hidden="true" style={{ position: 'absolute', left: 0, top: 0, width: sceneElement.width, height: sceneElement.height, pointerEvents: 'none', zIndex: 20 }}>
@@ -2441,14 +2614,15 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
           const isMatchingTiles = tool === 'tiles' && subTool === 'same';
           const isColorizeBrush = tool === 'colorize' && (subTool === 'subAction1' || subTool === 'subAction2' || subTool === 'subAction3');
           const isEraseBrush = tool === 'erase' && (subTool === '8px' || subTool === '16px');
+          const isErasePreview = isEraseBrush || (isColorizeBrush && subTool === 'subAction2');
           const collisionSide = getCollisionSideForScene(settingUtils.collisionSide, sceneElement.sceneType);
           const isCollisionBrush = tool === 'collision' && settingUtils.collisionBrushSize !== 'bucket';
           const isCollisionBucket = tool === 'collision' && settingUtils.collisionBrushSize === 'bucket';
           const isTriggerBrush = tool === 'add' && subTool === 'Trigger';
           const isActorBrush = tool === 'add' && subTool === 'Actor';
           if (!isMatchingTiles && !isColorizeBrush && !isEraseBrush && !isCollisionBrush && !isCollisionBucket && !isTriggerBrush && !isActorBrush) return null;
-          const color = isActorBrush ? '#1677ff' : isCollisionBrush || isCollisionBucket ? getSceneCollisionColor(collisionSide) : isEraseBrush ? '#ff4d4f' : isTriggerBrush ? '#52c41a' : isColorizeBrush ? '#722ed1' : '#faad14';
-          const fill = isActorBrush ? 'rgba(22,119,255,.18)' : isCollisionBrush || isCollisionBucket ? getSceneCollisionFill(collisionSide, .7) : isEraseBrush ? 'rgba(255,77,79,.18)' : isTriggerBrush ? 'rgba(82,196,26,.18)' : isColorizeBrush ? 'rgba(114,46,209,.18)' : 'rgba(250,173,20,.18)';
+          const color = isActorBrush ? '#1677ff' : isCollisionBrush || isCollisionBucket ? getSceneCollisionColor(collisionSide) : isErasePreview ? '#ff4d4f' : isTriggerBrush ? '#52c41a' : isColorizeBrush ? token.colorPrimary : '#faad14';
+          const fill = isActorBrush ? 'rgba(22,119,255,.18)' : isCollisionBrush || isCollisionBucket ? getSceneCollisionFill(collisionSide, .7) : isErasePreview ? 'rgba(255,77,79,.18)' : isTriggerBrush ? 'rgba(82,196,26,.18)' : isColorizeBrush ? `color-mix(in srgb, ${token.colorPrimary} 18%, transparent)` : 'rgba(250,173,20,.18)';
           const third = grid / 3;
           const collisionBounds = collisionSide === 'top' ? { left: 0, top: 0, width: grid, height: third }
             : collisionSide === 'down' ? { left: 0, top: grid - third, width: grid, height: third }
@@ -2461,6 +2635,16 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
           const previewLeft = isActorBrush || is16pxErase ? Math.floor(tileHover.col * grid / 16) * 16 : tileHover.col * grid + (isCollisionBrush ? collisionBounds.left : 0);
           const previewTop = is16pxErase ? Math.floor(tileHover.row * grid / 16) * 16 : tileHover.row * grid + (isCollisionBrush ? collisionBounds.top : 0);
           return <span data-testid="brush-hover-preview" style={{ position: 'absolute', left: previewLeft, top: previewTop, width: previewWidth, height: previewHeight, boxSizing: 'border-box', background: fill, pointerEvents: 'none', zIndex: 7 }}><NonScalingOutline width={previewWidth} height={previewHeight} color={color} strokeWidth={1} dashed /></span>;
+        })()}
+        {colorizeRectangle && (() => {
+          const grid = sceneElement.gridSize ?? 8;
+          const left = Math.min(colorizeRectangle.start.col, colorizeRectangle.end.col) * grid;
+          const top = Math.min(colorizeRectangle.start.row, colorizeRectangle.end.row) * grid;
+          const width = (Math.abs(colorizeRectangle.end.col - colorizeRectangle.start.col) + 1) * grid;
+          const height = (Math.abs(colorizeRectangle.end.row - colorizeRectangle.start.row) + 1) * grid;
+          return <span data-testid="colorize-area-preview" style={{ position: 'absolute', left, top, width, height, pointerEvents: 'none', zIndex: 7, background: colorizeRectangle.erase ? 'rgba(255,77,79,.18)' : `color-mix(in srgb, ${token.colorPrimary} 18%, transparent)` }}>
+            <NonScalingOutline width={width} height={height} color={colorizeRectangle.erase ? '#ff4d4f' : token.colorPrimary} strokeWidth={1} dashed />
+          </span>;
         })()}
         {triggerStart && triggerEnd && (() => {
           const grid = sceneElement.gridSize ?? 8;
@@ -2481,12 +2665,12 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
           const bounds = resized ?? { x: preview?.x ?? trigger.x, y: preview?.y ?? trigger.y, width: trigger.width, height: trigger.height };
           const handleStyle = (cursor: string, style: CSSProperties): CSSProperties => ({ position: 'absolute', ...style, zIndex: 2, cursor, pointerEvents: settingUtils.activeButton === 'select' ? 'auto' : 'none' });
           const beginResize = (edges: string) => (event: React.PointerEvent<HTMLElement>) => startTriggerResize(trigger, edges, event);
-          return <span id={`scene-edit-target-${sceneElement.id}-${trigger.id}`} key={trigger.id} title={trigger.name || 'Trigger'} onPointerDown={event => { if (settingUtils.activeButton !== 'select') return; event.stopPropagation(); startObjectDrag('trigger', trigger, event); }} onPointerMove={resizingTrigger ? undefined : moveSceneObject} onPointerUp={resizingTrigger ? undefined : finishObjectDrag} onClick={event => { if (settingUtils.activeButton !== 'select') return; event.stopPropagation(); onSelectObject?.('trigger', trigger.id!); }} style={{ position: 'absolute', left: bounds.x, top: bounds.y, width: bounds.width, height: bounds.height, boxSizing: 'border-box', cursor: settingUtils.activeButton === 'select' ? 'move' : 'crosshair', pointerEvents: settingUtils.activeButton === 'select' ? 'auto' : 'none', zIndex: 2 }}>
-            <NonScalingOutline width={bounds.width} height={bounds.height} color={selectedObject?.type === 'trigger' && selectedObject.id === trigger.id ? '#faad14' : triggerDisabled ? '#8c8c8c' : '#52c41a'} fill={triggerDisabled ? 'rgba(140,140,140,.16)' : 'rgba(82,196,26,.16)'} strokeWidth={1} dashed={triggerDisabled} />
-            <span aria-label="Resize trigger top" onPointerDown={beginResize('n')} onPointerMove={resizeTrigger} onPointerUp={finishTriggerResize} style={handleStyle('ns-resize', { left: 0, right: 0, top: -4, height: 8 })} />
-            <span aria-label="Resize trigger bottom" onPointerDown={beginResize('s')} onPointerMove={resizeTrigger} onPointerUp={finishTriggerResize} style={handleStyle('ns-resize', { left: 0, right: 0, bottom: -4, height: 8 })} />
-            <span aria-label="Resize trigger left" onPointerDown={beginResize('w')} onPointerMove={resizeTrigger} onPointerUp={finishTriggerResize} style={handleStyle('ew-resize', { top: 0, bottom: 0, left: -4, width: 8 })} />
-            <span aria-label="Resize trigger right" onPointerDown={beginResize('e')} onPointerMove={resizeTrigger} onPointerUp={finishTriggerResize} style={handleStyle('ew-resize', { top: 0, bottom: 0, right: -4, width: 8 })} />
+          return <span id={`scene-edit-target-${sceneElement.id}-${trigger.id}`} key={trigger.id} title={trigger.name || 'Trigger'} onPointerDown={event => { if (settingUtils.activeButton !== 'select') return; event.stopPropagation(); startObjectDrag('trigger', trigger, event); }} onPointerMove={resizingTrigger ? undefined : moveSceneObject} onPointerUp={resizingTrigger ? undefined : finishObjectDrag} onClick={event => { if (settingUtils.activeButton !== 'select') return; event.stopPropagation(); onSelectObject?.(sceneElement.id, 'trigger', trigger.id!); }} style={{ position: 'absolute', left: bounds.x, top: bounds.y, width: bounds.width, height: bounds.height, boxSizing: 'border-box', cursor: settingUtils.activeButton === 'select' ? 'move' : 'crosshair', pointerEvents: settingUtils.activeButton === 'select' ? 'auto' : 'none', zIndex: 2 }}>
+            <NonScalingOutline width={bounds.width} height={bounds.height} color={selectedObject?.type === 'trigger' && selectedObject.id === trigger.id ? token.colorPrimary : triggerDisabled ? '#8c8c8c' : '#52c41a'} fill={triggerDisabled ? 'rgba(140,140,140,.16)' : 'rgba(82,196,26,.16)'} strokeWidth={1} dashed={triggerDisabled} />
+            <span aria-label={t("world.scene.resizeTriggerTop")} onPointerDown={beginResize('n')} onPointerMove={resizeTrigger} onPointerUp={finishTriggerResize} style={handleStyle('ns-resize', { left: 0, right: 0, top: -4, height: 8 })} />
+            <span aria-label={t("world.scene.resizeTriggerBottom")} onPointerDown={beginResize('s')} onPointerMove={resizeTrigger} onPointerUp={finishTriggerResize} style={handleStyle('ns-resize', { left: 0, right: 0, bottom: -4, height: 8 })} />
+            <span aria-label={t("world.scene.resizeTriggerLeft")} onPointerDown={beginResize('w')} onPointerMove={resizeTrigger} onPointerUp={finishTriggerResize} style={handleStyle('ew-resize', { top: 0, bottom: 0, left: -4, width: 8 })} />
+            <span aria-label={t("world.scene.resizeTriggerRight")} onPointerDown={beginResize('e')} onPointerMove={resizeTrigger} onPointerUp={finishTriggerResize} style={handleStyle('ew-resize', { top: 0, bottom: 0, right: -4, width: 8 })} />
           </span>;
         })}
         {(!isTileEditingScene || isEventsLayer) && sceneElement.actors?.map(actor => {
@@ -2500,11 +2684,11 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
           const canvasPreview = actorSpritePreviews[actorKey];
           const canvasOriginX = Number(sprite?.playerCanvasOriginX ?? 0);
           const canvasOriginY = Number(sprite?.playerCanvasOriginY ?? (sprite?.playerFrameHeight ?? 16) / 2);
-          return <span id={`scene-edit-target-${sceneElement.id}-${actor.id}`} key={actorKey} title={actor.name || 'Actor'} onPointerDown={isEventsLayer ? event => { if (settingUtils.activeButton !== 'select') return; event.stopPropagation(); startObjectDrag('actor', actor, event); } : undefined} onPointerMove={isEventsLayer ? moveSceneObject : undefined} onPointerUp={isEventsLayer ? finishObjectDrag : undefined} onClick={isEventsLayer ? event => { if (settingUtils.activeButton !== 'select') return; event.stopPropagation(); if (actor.id) onSelectObject?.('actor', actor.id); } : undefined} style={{ position: 'absolute', left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height, boxSizing: 'border-box', cursor: isEventsLayer && settingUtils.activeButton === 'select' ? 'move' : 'default', pointerEvents: isEventsLayer && settingUtils.activeButton === 'select' ? 'auto' : 'none', zIndex: isEventsLayer ? 3 : 1, overflow: 'visible' }}>
+          return <span id={`scene-edit-target-${sceneElement.id}-${actor.id}`} key={actorKey} title={actor.name || 'Actor'} onPointerDown={isEventsLayer ? event => { if (settingUtils.activeButton !== 'select') return; event.stopPropagation(); startObjectDrag('actor', actor, event); } : undefined} onPointerMove={isEventsLayer ? moveSceneObject : undefined} onPointerUp={isEventsLayer ? finishObjectDrag : undefined} onClick={isEventsLayer ? event => { if (settingUtils.activeButton !== 'select') return; event.stopPropagation(); if (actor.id) onSelectObject?.(sceneElement.id, 'actor', actor.id); } : undefined} style={{ position: 'absolute', left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height, boxSizing: 'border-box', cursor: isEventsLayer && settingUtils.activeButton === 'select' ? 'move' : 'default', pointerEvents: isEventsLayer && settingUtils.activeButton === 'select' ? 'auto' : 'none', zIndex: isEventsLayer ? 3 : 1, overflow: 'visible' }}>
             {(canvasPreview || spriteUrl) && <span aria-label={`${actor.name || 'Actor'} sprite preview`} style={{ position: 'absolute', left: bounds.width / 2 - canvasOriginX, top: bounds.height / 2 - canvasOriginY, width: canvasPreview?.width ?? sprite?.playerFrameWidth ?? 16, height: canvasPreview?.height ?? sprite?.playerFrameHeight ?? 16, backgroundImage: `url("${canvasPreview?.url ?? spriteUrl}")`, backgroundPosition: canvasPreview ? undefined : `0 ${directionRow * 33.333}%`, backgroundSize: canvasPreview ? '100% 100%' : `${((sprite?.imageWidth ?? 64) / (sprite?.playerFrameWidth ?? 16)) * 100}% ${((sprite?.imageHeight ?? 64) / (sprite?.playerFrameHeight ?? 16)) * 100}%`, backgroundRepeat: 'no-repeat', imageRendering: 'pixelated', pointerEvents: 'none', zIndex: 0 }} />}
             {isTileEditingScene && actor.showCollider === true && <ActorColliderOverlay testId={`actor-collider-${actor.id}`} left={bounds.width / 2 + Number(sprite?.playerCollisionX ?? 0)} top={bounds.height / 2 + Number(sprite?.playerCollisionY ?? 0)} width={Math.max(1, Number(sprite?.playerCollisionWidth ?? 16))} height={Math.max(1, Number(sprite?.playerCollisionHeight ?? 8))} />}
             {isEventsLayer && <span aria-hidden="true" style={{ position: 'absolute', inset: 0, boxSizing: 'border-box', pointerEvents: 'none', zIndex: 1 }}>
-              <NonScalingOutline width={bounds.width} height={bounds.height} color={selectedObject?.type === 'actor' && selectedObject.id === actor.id ? '#1677ff' : 'rgba(22,119,255,.62)'} fill="rgba(22,119,255,.18)" strokeWidth={1} />
+              <NonScalingOutline width={bounds.width} height={bounds.height} color={selectedObject?.type === 'actor' && selectedObject.id === actor.id ? token.colorPrimary : 'rgba(22,119,255,.62)'} fill="rgba(22,119,255,.18)" strokeWidth={1} />
             </span>}
           </span>;
         })}
@@ -2532,7 +2716,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
           const sceneHeight = Math.max(1, Number(sceneElement.height) || canvasRef.current?.height || 1);
           const cameraX = ((Number(sceneElement.cameraPosition?.x ?? 0) % sceneWidth) + sceneWidth) % sceneWidth;
           const cameraY = ((Number(sceneElement.cameraPosition?.y ?? 0) % sceneHeight) + sceneHeight) % sceneHeight;
-          return <span key={`variable-text-${event.id}`} aria-label="Variable text preview" style={{ position: 'absolute', left: cameraX + coordinatePixels(args, 'x'), top: cameraY + coordinatePixels(args, 'y'), display: 'block', whiteSpace: 'nowrap', height: metrics.glyphHeight, background: 'transparent', pointerEvents: 'none', zIndex: 4 }}>
+          return <span key={`variable-text-${event.id}`} aria-label={t("world.scene.variableTextPreview")} style={{ position: 'absolute', left: cameraX + coordinatePixels(args, 'x'), top: cameraY + coordinatePixels(args, 'y'), display: 'block', whiteSpace: 'nowrap', height: metrics.glyphHeight, background: 'transparent', pointerEvents: 'none', zIndex: 4 }}>
             {Array.from(value).map((character: string, index: number) => {
               const glyph = fontGlyphIndex(character);
               if (glyph < 0) return null;
@@ -2550,7 +2734,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
           const sceneHeight = Math.max(1, Number(sceneElement.height) || canvasRef.current?.height || 1);
           const cameraX = ((Number(sceneElement.cameraPosition?.x ?? 0) % sceneWidth) + sceneWidth) % sceneWidth;
           const cameraY = ((Number(sceneElement.cameraPosition?.y ?? 0) % sceneHeight) + sceneHeight) % sceneHeight;
-          return <span key={`ui-text-${event.id}`} aria-label="UI text preview" style={{ position: 'absolute', left: cameraX + coordinatePixels(args, 'x'), top: cameraY + coordinatePixels(args, 'y'), display: 'block', pointerEvents: 'none', zIndex: 5 }}>
+          return <span key={`ui-text-${event.id}`} aria-label={t("world.scene.uiTextPreview")} style={{ position: 'absolute', left: cameraX + coordinatePixels(args, 'x'), top: cameraY + coordinatePixels(args, 'y'), display: 'block', pointerEvents: 'none', zIndex: 5 }}>
             {resolveTextTemplate(String(args.text ?? ''), variables.variables).split('\n').map((line: string, lineIndex: number) => <span key={lineIndex} style={{ display: 'flex', height: metrics.glyphHeight, whiteSpace: 'nowrap' }}>
               {Array.from(line).map((character: string, index: number) => {
                 const glyph = fontGlyphIndex(character);
@@ -2567,7 +2751,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
           const player = preview.actorId === '__PLAYER__';
           const actor = sceneElement.actors?.find(actor => actor.id === preview.actorId);
           if (!player && !actor) return null;
-          const spriteId = player ? settings?.playerSpriteId : (actor as any)?.spriteId ?? actor?.actorId;
+          const spriteId = player ? playerSpriteId : (actor as any)?.spriteId ?? actor?.actorId;
           const canvasPreview = actorSpritePreviews[player ? '__PLAYER__' : actor?.id ?? ''];
           const sprite = spriteResources.find(item => item.id === spriteId) as any;
           const width = canvasPreview?.width ?? sprite?.playerFrameWidth ?? 16;
@@ -2602,7 +2786,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
         })}
         {/* Ícone do player sobreposto */}
         {settings?.startSceneId === sceneElement?.id && (() => {
-          const marker = getChangeSceneMarkerPosition({ ...sceneElement, x: 0, y: 0 }, { x: settings.startX, y: settings.startY }, spriteResources.find(item => item.id === settings.playerSpriteId));
+          const marker = getChangeSceneMarkerPosition({ ...sceneElement, x: 0, y: 0 }, { x: settings.startX, y: settings.startY }, spriteResources.find(item => item.id === playerSpriteId));
           return <PlaySquareTwoTone data-testid="initial-player-target" aria-label={t('world.initialPlayerTarget')} twoToneColor={[draggingInitialPosition ? 'orange' : 'gray', 'red']} rotate={getRotation(settings.startDirection)}
             onPointerEnter={updatePlayerTargetHover}
             onPointerMove={updatePlayerTargetHover}
@@ -2613,7 +2797,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
             onMouseDown={event => beginPlayerTargetDrag(event)} />;
         })()}
         {changeScenePreviewLayer && createPortal(changeScenePreviews.map(preview => {
-          const marker = getChangeSceneMarkerPosition(sceneElement, preview, spriteResources.find(item => item.id === settings?.playerSpriteId));
+          const marker = getChangeSceneMarkerPosition(sceneElement, preview, spriteResources.find(item => item.id === playerSpriteId));
           return (
           <PlaySquareTwoTone
             key={preview.id}
@@ -2642,10 +2826,10 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
         ); }), changeScenePreviewLayer)}
       </Content>
 
-        {pendingEventCount > 0 && <div style={{ position: 'absolute', top: 4, right: 4, zIndex: 30, pointerEvents: 'auto', display: 'flex', gap: 8, color: token.colorWarning }}>
-          <Tooltip zIndex={10000} getPopupContainer={() => document.body} trigger={['hover', 'focus']} title={t('scene.pendingEventsWarning')}>
-            <span aria-label={t('scene.pendingEventsWarning')} data-testid="scene-pending-events">
-              <Badge count={pendingEventCount} size="small" color={token.colorWarning}><WarningOutlined style={{ padding: 3, borderRadius: '50%', background: token.colorBgElevated, boxShadow: token.boxShadowSecondary }} /></Badge>
+        {(pendingEventCount > 0 || exceedsIndexedColorBudget) && <div style={{ position: 'absolute', top: 4, right: 4, zIndex: 30, pointerEvents: 'auto', display: 'flex', gap: 8, color: token.colorWarning }}>
+          <Tooltip zIndex={10000} getPopupContainer={() => document.body} trigger={['hover', 'focus']} title={t('scene.attentionWarning')}>
+            <span aria-label={t('scene.attentionWarning')} data-testid="scene-pending-events">
+              <Badge count={pendingEventCount + (exceedsIndexedColorBudget ? 1 : 0)} size="small" color={token.colorWarning}><WarningOutlined style={{ padding: 3, borderRadius: '50%', background: token.colorBgElevated, boxShadow: token.boxShadowSecondary }} /></Badge>
             </span>
           </Tooltip>
         </div>}
@@ -2654,8 +2838,8 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
       {onEditTiles && isSelected && isEditButtonVisible && settingUtils.tileEditSceneId !== sceneElement.id && (
         <Button
           ref={node => { editButtonRef.current = node; }}
-          aria-label="Edit tiles"
-          title="Edit tiles"
+          aria-label={t("world.scene.editTiles")}
+          title={t("world.scene.editTiles")}
           size="small"
           type="text"
           icon={<EditOutlined />}
@@ -2706,8 +2890,19 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
           <Tooltip title={`${limitMessage('Tiles nas layers da cena', layerTileCount, 4096)} Cada background usa blocos de 8×8.`}>
             <span style={counterStyle(layerTileCount, 4096)}>S: {layerTileCount}/4096</span>
           </Tooltip>
-          <Tooltip title={`${limitMessage(`Sprites nesta cena${hasInitialPlayer ? ' (inclui o Player inicial)' : ''}`, actorCount, 128)}`}>
-            <span style={counterStyle(actorCount, 128)}>Sprites: {spriteBudget.unbounded ? '≥' : ''}{actorCount}/128</span>
+          <Tooltip trigger={['hover', 'focus']} title={
+            <>
+              {t(hasInitialPlayer ? 'world.scene.spriteCountWithPlayer' : 'world.scene.spriteCount')}
+              {spriteBudget.transitionSprites > 0 && <div>{t('events.spriteCost.transition', { count: spriteBudget.transitionSprites })}</div>}
+              {spriteBudget.dialogueSprites > 0 && <div>{t('events.spriteCost.dialogue', { count: spriteBudget.dialogueSprites })}</div>}
+              {exceedsSpriteLimit && <div>{t('world.scene.spriteLimitWarning')}</div>}
+            </>
+          }>
+            <span tabIndex={0} style={{
+              ...counterStyle(actorCount, GBA_OBJ_LIMIT),
+              background: actorCount >= GBA_OBJ_LIMIT ? token.colorWarningBg : 'transparent',
+              color: exceedsSpriteLimit ? token.colorWarningText : undefined,
+            }}>{t("world.scene.sprites")} {spriteBudget.unbounded ? '≥' : ''}{actorCount}/{GBA_OBJ_LIMIT}</span>
           </Tooltip>
           <Tooltip title={`Triggers nesta cena: ${triggerCount}`}>
             <span style={counterStyle(triggerCount, 128)}>T: {triggerCount}</span>
@@ -2718,4 +2913,35 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
   );
 };
 
-export default GameElement;
+const arePreviewArraysEqual = (left: unknown, right: unknown) => {
+  if (left === right) return true;
+  if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+  return left.every((item, index) => {
+    const other = right[index];
+    if (item === other) return true;
+    if (!item || !other || typeof item !== 'object' || typeof other !== 'object') return false;
+    const keys = Object.keys(item);
+    return keys.length === Object.keys(other).length && keys.every(key => item[key] === other[key]);
+  });
+};
+
+const areGameElementPropsEqual = (previous: GameElementProps, next: GameElementProps) => {
+  const keys = Object.keys(previous) as Array<keyof GameElementProps>;
+  return keys.length === Object.keys(next).length && keys.every(key => {
+    if (key === 'changeScenePreviews' || key === 'cameraPreviews') {
+      return arePreviewArraysEqual(previous[key], next[key]);
+    }
+    const previousValue = previous[key];
+    const nextValue = next[key];
+    if (previousValue === nextValue) return true;
+    if (previousValue && nextValue && typeof previousValue === 'object' && typeof nextValue === 'object') {
+      const previousRecord = previousValue as Record<string, unknown>;
+      const nextRecord = nextValue as Record<string, unknown>;
+      const previousKeys = Object.keys(previousRecord);
+      return previousKeys.length === Object.keys(nextRecord).length && previousKeys.every(property => previousRecord[property] === nextRecord[property]);
+    }
+    return false;
+  });
+};
+
+export default React.memo(GameElement, areGameElementPropsEqual);

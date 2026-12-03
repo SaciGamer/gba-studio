@@ -1091,9 +1091,34 @@ class EmulatorJS {
         })();
     }
     forwardRuntimeMonitor(msg) {
+        const control = typeof msg === "string" && msg.match(/\[GBAS_MONITOR_CONTROL:1\]\s*(\d+);/);
+        if (control) {
+            const address = Number(control[1]);
+            if (address >= 0x02000000 && address <= 0x0203fffe && address % 2 === 0) {
+                this.gbaStudioMonitorAddress = address;
+                this.setRuntimeMonitorEnabled(this.gbaStudioMonitorEnabled === true, true);
+            }
+            return true;
+        }
         if (typeof msg !== "string" || !/\[GBAS_MONITOR:[12]\]/.test(msg)) return false;
         window.dispatchEvent(new CustomEvent("gba-studio:runtime-monitor", { detail: msg }));
         return true;
+    }
+    setRuntimeMonitorEnabled(enabled, force = false) {
+        this.gbaStudioMonitorEnabled = enabled === true;
+        if (!this.gameManager || !this.gbaStudioMonitorAddress) return;
+        const address = (this.gbaStudioMonitorAddress | 0x80000000) >>> 0;
+        const code = address.toString(16).toUpperCase() + (enabled ? " 0001" : " 0000");
+        if (!force && this.gbaStudioMonitorAppliedCode === code) return;
+        // Some libretro cores append cheat sets even when an index is reused.
+        // Replace the control write while preserving the user's cheat list.
+        this.gameManager.resetCheat();
+        for (let index = 0; index < this.cheats.length; index++) {
+            const cheat = this.cheats[index];
+            this.gameManager.setCheat(index, cheat.checked, cheat.code);
+        }
+        this.gameManager.setCheat(this.cheats.length, true, code);
+        this.gbaStudioMonitorAppliedCode = code;
     }
     initModule(wasmData, threadData) {
         if (typeof window.EJS_Runtime !== "function") {
@@ -2510,14 +2535,12 @@ class EmulatorJS {
 
                 this.addEventListener(submit, "click", (e) => {
                     popups[0].remove();
-                    const body = this.createPopup("EmulatorJS has exited", {});
                     setTimeout(() => {
                         this.callEvent("exit");
                     }, 20);
                 })
                 setTimeout(this.menu.close.bind(this), 20);
             } else {
-                const body = this.createPopup("EmulatorJS has exited", {});
                 setTimeout(() => {
                     this.callEvent("exit");
                 }, 20);
@@ -2566,7 +2589,7 @@ class EmulatorJS {
                 pauseButton.style.display = "none";
                 playButton.style.display = "none";
             }
-            if (this.config.buttonOpts.contextMenu.visible === false && this.isMobile === false) contextMenuButton.style.display = "none"
+            if (this.config.buttonOpts.contextMenu.visible === false) contextMenuButton.style.display = "none"
             if (this.config.buttonOpts.restart.visible === false) restartButton.style.display = "none"
             if (this.config.buttonOpts.settings.visible === false) settingButton[0].style.display = "none"
             if (this.config.buttonOpts.fullscreen.visible === false) {
@@ -2594,7 +2617,7 @@ class EmulatorJS {
             if (!this.config.buttonOpts) this.config.buttonOpts = {};
             this.config.buttonOpts.mute = false;
 
-            settingButton[0].style.display = "";
+            settingButton[0].style.display = this.config.buttonOpts.settings.visible === false ? "none" : "";
 
             // Hide all except settings button.
             pauseButton.style.display = "none";
@@ -3197,6 +3220,7 @@ class EmulatorJS {
             { id: 29, label: this.localization("SLOW MOTION") },
             { id: 28, label: this.localization("REWIND") }
         );
+        if (this.config.disableSpeedControls) buttons = buttons.filter(({ id }) => id < 27 || id > 29);
         let nums = [];
         for (let i = 0; i < buttons.length; i++) {
             nums.push(buttons[i].id);
@@ -3397,16 +3421,7 @@ class EmulatorJS {
                         textBox2.value = value;
                     }
                     if (this.controls[i][k] && this.controls[i][k].value2 !== undefined && this.controls[i][k].value2 !== "") {
-                        let value2 = this.controls[i][k].value2.toString();
-                        if (value2.includes(":")) {
-                            value2 = value2.split(":");
-                            value2 = this.localization(value2[0]) + ":" + this.localization(value2[1])
-                        } else if (!isNaN(value2)) {
-                            value2 = this.localization("BUTTON") + " " + this.localization(value2);
-                        } else {
-                            value2 = this.localization(value2);
-                        }
-                        textBox1.value = value2;
+                        textBox1.value = this.formatGamepadBinding(k, this.controls[i][k].value2);
                     }
                 })
 
@@ -3416,16 +3431,7 @@ class EmulatorJS {
                     textBox2.value = value;
                 }
                 if (this.controls[i][k] && this.controls[i][k].value2) {
-                    let value2 = this.controls[i][k].value2.toString();
-                    if (value2.includes(":")) {
-                        value2 = value2.split(":");
-                        value2 = this.localization(value2[0]) + ":" + this.localization(value2[1])
-                    } else if (!isNaN(value2)) {
-                        value2 = this.localization("BUTTON") + " " + this.localization(value2);
-                    } else {
-                        value2 = this.localization(value2);
-                    }
-                    textBox1.value = value2;
+                    textBox1.value = this.formatGamepadBinding(k, this.controls[i][k].value2);
                 }
 
                 textBoxes.appendChild(textBox1Parent);
@@ -3891,6 +3897,28 @@ class EmulatorJS {
             }
         }
     }
+    gamepadBindings(button, binding) {
+        const directions = {
+            4: ["DPAD_UP", "LEFT_STICK_Y:-1", "RIGHT_STICK_Y:-1"],
+            5: ["DPAD_DOWN", "LEFT_STICK_Y:+1", "RIGHT_STICK_Y:+1"],
+            6: ["DPAD_LEFT", "LEFT_STICK_X:-1", "RIGHT_STICK_X:-1"],
+            7: ["DPAD_RIGHT", "LEFT_STICK_X:+1", "RIGHT_STICK_X:+1"]
+        };
+        const directionalBindings = directions[button];
+        return directionalBindings?.includes(binding) && this.config?.system && this.getCore(true) === "gba"
+            ? directionalBindings : [binding];
+    }
+
+    formatGamepadBinding(button, binding) {
+        return this.gamepadBindings(button, binding).map(value => {
+            const label = String(value);
+            if (label.includes(":")) {
+                return label.split(":").map(part => this.localization(part)).join(":");
+            }
+            return !isNaN(label) ? this.localization("BUTTON") + " " + this.localization(label) : this.localization(label);
+        }).join(" / ");
+    }
+
     gamepadEvent(e) {
         if (!this.started) return;
         let gamepadIndex;
@@ -3938,10 +3966,13 @@ class EmulatorJS {
                 if (!this.controls[i][j] || this.controls[i][j].value2 === undefined) {
                     continue;
                 }
-                const controlValue = this.controls[i][j].value2;
+                const bindings = this.gamepadBindings(j, this.controls[i][j].value2);
+                const controlValue = e.type === "axischanged"
+                    ? bindings.find(binding => typeof binding === "string" && binding.split(":")[0] === e.axis)
+                    : undefined;
                 const isAnalog = this.analogAxes.includes(j);
 
-                if (["buttonup", "buttondown"].includes(e.type) && (controlValue === e.label || controlValue === e.index)) {
+                if (["buttonup", "buttondown"].includes(e.type) && (bindings.includes(e.label) || bindings.includes(e.index))) {
                     const inputValue = isAnalog ? 0x7fff : 1;
                     const isButtonUp = e.type === "buttonup";
                     const value = isButtonUp ? 0 : inputValue;
@@ -4001,7 +4032,7 @@ class EmulatorJS {
         this.virtualGamepad.classList.add("ejs_virtualGamepad_parent");
         this.elements.parent.appendChild(this.virtualGamepad);
 
-        const speedControlButtons = [
+        const speedControlButtons = this.config.disableSpeedControls ? [] : [
             { "type": "button", "text": "Fast", "id": "speed_fast", "location": "center", "left": -35, "top": 50, "fontSize": 15, "block": true, "input_value": 27 },
             { "type": "button", "text": "Slow", "id": "speed_slow", "location": "center", "left": 95, "top": 50, "fontSize": 15, "block": true, "input_value": 29 },
         ];
@@ -6152,6 +6183,7 @@ class EmulatorJS {
                 i,
             );
         }
+        if (this.gbaStudioMonitorAddress) this.setRuntimeMonitorEnabled(this.gbaStudioMonitorEnabled, true);
     }
     cheatChanged(checked, code, index) {
         if (!this.gameManager) return;

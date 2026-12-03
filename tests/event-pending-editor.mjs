@@ -46,17 +46,18 @@ try {
   await page.goto(`http://127.0.0.1:${server.address().port}`);
   const label = 'Este evento tem campos obrigatórios que ainda não foram preenchidos.';
   const warning = page.getByRole('img', { name: label, exact: true });
-  await warning.waitFor({ state: 'visible' });
-  await warning.hover();
+  const marker = warning.locator('.ant-badge-count');
+  await marker.waitFor({ state: 'visible' });
+  await marker.hover();
   await page.getByRole('tooltip').filter({ hasText: label }).waitFor({ state: 'visible' });
-  await warning.click();
+  await marker.click();
   assert.equal(await page.getByTestId('event-body').count(), 0, 'Warning must not expand the event');
   await page.getByRole('button', { name: 'Toggle actor', exact: true }).click();
-  await warning.waitFor({ state: 'detached' });
+  await marker.waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'Toggle actor', exact: true }).click();
-  await warning.waitFor({ state: 'visible' });
+  await marker.waitFor({ state: 'visible' });
   await page.getByRole('button', { name: 'Toggle disabled', exact: true }).click();
-  await warning.waitFor({ state: 'detached' });
+  await marker.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
   console.log('Event warning UI: collapsed header, localized tooltip, input updates and disabled events passed.');
 } finally {

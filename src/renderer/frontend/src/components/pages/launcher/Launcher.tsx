@@ -8,13 +8,14 @@ import {
   TeamOutlined,
   FolderOpenOutlined,
   Loading3QuartersOutlined,
-} from '@ant-design/icons';
+} from '@/components/common/EditorIcons';
 import '../../../index.css';
 import NewProjectForm from "./NewProjectForm";
 import RecentProjectList from "./RecentProjectList";
 import { LauncherCredit } from './credits';
 import { AntdToken } from '../../common/AntDToken';
 import iconGBA from '@/img/defaultImgIcon.png';
+import { useI18n } from '@/i18n/I18n';
 
 const { Sider, Content } = Layout;
 
@@ -36,6 +37,7 @@ const parseCredit = (credit: LauncherCredit): { name: string; effect: CreditEffe
 };
 
 const CreditsRoll: React.FC<{ color: string; accent: string; sourceCredits: LauncherCredit[] }> = ({ color, accent, sourceCredits }) => {
+  const { t } = useI18n();
   const credits = sourceCredits.map(parseCredit).filter(credit => credit.name);
   const loopingCredits = [...credits, ...credits];
   const openCreditLink = (href?: string) => {
@@ -58,7 +60,7 @@ const CreditsRoll: React.FC<{ color: string; accent: string; sourceCredits: Laun
       @media (prefers-reduced-motion: reduce) { .launcher-credits-track, .launcher-credit-basic, .launcher-credit-featured { animation: none; } }
     `}</style>
     <div style={{ height: 'min(60vh, 420px)', overflow: 'hidden', maskImage: 'linear-gradient(to bottom, transparent, black 14%, black 86%, transparent)' }}>
-      <div className="launcher-credits-track" aria-label="Contributors">
+      <div className="launcher-credits-track" aria-label={t('launcher.contributors')}>
         {loopingCredits.map((credit, index) => <div key={`${credit.name}-${index}`} data-credit-effect={credit.effect} className={credit.effect === 'basic' ? 'launcher-credit-basic' : credit.effect === 'featured' ? 'launcher-credit-featured' : undefined} style={{ color, backgroundImage: credit.effect === 'featured' ? `linear-gradient(90deg, ${color}, ${accent}, ${color})` : undefined, fontSize: credit.effect === 'featured' ? 28 : 22, fontWeight: credit.effect === 'featured' ? 700 : 500, letterSpacing: '.04em', textAlign: 'center', minWidth: 360, padding: '28px 24px' }}>{credit.href ? <button className="launcher-credit-link" data-credit-link={credit.href} onClick={() => openCreditLink(credit.href)}>@{credit.name}</button> : credit.name}</div>)}
       </div>
     </div>
@@ -66,6 +68,7 @@ const CreditsRoll: React.FC<{ color: string; accent: string; sourceCredits: Laun
 };
 
 const Launcher = () => {
+  const { t } = useI18n();
   const { token } = AntdToken();
 
   const [tabSelectedKey, setSelectedKey] = useState("1");
@@ -161,7 +164,7 @@ const Launcher = () => {
   }, []);
 
   const handleRemoveProject = (title: string, path: any) => {
-    message.success(`${title} removido dos recentes`);
+    message.success(t('launcher.projectRemoved', { name: title }));
     const removedProject = recentProjects.filter(project => project.path !== path);
     setRecentProjects(removedProject);
     window.electronAPI.removePreferences("recentProjects", removedProject);
@@ -224,7 +227,7 @@ const Launcher = () => {
               width={150}
               src="error"
               fallback={iconGBA}
-              alt="GBA Studio Image"
+              alt={t('launcher.imageAlt')}
               preview={false}
               style={{ marginBottom: 10, /*transition: 'transform 1.5s ease'*/ }}
               onMouseEnter={(e) => {
@@ -244,12 +247,12 @@ const Launcher = () => {
             onClick={handleMenuClick}
             style={{ background: token.colorBgLayout, height: '100%', /*borderRight: 0, marginTop: 15*/ }}
             items={[
-              { label: <span>New</span>, key: "1", icon: <FileAddOutlined />, style: { height: 26, marginBottom: 0, color: tabSelectedKey === '1' ? token.colorTextLightSolid : undefined } },
-              { label: <span>Recent</span>, key: "2", icon: <FileTextOutlined />, style: { height: 26, marginBottom: 0, color: tabSelectedKey === '2' ? token.colorTextLightSolid : undefined } },
-              { label: <span>Documentation</span>, key: "3", icon: <BookOutlined />, style: { height: 26, marginBottom: 0, color: tabSelectedKey === '3' ? token.colorTextLightSolid : undefined } },
-              { label: <span>Credits</span>, key: "4", icon: <TeamOutlined />, style: { height: 26, marginBottom: 0, color: tabSelectedKey === '4' ? token.colorTextLightSolid : undefined } },
+              { label: <span>{t('launcher.new')}</span>, key: "1", icon: <FileAddOutlined />, style: { height: 26, marginBottom: 0, color: tabSelectedKey === '1' ? token.colorTextLightSolid : undefined } },
+              { label: <span>{t('launcher.recent')}</span>, key: "2", icon: <FileTextOutlined />, style: { height: 26, marginBottom: 0, color: tabSelectedKey === '2' ? token.colorTextLightSolid : undefined } },
+              { label: <span>{t('launcher.documentation')}</span>, key: "3", icon: <BookOutlined />, style: { height: 26, marginBottom: 0, color: tabSelectedKey === '3' ? token.colorTextLightSolid : undefined } },
+              { label: <span>{t('launcher.credits')}</span>, key: "4", icon: <TeamOutlined />, style: { height: 26, marginBottom: 0, color: tabSelectedKey === '4' ? token.colorTextLightSolid : undefined } },
               // { type: 'divider' },
-              { label: <span>Open Project</span>, key: "5", icon: <FolderOpenOutlined />, style: { height: 26, marginTop: 30, color: tabSelectedKey === '5' ? token.colorTextLightSolid : undefined } }
+              { label: <span>{t('launcher.openProject')}</span>, key: "5", icon: <FolderOpenOutlined />, style: { height: 26, marginTop: 30, color: tabSelectedKey === '5' ? token.colorTextLightSolid : undefined } }
             ]}
           />
         </Sider>

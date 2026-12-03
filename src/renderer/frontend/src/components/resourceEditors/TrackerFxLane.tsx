@@ -308,7 +308,7 @@ export default memo(forwardRef<HTMLDivElement, Props>(function TrackerFxLane(pro
       </span>)}
     </div>;
   };
-  return <div className="gba-music-fx-lane" style={{ height: rulerHeight + laneHeight }} aria-label={t('music.roll.fxLane')}>
+  return <div dir="ltr" className="gba-music-fx-lane" style={{ height: rulerHeight + laneHeight }} aria-label={t('music.roll.fxLane')}>
     <div className="gba-music-fx-heading" style={{ width: 48 + props.gridWidth, flexBasis: 48 + props.gridWidth }}>
       <Tooltip title={t('music.fx.gridHint')}><b className="gba-music-fx-title">Fx</b></Tooltip>
       <Tooltip title={t('music.channels.defaultName', { number: props.channel + 1 })}>

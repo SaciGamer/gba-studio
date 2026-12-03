@@ -3,11 +3,12 @@ import WarningIndicator from '../WarningIndicator';
 import { IScriptsElement } from "@/providers/contexts/interfaces/ISceneElement";
 import { ETypeScene } from '@/providers/contexts/interfaces/ISceneElement';
 import useAppContexts from '@/providers/contexts/AppContexts';
-import { ExpandAltOutlined, ShrinkOutlined, SettingOutlined, WarningOutlined } from "@ant-design/icons";
+import { ExpandAltOutlined, ShrinkOutlined, SettingOutlined, WarningOutlined } from "@/components/common/EditorIcons";
 import { Button, Dropdown, Menu, theme, Tooltip } from "antd";
 import { Content } from "antd/es/layout/layout";
 import { useI18n } from '@/i18n/I18n';
 import { copyEvent } from './eventClipboard';
+import { useEventEditorPermissions } from './EventEditorPermissions';
 import type { EventInsertionError } from './eventTree';
 
 interface MenuEventItemProps {
@@ -26,6 +27,7 @@ interface MenuEventItemProps {
 }
 
 export default function MenuEventItem({ maximized, onToggleMaximize, event, events, onRemove, onDuplicate, onRename, onToggleDisable, hasClipboard, pasteError, onPaste, onAdd }: MenuEventItemProps) {
+  const { structureLocked } = useEventEditorPermissions();
 	const { t } = useI18n();
   const { token } = theme.useToken();
   const warningLabel = eventWarningMessage(event, t, events);
@@ -95,21 +97,21 @@ export default function MenuEventItem({ maximized, onToggleMaximize, event, even
 
   return (
     <Content style={{ position: 'static', display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6, overflow: 'visible' }}>
-      {warningLabel && <span style={{ position: 'absolute', top: 0, right: 0, zIndex: 5 }}><WarningIndicator message={warningLabel} onClick={event.command === 'EVENT_FADE_IN' && isDisabled ? () => onToggleDisable(event.id) : undefined} /></span>}
+      {warningLabel && <span style={{ position: 'absolute', top: 0, right: 0, zIndex: 5 }}><WarningIndicator message={warningLabel} onClick={!structureLocked && event.command === 'EVENT_FADE_IN' && isDisabled ? () => onToggleDisable(event.id) : undefined} /></span>}
       {panCameraUnsupported && (
         <Tooltip title="Pan Camera is not supported for Logo and Point Click scenes in the current engine mode.">
           <WarningOutlined style={{ color: '#faad14' }} />
         </Tooltip>
       )}
       {onToggleMaximize && <Tooltip title={t(maximized ? 'events.organize.restore' : 'events.organize.maximize')}>
-        <Button type="text" aria-label={t(maximized ? 'events.organize.restore' : 'events.organize.maximize')} aria-pressed={!!maximized}
+        <Button disabled={structureLocked} type="text" aria-label={t(maximized ? 'events.organize.restore' : 'events.organize.maximize')} aria-pressed={!!maximized}
           style={maximized ? { color: token.colorWarning } : undefined}
           icon={maximized ? <ShrinkOutlined /> : <ExpandAltOutlined />} onPointerDown={event => event.stopPropagation()}
           onClick={e => { e.stopPropagation(); onToggleMaximize(event.id); }} />
       </Tooltip>}
-      <Dropdown menu={{ items: (menu as any).props.items }} trigger={["click"]}>
+      <Dropdown disabled={structureLocked} menu={{ items: (menu as any).props.items }} trigger={["click"]}>
         <Tooltip title={t('events.organize.options')} trigger={['hover', 'focus']}>
-          <Button aria-label={t('events.organize.options')} type="text" onClick={(e) => e.stopPropagation()} >
+          <Button disabled={structureLocked} aria-label={t('events.organize.options')} type="text" onClick={(e) => e.stopPropagation()} >
             <SettingOutlined />
           </Button>
         </Tooltip>

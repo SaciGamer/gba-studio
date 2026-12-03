@@ -260,6 +260,7 @@ IF EXIST AUTORUN.BAT CALL AUTORUN.BAT
         })();
     }
     simulateInput(player, index, value) {
+        if (this.EJS.config.disableSpeedControls && index >= 27 && index <= 29) return;
         if (this.EJS.isNetplay) {
             this.EJS.netplay.simulateInput(player, index, value);
             return;

@@ -1,22 +1,30 @@
 import { normalizeSceneResource } from '../../shared/sceneResource';
+import { mapImageAssetReferences } from '../../shared/imageAssetIdentity';
+import { ensureImageAssetCatalog } from './imageAssetCatalog';
 import { pruneDeletedProjectEntries } from '../../shared/projectCollectionEntries';
 import os from 'os';
 import path from 'path';
 import fs from 'fs';
 import { EventEmitter } from 'events';
 import { SettingsController } from '@/controllers/SettingsController';
-import { createGenericSettingsStruct } from '@/structs/projectSettingsStruct';
 import { getPreferences } from '@/handlers/preferenceHandlers';
 import { updatePreferences } from '@/handlers/preferenceHandlers';
 import { windows, directoryPathProject, originalProjectDirectory } from '@/main';
 import { setCurrentActiveSandboxDirectory } from '@/states/tempProjectState';
 import { formatMainWindowTitle } from '@/mainI18n';
+import { ensureProjectIdentity } from './projectIdentity';
+import { archiveProjectResource, atomicProjectWrite } from './atomicProjectFile';
+import { removableProjectSandboxes } from './tempProjectCleanup';
+import { readProjectMetadata, saveApprovedProjectMigration } from './projectMigration';
 
 //Controllers
 const settingsController = SettingsController.getInstance();
 let processingToSaved = false;
 let pendingSaveOptions: SaveOptions | null = null;
 let saveInProgress = false;
+let saveRequestSequence = 0;
+let activeSaveRequestId: number | null = null;
+let saveRequestTimeout: ReturnType<typeof setTimeout> | null = null;
 let lastWindowBaseTitle = '';
 let lastProjectTitle = '';
 // Event emitter to signal save completion so other modules (eg. build) can wait
@@ -68,30 +76,59 @@ export function deletePending(type: 'scene', id: string): boolean {
 }
 
 export function prepareProjectSandbox(projectFilePath: string): { sandboxDirectory: string; originalDirectory: string } {
+    if (!fs.statSync(projectFilePath).isFile()) throw new Error('Project entrypoint is not a file');
+    ensureProjectIdentity(projectFilePath);
     const originalDirectory = path.resolve(path.dirname(projectFilePath));
-    const sandboxDirectory = createProjectSandboxDirectory(originalDirectory);
-    setCurrentActiveSandboxDirectory(sandboxDirectory);
+    const sandboxDirectory = createProjectSandboxDirectory(originalDirectory, path.basename(projectFilePath));
+    setCurrentActiveSandboxDirectory(sandboxDirectory, originalDirectory);
     return { sandboxDirectory, originalDirectory };
 }
 
 // Requisitar FE para mandar arquivos para o Save
 export function requestSaveChanges(options: SaveOptions = {}) {
     const mergedOptions: SaveOptions = { source: 'save', ...options };
+    const showSaveProgress = mergedOptions.source !== 'build' && mergedOptions.source !== 'run-live';
     console.log('..: requestSaveChanges processingToSaved:', processingToSaved, 'source:', mergedOptions.source);
     if (windows.main && processingToSaved) {
         // A close request can arrive while another save is being prepared.
         // Upgrade that pending save so it also persists to the original
         // project instead of letting the close race with a sandbox-only save.
+        const mustPersist = pendingSaveOptions?.persistToOriginal === true || mergedOptions.persistToOriginal === true;
         pendingSaveOptions = { ...(pendingSaveOptions || {}), ...mergedOptions };
+        if (mustPersist) {
+            pendingSaveOptions.persistToOriginal = true;
+            pendingSaveOptions.markAsSaved = true;
+        }
+        if (showSaveProgress && !saveInProgress) updateSaveProgress(true);
         return;
     }
 
     if (windows.main && !processingToSaved) {
         processingToSaved = true;
         pendingSaveOptions = mergedOptions;
-        updateSaveProgress(true);
-        windows.main.webContents.send('get-data', { type: 'SAVE_DATA', ...mergedOptions });
+        if (showSaveProgress) updateSaveProgress(true);
+        activeSaveRequestId = ++saveRequestSequence;
+        const requestId = activeSaveRequestId;
+        saveRequestTimeout = setTimeout(() => {
+            if (activeSaveRequestId !== requestId) return;
+            const failedOptions = pendingSaveOptions || {};
+            resetSaveRequest();
+            settingsController.setIsSaved(false);
+            emitSaveComplete(failedOptions, false);
+        }, 10000);
+        saveRequestTimeout.unref();
+        try {
+            windows.main.webContents.send('get-data', { type: 'SAVE_DATA', ...mergedOptions, requestId });
+        } catch (error) {
+            resetSaveRequest();
+            settingsController.setIsSaved(false);
+            emitSaveComplete(mergedOptions, false);
+        }
     }
+}
+
+export function isProjectSavePending(): boolean {
+    return processingToSaved;
 }
 
 export function waitForSaveComplete(timeoutMs = 10000): Promise<void> {
@@ -115,13 +152,21 @@ export function waitForSaveComplete(timeoutMs = 10000): Promise<void> {
 }
 
 // Response FE para salvar nos arquivos
-export function responseSaveChanges(dataToSave: any): boolean {
+export function responseSaveChanges(dataToSave: any, requestId?: number): boolean {
+    if (requestId !== undefined && requestId !== activeSaveRequestId) return false;
     console.log('..: DATA response to save:', dataToSave);
     const saveSucceeded = saveChanges(dataToSave, pendingSaveOptions || {});
+    resetSaveRequest();
+    return saveSucceeded;
+}
+
+function resetSaveRequest(): void {
+    if (saveRequestTimeout) clearTimeout(saveRequestTimeout);
+    saveRequestTimeout = null;
+    activeSaveRequestId = null;
     processingToSaved = false;
     pendingSaveOptions = null;
     updateSaveProgress(false);
-    return saveSucceeded;
 }
 
 // Function to save changes
@@ -136,7 +181,7 @@ export function saveChanges(dataToSave: any, options: SaveOptions = {}) {
 
         const settingsUtils = dataToSave.filter((data: any) => data._resourceType === 'setting-utils')
             .reduce((obj: any, item: any) => ({ ...obj, ...item }), {});
-        const filesToSave = dataToSave.filter((data: any) => data._resourceType !== 'setting-utils');
+        let filesToSave = dataToSave.filter((data: any) => data._resourceType !== 'setting-utils');
 
         console.log('..: saveChanges settings Datas:', settingsUtils);
         console.log('..: saveChanges all Datas:', filesToSave);
@@ -145,12 +190,14 @@ export function saveChanges(dataToSave: any, options: SaveOptions = {}) {
             ? (directoryPathProject || '')
             : (directoryPathProject || settingsUtils.projectDirectory || path.dirname(settingsUtils.projectPathFile || ''));
 
-        if (options.persistToOriginal === false && !activeProjectDirectory) {
+        if (!activeProjectDirectory || !path.isAbsolute(activeProjectDirectory) || !fs.existsSync(activeProjectDirectory)) {
             console.warn('..: Skip project write for implicit build/run-live save because no sandbox directory is active');
             emitSaveComplete(options, false);
             return false;
         }
 
+        const imageAssets = ensureImageAssetCatalog(options.persistToOriginal === false ? [activeProjectDirectory] : [originalProjectDirectory, activeProjectDirectory]);
+        filesToSave = mapImageAssetReferences(filesToSave, imageAssets);
         filesToSave.forEach((fileData: any) => {
             if (fileData && Array.isArray(fileData)) {
                 fileData.forEach((subFile: any) => {
@@ -169,7 +216,14 @@ export function saveChanges(dataToSave: any, options: SaveOptions = {}) {
 
             if (fileData && fileData._resourceType === 'project') {
                 const projectFilename = path.basename(settingsUtils.projectPathFile || 'project.gbaproj');
-                saveSettingsToStore(activeProjectDirectory, '', projectFilename, fileData);
+                const projectPath = path.join(activeProjectDirectory, projectFilename);
+                // The main process records migration completion after the
+                // transformed resources have been saved to the original.
+                const stored = fs.existsSync(projectPath) ? readProjectMetadata(projectPath) : undefined;
+                const projectData = stored
+                    ? { ...fileData, _version: stored._version, projectFormatVersion: stored.projectFormatVersion }
+                    : fileData;
+                saveSettingsToStore(activeProjectDirectory, '', projectFilename, projectData);
                 updatePreferences('recentProjects', {
                     title: projectFilename,
                     path: originalProjectDirectory || activeProjectDirectory,
@@ -178,6 +232,9 @@ export function saveChanges(dataToSave: any, options: SaveOptions = {}) {
                 });
             } else if (fileData && fileData._resourceType === 'palettes') {
                 const palettePath = path.join(activeProjectDirectory, 'project', 'palettes');
+                for (const palette of paletteResources(fileData).filter(resource => resource._deleted)) {
+                    deleteSettings(palettePath, '', palette);
+                }
                 fileData.palettes.forEach((palette: any) => saveWithFolders(palettePath, palette.name, { ...palette, _resourceType: 'palette' }));
             } else {
                 saveSettingsToStore(activeProjectDirectory, 'project', fileData._resourceType, fileData);
@@ -186,6 +243,8 @@ export function saveChanges(dataToSave: any, options: SaveOptions = {}) {
 
         if (options.persistToOriginal === true) {
             copySandboxToOriginalProject(activeProjectDirectory);
+            syncExplicitResourceChanges(activeProjectDirectory, filesToSave);
+            if (originalProjectDirectory) saveApprovedProjectMigration(originalProjectDirectory, activeProjectDirectory);
         }
 
         console.log('..: Finalizando save :..');
@@ -195,6 +254,7 @@ export function saveChanges(dataToSave: any, options: SaveOptions = {}) {
         emitSaveComplete(options);
         return true;
     } catch (error) {
+        settingsController.setIsSaved(false);
         console.error('..: Erro ao salvar configurações:', error);
         emitSaveComplete(options, false);
         return false;
@@ -209,7 +269,7 @@ function emitSaveComplete(options: SaveOptions, success = true) {
     }
 }
 
-function createProjectSandboxDirectory(originalDirectory: string): string {
+function createProjectSandboxDirectory(originalDirectory: string, projectFilename: string): string {
     const sandboxRoot = path.join(os.tmpdir(), 'gba-studio-temp', 'projects');
     fs.mkdirSync(sandboxRoot, { recursive: true });
 
@@ -217,13 +277,20 @@ function createProjectSandboxDirectory(originalDirectory: string): string {
     const maxBackups = Number(preferences.tempProjectBackupLimit ?? 5);
     const safeMaxBackups = Number.isFinite(maxBackups) && maxBackups >= 0 ? Math.floor(maxBackups) : 5;
 
+    const sandboxName = `${path.basename(originalDirectory || 'project')}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const sandboxDirectory = path.join(sandboxRoot, sandboxName);
+    fs.mkdirSync(sandboxDirectory, { recursive: true });
+    copyDirectoryContents(originalDirectory, sandboxDirectory);
+    if (!fs.existsSync(path.join(sandboxDirectory, projectFilename))) {
+        throw new Error('Project copy is incomplete; preserving existing temporary copies');
+    }
+
     if (safeMaxBackups >= 0) {
-        const entries = fs.readdirSync(sandboxRoot, { withFileTypes: true })
-            .filter((entry) => entry.isDirectory())
-            .map((entry) => ({ name: entry.name, fullPath: path.join(sandboxRoot, entry.name) }))
+        const entries = removableProjectSandboxes(sandboxRoot, [sandboxDirectory, originalDirectory])
+            .map(fullPath => ({ fullPath }))
             .sort((a, b) => fs.statSync(a.fullPath).mtimeMs - fs.statSync(b.fullPath).mtimeMs);
 
-        while (entries.length >= safeMaxBackups && entries.length > 0) {
+        while (entries.length > Math.max(0, safeMaxBackups - 1)) {
             const oldest = entries.shift();
             if (oldest) {
                 fs.rmSync(oldest.fullPath, { recursive: true, force: true });
@@ -231,15 +298,6 @@ function createProjectSandboxDirectory(originalDirectory: string): string {
         }
     }
 
-    const sandboxName = `${path.basename(originalDirectory || 'project')}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    const sandboxDirectory = path.join(sandboxRoot, sandboxName);
-
-    if (fs.existsSync(sandboxDirectory)) {
-        fs.rmSync(sandboxDirectory, { recursive: true, force: true });
-    }
-
-    fs.mkdirSync(sandboxDirectory, { recursive: true });
-    copyDirectoryContents(originalDirectory, sandboxDirectory);
     return sandboxDirectory;
 }
 
@@ -261,11 +319,10 @@ function copySandboxToOriginalProject(activeProjectDirectory: string) {
 
 /**
  * Synchronizes a sandbox without replacing the whole project directory.
- * Files are copied only when their contents changed. Asset files are always
- * preserved in the original project when they are missing from the sandbox;
- * a save must never turn a temporary/incomplete asset view into data loss.
+ * Absence from a temporary copy never authorizes deletion in the original.
+ * Explicit resource deletions/renames are handled separately by resource ID.
  */
-function syncDirectoryChanges(sourceDir: string, targetDir: string, preserveAssets = false): void {
+function syncDirectoryChanges(sourceDir: string, targetDir: string): void {
     if (!fs.existsSync(sourceDir)) {
         return;
     }
@@ -273,28 +330,27 @@ function syncDirectoryChanges(sourceDir: string, targetDir: string, preserveAsse
     fs.mkdirSync(targetDir, { recursive: true });
 
     const sourceEntries = fs.readdirSync(sourceDir, { withFileTypes: true });
-    const sourceNames = new Set(sourceEntries.map((entry) => entry.name));
-    const preserveAssetEntries = preserveAssets || path.basename(sourceDir).toLowerCase() === 'assets';
 
     for (const entry of sourceEntries) {
+        if (entry.name.endsWith('.saving')) continue;
         const sourcePath = path.join(sourceDir, entry.name);
         const targetPath = path.join(targetDir, entry.name);
 
         if (entry.isDirectory()) {
             if (fs.existsSync(targetPath) && !fs.statSync(targetPath).isDirectory()) {
-                fs.rmSync(targetPath, { force: true });
+                throw new Error(`Cannot replace original project file with directory: ${targetPath}`);
             }
-            syncDirectoryChanges(sourcePath, targetPath, preserveAssetEntries);
+            syncDirectoryChanges(sourcePath, targetPath);
             continue;
         }
 
         if (fs.existsSync(targetPath) && fs.statSync(targetPath).isDirectory()) {
-            fs.rmSync(targetPath, { recursive: true, force: true });
+            throw new Error(`Cannot replace original project directory with file: ${targetPath}`);
         }
 
         if (!filesHaveSameContents(sourcePath, targetPath)) {
             fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-            fs.copyFileSync(sourcePath, targetPath);
+            atomicProjectWrite(targetPath, fs.readFileSync(sourcePath), /\.(gbaproj|gbasres)$/i.test(targetPath));
         }
     }
 
@@ -302,11 +358,38 @@ function syncDirectoryChanges(sourceDir: string, targetDir: string, preserveAsse
         return;
     }
 
-    if (!preserveAssetEntries) {
-        for (const entry of fs.readdirSync(targetDir, { withFileTypes: true })) {
-            if (!sourceNames.has(entry.name)) {
-                fs.rmSync(path.join(targetDir, entry.name), { recursive: true, force: true });
-            }
+}
+
+function paletteResources(collection: any): any[] {
+    const active = collection.palettes.map((palette: any) => ({ ...palette, _resourceType: 'palette' }));
+    const activeIds = new Set(active.map((palette: any) => palette.id));
+    const deleted = (collection.deletedPaletteIds ?? []).filter((id: unknown) => typeof id === 'string' && id && !activeIds.has(id))
+        .map((id: string) => ({ id, _resourceType: 'palette', _deleted: true }));
+    return [...active, ...deleted];
+}
+
+function syncExplicitResourceChanges(activeDirectory: string, files: any[]) {
+    if (!originalProjectDirectory || path.resolve(activeDirectory) === path.resolve(originalProjectDirectory)) return;
+    for (const resource of files.flatMap(file => Array.isArray(file) ? file : file?._resourceType === 'palettes' ? paletteResources(file) : [])) {
+        if (!resource || typeof resource.id !== 'string' || !/^[a-z][a-z-]*$/i.test(resource._resourceType ?? '')) continue;
+        const type = resource._resourceType;
+        const target = path.join(originalProjectDirectory, 'project', `${type}s`);
+        if (!fs.existsSync(target)) continue;
+        if (resource._deleted === true) {
+            deleteSettings(target, resourceFolderName(resource.name), resource);
+            continue;
+        }
+        const source = path.join(activeDirectory, 'project', `${type}s`);
+        if (!fs.existsSync(source)) continue;
+        const filename = `${type}.gbasres`;
+        for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+            if (!entry.isDirectory()) continue;
+            const file = path.join(source, entry.name, filename);
+            if (!fs.existsSync(file) || JSON.parse(fs.readFileSync(file, 'utf8')).id !== resource.id) continue;
+            const keep = path.join(target, entry.name);
+            cleanupDuplicateScenes(target, resource.id, keep, filename);
+            if (resource._previousId) cleanupDuplicateScenes(target, resource._previousId, keep, filename);
+            break;
         }
     }
 }
@@ -323,20 +406,26 @@ function filesHaveSameContents(sourcePath: string, targetPath: string): boolean 
 
 export function copyDirectoryContents(sourceDir: string, targetDir: string) {
     if (!fs.existsSync(sourceDir)) {
-        return;
+        throw new Error(`Cannot copy missing project directory: ${sourceDir}`);
     }
 
     fs.mkdirSync(targetDir, { recursive: true });
     const entries = fs.readdirSync(sourceDir, { withFileTypes: true });
 
     entries.forEach((entry) => {
+        if (entry.name.endsWith('.saving')) return;
         const sourcePath = path.join(sourceDir, entry.name);
         const targetPath = path.join(targetDir, entry.name);
 
         if (entry.isDirectory()) {
             copyDirectoryContents(sourcePath, targetPath);
         } else {
-            fs.copyFileSync(sourcePath, targetPath);
+            try {
+                atomicProjectWrite(targetPath, fs.readFileSync(sourcePath));
+            } catch (error) {
+                const details = error instanceof Error ? error.message : String(error);
+                throw new Error(`Failed to copy project file "${sourcePath}": ${details}`, { cause: error });
+            }
         }
     });
 }
@@ -348,16 +437,14 @@ function saveSettingsToStore<T>(basePath: any, folder: string, filename: string,
     console.log('..: caminho para salvar a configuração: ', pathFileToSave);
     try {
         if (fs.existsSync(pathFileToSave)) {
-            const pathFileToBak = `${pathFileToSave}.bak`;
-            fs.renameSync(pathFileToSave, pathFileToBak);
-            fs.writeFileSync(pathFileToSave, JSON.stringify(newSettings, null, 2));
+            atomicProjectWrite(pathFileToSave, JSON.stringify(newSettings, null, 2), true);
         } else {
             const pathFileToCreate = path.join(basePath, folder ? folder : '');
             if (!fs.existsSync(pathFileToSave)) {
                 fs.mkdirSync(pathFileToCreate, { recursive: true });
             }
 
-            createGenericSettingsStruct(pathFileToCreate, filename, newSettings);
+            atomicProjectWrite(pathFileToSave, JSON.stringify(newSettings, null, 2));
         }
 
         return newSettings as unknown as T;
@@ -389,6 +476,11 @@ function saveSettingsToStore<T>(basePath: any, folder: string, filename: string,
 
 function saveWithFolders(basePath: string, name: string, newSettings: any) {
   newSettings = normalizeSceneResource(newSettings);
+  const previousId = newSettings._resourceType === 'sprite' ? newSettings._previousId : undefined;
+  if (previousId) {
+    const { _previousId, ...persisted } = newSettings;
+    newSettings = persisted;
+  }
   const folderBase = path.join(basePath, resourceFolderName(name));
   const fileName = newSettings._resourceType + ".gbasres";
   let targetFolder = folderBase;
@@ -400,10 +492,11 @@ function saveWithFolders(basePath: string, name: string, newSettings: any) {
 
     if (fs.existsSync(filePath)) {
       const oldData = JSON.parse(fs.readFileSync(filePath, "utf-8"));
-      if (oldData.id === newSettings.id) {
+      if (oldData.id === newSettings.id || (previousId && oldData.id === previousId)) {
         // mesmo id → renomeia e sobrescreve
-        fs.renameSync(filePath, filePath + ".bak");
-        fs.writeFileSync(filePath, JSON.stringify(newSettings, null, 2));
+        atomicProjectWrite(filePath, JSON.stringify(newSettings, null, 2), true);
+        cleanupDuplicateScenes(basePath, newSettings.id, targetFolder, fileName);
+        if (previousId) cleanupDuplicateScenes(basePath, previousId, targetFolder, fileName);
         return;
       } else {
         // id diferente → tenta próxima pasta
@@ -418,10 +511,11 @@ function saveWithFolders(basePath: string, name: string, newSettings: any) {
   // cria nova pasta
   fs.mkdirSync(targetFolder, { recursive: true });
   const filePath = path.join(targetFolder, fileName);
-  fs.writeFileSync(filePath, JSON.stringify(newSettings, null, 2));
+  atomicProjectWrite(filePath, JSON.stringify(newSettings, null, 2));
 
   // remove duplicados em outras pastas
   cleanupDuplicateScenes(basePath, newSettings.id, targetFolder, fileName);
+  if (previousId) cleanupDuplicateScenes(basePath, previousId, targetFolder, fileName);
 }
 
 function cleanupDuplicateScenes(basePath: string, id: string, keepFolder: string, fileName: string) {
@@ -447,10 +541,31 @@ function deleteSettings(basePath: string, folder: string, newSettings: any): voi
   console.log("..: caminho para deletar a configuração:", filePath);
 
   try {
+    // A deleted resource's name may already belong to a new UUID.
+    if (newSettings._resourceType === 'sprite' || newSettings._resourceType === 'background' || newSettings._resourceType === 'palette') {
+      if (!fs.existsSync(basePath)) return;
+      const ids = new Set([newSettings.id, newSettings._previousId].filter(value => typeof value === 'string' && value));
+      for (const entry of fs.readdirSync(basePath, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const resourceFolder = path.join(basePath, entry.name);
+        const resourceFile = path.join(resourceFolder, fileName);
+        if (!fs.existsSync(resourceFile) || !ids.has(JSON.parse(fs.readFileSync(resourceFile, 'utf8')).id)) continue;
+        if (newSettings._resourceType !== 'palette') {
+          archiveProjectResource(resourceFile);
+          continue;
+        }
+        fs.unlinkSync(resourceFile);
+        const backup = resourceFile + '.bak';
+        if (fs.existsSync(backup) && ids.has(JSON.parse(fs.readFileSync(backup, 'utf8')).id)) fs.unlinkSync(backup);
+        if (!fs.readdirSync(resourceFolder).length) fs.rmdirSync(resourceFolder);
+      }
+      return;
+    }
     if (fs.existsSync(filePath)) {
       // lê o arquivo para pegar o id
       const oldData = JSON.parse(fs.readFileSync(filePath, "utf-8"));
       const oldId = oldData.id;
+      if (oldId !== newSettings.id) return;
 
       // remove o arquivo principal
       fs.unlinkSync(filePath);
@@ -475,6 +590,7 @@ function deleteSettings(basePath: string, folder: string, newSettings: any): voi
     }
   } catch (error) {
     console.error("..: Erro ao deletar configurações:", error);
+    throw error;
   }
 }
 

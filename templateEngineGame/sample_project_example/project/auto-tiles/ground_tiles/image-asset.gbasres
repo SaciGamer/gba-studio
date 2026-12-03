@@ -1,0 +1,16 @@
+{
+  "id": "8e308f7e-b828-4ab4-aba5-051c11c7f645",
+  "_resourceType": "image-asset",
+  "folder": "auto-tiles",
+  "filename": "Ground_Tiles.png",
+  "sourceFilename": "Ground_Tiles.png",
+  "aliases": [
+    "Ground_Tiles.png",
+    "Ground_Tiles",
+    "ground_tiles"
+  ],
+  "fingerprint": "2e92ba121f976d1522e2813e089c9a052caa9bc53a9186cff519c614dd98cf93",
+  "sourceSize": 9234,
+  "sourceModifiedAt": 1697461192000,
+  "sourceFileId": "1090506678:14073748836332263"
+}

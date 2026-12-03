@@ -108,6 +108,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   dimensions, and asset drops do not accidentally import internal preview images.
 - Build target discovery rejects stale ROMs and reports missing output as a
   compilation failure; renderer builds preserve generated main-process helpers.
+- Change Layer palette planning keeps replacement backgrounds in BPP4 when
+  their assets fit a single indexed palette bank.
+- Scene color-budget indicators now follow the scene's rendering mode, avoiding
+  indexed-color warnings on direct-bitmap scenes.
 
 ## [0.4.4] - 2026-09-07
 

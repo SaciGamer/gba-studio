@@ -1,5 +1,7 @@
 import { BrowserWindow, dialog, shell, type MessageBoxOptions } from 'electron';
 import https from 'https';
+import { createMainTranslator } from '../mainI18n';
+import { getPreferences } from '../handlers/preferenceHandlers';
 
 const LATEST_RELEASE_URL = 'https://api.github.com/repos/SaciGamer/gba-studio/releases/latest';
 const DOWNLOAD_URL = 'https://sacigamer.itch.io/gba-studio/purchase';
@@ -82,6 +84,7 @@ function showUpdateMessage(parentWindow: BrowserWindow | null | undefined, optio
 }
 
 export async function checkForUpdates({ currentVersion, parentWindow, showUpToDate = false }: UpdateCheckOptions): Promise<void> {
+  const t = createMainTranslator(getPreferences().language);
   const current = parseVersion(currentVersion);
   if (!current) {
     console.warn('Cannot check updates: invalid current version', currentVersion);
@@ -96,10 +99,10 @@ export async function checkForUpdates({ currentVersion, parentWindow, showUpToDa
     if (compareVersions(latest, current) > 0) {
       const response = await showUpdateMessage(parentWindow, {
         type: 'info',
-        title: 'GBA Studio update available',
-        message: `A newer version of GBA Studio is available: ${latestVersionText.replace(/^v/i, '')}`,
-        detail: `You are using GBA Studio ${currentVersion}. Update now to the latest version?`,
-        buttons: ['Update now', 'Later'],
+        title: t('dialogs.updateTitle'),
+        message: t('dialogs.updateAvailable', { version: latestVersionText.replace(/^v/i, '') }),
+        detail: t('dialogs.updateDetail', { version: currentVersion }),
+        buttons: [t('dialogs.updateNow'), t('dialogs.later')],
         defaultId: 0,
         cancelId: 1,
       });
@@ -111,9 +114,9 @@ export async function checkForUpdates({ currentVersion, parentWindow, showUpToDa
       await showUpdateMessage(parentWindow, {
         type: 'info',
         title: 'GBA Studio',
-        message: "You're up-to-date!",
-        detail: `GBA Studio ${currentVersion} is currently the newest version available`,
-        buttons: ['OK'],
+        message: t('dialogs.upToDate'),
+        detail: t('dialogs.latestVersion', { version: currentVersion }),
+        buttons: [t('dialogs.ok')],
         defaultId: 0,
       });
     }
@@ -123,9 +126,9 @@ export async function checkForUpdates({ currentVersion, parentWindow, showUpToDa
       await showUpdateMessage(parentWindow, {
         type: 'warning',
         title: 'GBA Studio',
-        message: 'Could not check for updates.',
-        detail: 'Please check your internet connection and try again.',
-        buttons: ['OK'],
+        message: t('dialogs.updateFailed'),
+        detail: t('dialogs.checkConnection'),
+        buttons: [t('dialogs.ok')],
         defaultId: 0,
       });
     }

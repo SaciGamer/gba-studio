@@ -1,7 +1,7 @@
 {
   "_resourceType": "sprite",
   "_deleted": false,
-  "id": "door",
+  "id": "f7d732cf-3516-4c3e-84ee-02692108000d",
   "name": "door",
   "filename": "door.bmp",
   "imageWidth": 16,
@@ -19,18 +19,18 @@
   "playerCollisionHeight": 8,
   "playerAnimations": [
     {
-      "id": "idle",
+      "id": "ba98c52e-c9e5-48c3-8cec-8a3d2020100d",
       "name": "Idle",
       "type": "idle",
       "frames": [],
       "canvasFrames": [
         {
-          "id": "canvas-frame-autogen-1791566941714-0",
+          "id": "92cf3dd0-f5f8-4100-8220-85f1bace69de",
           "width": 16,
           "height": 16,
           "pieces": [
             {
-              "id": "piece-autogen-1791566941714-0-0-0",
+              "id": "2f3cb0c7-a26f-4272-858e-487cc6ab3fc5",
               "sourceX": 0,
               "sourceY": 0,
               "width": 8,
@@ -39,7 +39,7 @@
               "y": 0
             },
             {
-              "id": "piece-autogen-1791566941714-0-8-0",
+              "id": "027db5ba-b048-4914-acdd-453df20b3153",
               "sourceX": 8,
               "sourceY": 0,
               "width": 8,
@@ -50,12 +50,12 @@
           ]
         },
         {
-          "id": "canvas-frame-autogen-1791566941714-1",
+          "id": "c84b7175-cc9a-45be-b702-59388595415a",
           "width": 16,
           "height": 16,
           "pieces": [
             {
-              "id": "piece-autogen-1791566941714-1-0-0",
+              "id": "7ca1fd58-328f-4e9c-9dce-6ffc6523b191",
               "sourceX": 0,
               "sourceY": 16,
               "width": 8,
@@ -64,7 +64,7 @@
               "y": 0
             },
             {
-              "id": "piece-autogen-1791566941714-1-8-0",
+              "id": "1a081c3b-b1ac-4df1-92b6-332bf3f56dc0",
               "sourceX": 8,
               "sourceY": 16,
               "width": 8,
@@ -75,12 +75,12 @@
           ]
         },
         {
-          "id": "canvas-frame-autogen-1791566941714-2",
+          "id": "b8b73606-e70a-4cd8-a264-0ba6d727614c",
           "width": 16,
           "height": 16,
           "pieces": [
             {
-              "id": "piece-autogen-1791566941714-2-0-0",
+              "id": "5c5f40ae-f6cc-49fd-9a24-547bc66a78ee",
               "sourceX": 0,
               "sourceY": 32,
               "width": 8,
@@ -89,7 +89,7 @@
               "y": 0
             },
             {
-              "id": "piece-autogen-1791566941714-2-8-0",
+              "id": "a5aa42f2-20e4-4c05-9cda-0cc7dd5e4147",
               "sourceX": 8,
               "sourceY": 32,
               "width": 8,
@@ -99,28 +99,29 @@
             }
           ]
         }
-      ]
+      ],
+      "key": "idle"
     }
   ],
   "playerAnimationStates": [
     {
-      "id": "player",
+      "id": "15832446-6cd1-49d0-add1-4184cdeab6fa",
       "name": "open/close",
       "type": "fixed-direction",
       "animations": [
         {
-          "id": "idle",
+          "id": "ba98c52e-c9e5-48c3-8cec-8a3d2020100d",
           "name": "Idle",
           "type": "idle",
           "frames": [],
           "canvasFrames": [
             {
-              "id": "canvas-frame-autogen-1791566941714-0",
+              "id": "92cf3dd0-f5f8-4100-8220-85f1bace69de",
               "width": 16,
               "height": 16,
               "pieces": [
                 {
-                  "id": "piece-autogen-1791566941714-0-0-0",
+                  "id": "2f3cb0c7-a26f-4272-858e-487cc6ab3fc5",
                   "sourceX": 0,
                   "sourceY": 0,
                   "width": 8,
@@ -129,7 +130,7 @@
                   "y": 0
                 },
                 {
-                  "id": "piece-autogen-1791566941714-0-8-0",
+                  "id": "027db5ba-b048-4914-acdd-453df20b3153",
                   "sourceX": 8,
                   "sourceY": 0,
                   "width": 8,
@@ -140,12 +141,12 @@
               ]
             },
             {
-              "id": "canvas-frame-autogen-1791566941714-1",
+              "id": "c84b7175-cc9a-45be-b702-59388595415a",
               "width": 16,
               "height": 16,
               "pieces": [
                 {
-                  "id": "piece-autogen-1791566941714-1-0-0",
+                  "id": "7ca1fd58-328f-4e9c-9dce-6ffc6523b191",
                   "sourceX": 0,
                   "sourceY": 16,
                   "width": 8,
@@ -154,7 +155,7 @@
                   "y": 0
                 },
                 {
-                  "id": "piece-autogen-1791566941714-1-8-0",
+                  "id": "1a081c3b-b1ac-4df1-92b6-332bf3f56dc0",
                   "sourceX": 8,
                   "sourceY": 16,
                   "width": 8,
@@ -165,12 +166,12 @@
               ]
             },
             {
-              "id": "canvas-frame-autogen-1791566941714-2",
+              "id": "b8b73606-e70a-4cd8-a264-0ba6d727614c",
               "width": 16,
               "height": 16,
               "pieces": [
                 {
-                  "id": "piece-autogen-1791566941714-2-0-0",
+                  "id": "5c5f40ae-f6cc-49fd-9a24-547bc66a78ee",
                   "sourceX": 0,
                   "sourceY": 32,
                   "width": 8,
@@ -179,7 +180,7 @@
                   "y": 0
                 },
                 {
-                  "id": "piece-autogen-1791566941714-2-8-0",
+                  "id": "a5aa42f2-20e4-4c05-9cda-0cc7dd5e4147",
                   "sourceX": 8,
                   "sourceY": 32,
                   "width": 8,
@@ -189,7 +190,8 @@
                 }
               ]
             }
-          ]
+          ],
+          "key": "idle"
         }
       ]
     }

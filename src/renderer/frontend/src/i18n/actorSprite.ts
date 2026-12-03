@@ -1,0 +1,11 @@
+import type { AppLanguage } from './I18n';
+const keys = ['events.EVENT_ACTOR_CHANGE_SPRITE', 'events.description.EVENT_ACTOR_CHANGE_SPRITE', 'events.changeSprite.sprite', 'events.changeSprite.help', 'events.changeSprite.invalidState'];
+const rows: Record<AppLanguage, string[]> = {
+  en_US: ['Change Actor Sprite', 'Changes an actor or player sprite and makes its animation states available.', 'Sprite', 'Following events use the new sprite’s states and animations. Keeps the current state if available; otherwise uses the new sprite’s default state.', 'This state is unavailable in the sprite at this point in the script. Select a state again.'],
+  pt_BR: ['Trocar sprite do ator', 'Troca o sprite do ator ou player e disponibiliza seus estados de animação.', 'Sprite', 'Os eventos seguintes usam os states e animações do novo sprite. Mantém o state atual se existir; caso contrário, usa o state padrão do novo sprite.', 'Este state não está disponível no sprite neste ponto do script. Selecione um state novamente.'],
+  es_ES: ['Cambiar sprite del actor', 'Cambia el sprite del actor o jugador y habilita sus estados de animación.', 'Sprite', 'Los eventos siguientes usan los estados y animaciones del nuevo sprite. Conserva el estado actual si existe; de lo contrario, usa el predeterminado.', 'Este estado no está disponible en el sprite en este punto del script. Selecciona otro estado.'],
+  fr_FR: ['Changer le sprite de l’acteur', 'Change le sprite de l’acteur ou du joueur et rend ses états disponibles.', 'Sprite', 'Les événements suivants utilisent les états et animations du nouveau sprite. Conserve l’état actuel si disponible ; sinon utilise l’état par défaut.', 'Cet état n’est pas disponible pour le sprite à cet endroit du script. Sélectionnez un état à nouveau.'],
+  ar_SA: ['تغيير صورة الشخصية', 'يغير صورة الشخصية أو اللاعب ويتيح حالات الرسوم المتحركة الخاصة بها.', 'الصورة', 'تستخدم الأحداث التالية حالات الصورة الجديدة ورسومها المتحركة. يحتفظ بالحالة الحالية إن وجدت، وإلا يستخدم الحالة الافتراضية للصورة الجديدة.', 'هذه الحالة غير متاحة للصورة في هذا الموضع من البرنامج. اختر حالة مجددًا.'],
+};
+export const actorSpriteCatalogs = Object.fromEntries(Object.entries(rows).map(([language, values]) =>
+  [language, Object.fromEntries(keys.map((key, index) => [key, values[index]]))])) as Record<AppLanguage, Record<string, string>>;

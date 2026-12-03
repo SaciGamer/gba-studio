@@ -28,10 +28,10 @@ try {
   });
   await builder.convertWithMagick(source, title, 'title');
 
-  assert.equal(bitsPerPixel(background), 4, 'regular backgrounds must be emitted as 4 bpp BMP');
+  assert.equal(bitsPerPixel(background), 8, 'regular background sources must retain their colors for the scene 4/8 bpp planner');
   assert.equal(bitsPerPixel(title), 8, 'title images must be emitted as 8 bpp BMP');
   assert.ok(fs.existsSync(source), 'source image must remain untouched');
-  console.log('Background/title BMP depth contract passed.');
+  console.log('Background sources preserve 8 bpp colors for the scene planner; title images remain 8 bpp.');
 } finally {
   fs.rmSync(tempDir, { recursive: true, force: true });
 }

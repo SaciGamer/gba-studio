@@ -1,4 +1,5 @@
 #include "runtime_monitor.h"
+#include "execution_pause.h"
 #include "gba_studio_features.h"
 #include "numeric_values.h"
 #if GBA_STUDIO_FEATURE_SAVE
@@ -49,6 +50,9 @@
 #include "dialogue_manager.h"
 #endif
 #include "camera_manager.h"
+#if GBA_STUDIO_FEATURE_HBE
+#include "hbe_manager.h"
+#endif
 #if GBA_STUDIO_FEATURE_VARIABLES
 #include "variable_manager.h"
 #endif
@@ -135,6 +139,11 @@ Game::Game() : running(true) {
 
     // Initialize Butano
     bn::core::init();
+#if GBA_STUDIO_FEATURE_TRANSITION_MASK
+    install_transition_sprite_mask_commit();
+#elif GBA_STUDIO_FEATURE_HBE && (defined(__arm__) || defined(__thumb__))
+    bn::core::set_vblank_callback([] { HbeManager::instance().commit_spotlight_tiles(); });
+#endif
 #if GBA_STUDIO_FEATURE_SAVE && !defined(GBA_STUDIO_NATIVE_SCENE_LIFECYCLE)
     SaveManager::instance().game_hooks = {
         [](GameWorldState& state) { return GraphicsManager::instance().capture_game_world(state); },
@@ -147,6 +156,10 @@ Game::Game() : running(true) {
 
     // show_start_screen();
     start_screen_anim();
+    // Preserve the startup's white backdrop. Apply the project default only
+    // after startup finishes, before the first scene can run any events.
+    const Settings* background_settings = get_settings();
+    bn::bg_palettes::set_transparent_color(bn::color(background_settings ? background_settings->background_color : 32767));
     // play_startup_animation();
     
     // Initialize display
@@ -229,6 +242,9 @@ void Game::update() {
     AudioManager::instance().update();
 #endif
     bool dialogue_active = false;
+#if GBA_STUDIO_FEATURE_CHOICES
+    const bool menu_active = DialogueManager::instance().is_choice_visible();
+#endif
 #if GBA_STUDIO_FEATURE_DIALOGUE
     dialogue_active = DialogueManager::instance().is_visible() || DialogueManager::instance().is_choice_visible();
 #endif
@@ -240,8 +256,11 @@ void Game::update() {
 #if GBA_STUDIO_FEATURE_SHOOTER
     player_enabled = ShooterKit::instance().player_enabled();
 #endif
-    if(!dialogue_active && player_enabled && !script_controls_player) GraphicsManager::instance().move_player_from_input();
-    CameraManager::instance().update();
+    if(!ExecutionPause::paused.world)
+    {
+        if(!dialogue_active && player_enabled && !script_controls_player) GraphicsManager::instance().move_player_from_input();
+        CameraManager::instance().update();
+    }
 
     // - Scripts OnInit
     const Scenes* scene = GraphicsManager::instance().getScene();
@@ -302,17 +321,17 @@ void Game::update() {
     }
 #endif
 #if GBA_STUDIO_FEATURE_SHOOTER
-    ShooterKit::instance().update();
+    if(!ExecutionPause::paused.world) ShooterKit::instance().update();
 #endif
 #if GBA_STUDIO_FEATURE_RUMBLE
     RumbleManager::instance().update();
 #endif
 #if GBA_STUDIO_FEATURE_SHOOTER
-    if(!dialogue_active && ShooterKit::instance().running())
+    if(!ExecutionPause::paused.world && !dialogue_active && ShooterKit::instance().running())
         ShooterKit::instance().update_player(InputManager::instance().held("shoot"),
             GraphicsManager::instance().get_player_world_x(), GraphicsManager::instance().get_player_world_y());
     ShooterHit shooter_hit{};
-    while(ShooterKit::instance().poll_hit(shooter_hit))
+    while(!ExecutionPause::paused.world && ShooterKit::instance().poll_hit(shooter_hit))
     {
         if(shooter_hit.defeated && shooter_hit.archetype_id)
         {
@@ -361,13 +380,13 @@ void Game::update() {
         return;
     }
 #if GBA_STUDIO_FEATURE_SCRIPTS
+#if GBA_STUDIO_FEATURE_CHOICES
+    ScriptCommand::instance().update_button_bindings(scene->id,
+        !menu_active && !DialogueManager::instance().is_choice_visible());
+#else
     ScriptCommand::instance().update_button_bindings(scene->id);
 #endif
-
-    // For now, just check quit button
-    if (InputManager::instance().pressed("menu")) {
-        quit();
-    }
+#endif
 }
 
 /**
@@ -380,15 +399,25 @@ void Game::render() {
 
     // Aqui atualiza sprites ou backgrounds
 #if GBA_STUDIO_FEATURE_SHOOTER && !defined(GBA_STUDIO_NATIVE_SCENE_LIFECYCLE)
-    const Settings* settings = get_settings();
-    GraphicsManager::instance().sync_shooter_projectiles(
-        ShooterKit::instance(), settings && settings->shooter_config ? settings->shooter_config->projectile_sprite_id : nullptr);
-    GraphicsManager::instance().sync_shooter_drops(ShooterKit::instance());
-    GraphicsManager::instance().sync_shooter_hud(ShooterKit::instance());
+    if(!ExecutionPause::paused.world)
+    {
+        const Settings* settings = get_settings();
+        GraphicsManager::instance().sync_shooter_projectiles(
+            ShooterKit::instance(), settings && settings->shooter_config ? settings->shooter_config->projectile_sprite_id : nullptr);
+        GraphicsManager::instance().sync_shooter_drops(ShooterKit::instance());
+        GraphicsManager::instance().sync_shooter_hud(ShooterKit::instance());
+    }
 #endif
-    GraphicsManager::instance().update_sprites();
+    if(!ExecutionPause::paused.world) GraphicsManager::instance().update_sprites();
+#if GBA_STUDIO_FEATURE_HBE
+    HbeManager::instance().update_spotlight();
+    if(!ExecutionPause::paused.world) HbeManager::instance().update_position_wave();
+#endif
 #if GBA_STUDIO_FEATURE_DIALOGUE
     DialogueManager::instance().render();
+#if GBA_STUDIO_FEATURE_HBE
+    HbeManager::instance().update_spotlight_dialogue();
+#endif
 #endif
 }
 
@@ -396,6 +425,7 @@ void Game::render() {
  * Main game loop
  */
 void Game::run() {
+    RuntimeMonitor::initialize();
     BN_LOG("..: Game RUN :..");
 
     while (is_running()) {

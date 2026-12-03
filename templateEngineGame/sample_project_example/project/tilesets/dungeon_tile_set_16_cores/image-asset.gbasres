@@ -1,0 +1,16 @@
+{
+  "id": "b41c0339-cd24-4c45-9f1e-6f6c96045c74",
+  "_resourceType": "image-asset",
+  "folder": "tilesets",
+  "filename": "Dungeon_Tile_Set_16_cores.png",
+  "sourceFilename": "Dungeon_Tile_Set_16_cores.png",
+  "aliases": [
+    "Dungeon_Tile_Set_16_cores.png",
+    "Dungeon_Tile_Set_16_cores",
+    "dungeon_tile_set_16_cores"
+  ],
+  "fingerprint": "a07ec20593812595519c3361754e15c1cf1ed84a64891c782c04b4719193016a",
+  "sourceSize": 12695,
+  "sourceModifiedAt": 1793462781914.7104,
+  "sourceFileId": "1090506678:47287796087442865"
+}

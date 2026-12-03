@@ -101,6 +101,7 @@
     },
     {
       "id": "443f2347-019d-49e0-8e54-83130818131e",
+      "version": 1,
       "command": "EVENT_FADE_IN",
       "args": {
         "speed": 2,
@@ -109,7 +110,6 @@
         "__x": 80,
         "__y": 235
       },
-      "version": 1,
       "position": {
         "x": 80,
         "y": 235
@@ -122,7 +122,7 @@
       "args": {
         "volume": 10,
         "__collapse": false,
-        "musicId": "galgox_snowheart_melody"
+        "musicId": "fc45d710-e711-4353-9201-54715d704845"
       }
     },
     {
@@ -398,13 +398,13 @@
         },
         {
           "id": "443f2347-019d-49e0-8e54-83130818131e",
+          "version": 1,
           "command": "EVENT_FADE_IN",
           "args": {
             "speed": 2,
             "__automatic": true,
             "__collapse": false
           },
-          "version": 1,
           "position": {
             "x": 80,
             "y": 235

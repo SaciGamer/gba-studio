@@ -26,6 +26,7 @@ export function motionEventTitle(
   const command = aliases[event.command] ?? event.command;
   if (event.command === 'EVENT_ACTOR_SET_ANIMATION') {
     const actorId = typeof event.args?.actorId === 'string' ? event.args.actorId : '';
+    if (!actorId.trim()) return label(event.command);
     return actorAnimationTitle?.(actorId) ?? `Actor ${actorName(actorId)} Animation`;
   }
   if (!['EVENT_PAN_CAMERA', 'EVENT_MOVE_ACTOR'].includes(command)) return label(event.command);

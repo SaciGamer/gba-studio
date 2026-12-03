@@ -1,0 +1,15 @@
+{
+  "id": "f30ee529-aedd-4a12-b002-1f3d43941cd3",
+  "_resourceType": "image-asset",
+  "folder": "sprites",
+  "filename": "dead_puff.bmp",
+  "sourceFilename": "dead_puff.bmp",
+  "aliases": [
+    "dead_puff.bmp",
+    "dead_puff"
+  ],
+  "fingerprint": "2011529ea7fb0e6539c566240cd769b19f601a6a5ea7102f5ea4910c2b3f58ed",
+  "sourceSize": 50230,
+  "sourceModifiedAt": 1762822916455.1235,
+  "sourceFileId": "1090506678:107523441103523111"
+}

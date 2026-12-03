@@ -24,7 +24,7 @@ ${fs.readFileSync("tools/butano/template/include/player_physics.h", "utf8")}
 #include <set>
 #include <iostream>
 namespace bn { template<int N> using string=std::string; using std::min; using std::max; using std::clamp; }
-struct SpriteAnimationDefinition { const char* state_id; const char* animation_id; const char* animation_type; const int* frames; int frames_count; bool flip_right_to_create_left_frames; };
+struct SpriteAnimationDefinition { const char* state_id; const char* animation_id; const char* animation_type; const int* frames; int frames_count; bool flip_right_to_create_left_frames; const char* animation_key=nullptr; const char* key()const{return animation_key?animation_key:animation_id;} };
 struct Sprites { int frame_width=16,frame_height=16,canvas_origin_x=0,canvas_origin_y=0,collision_x=-4,collision_y=-4,collision_width=8,collision_height=8; const SpriteAnimationDefinition* animations=nullptr; int animations_count=0; };
 struct SceneCollision {int x,y,width,height; const char* side;};
 struct Scenes {const char* scene_type="Platformer"; const SceneCollision* collisions=nullptr; int collisions_count=0,scene_width=256,scene_height=256;};
@@ -46,7 +46,7 @@ class GraphicsManager { public:
   int player_slot=0,sprite_count=1,player_world_x=40,player_world_y=50,camera_x=0,camera_y=0,player_vertical_velocity_q8=0,player_vertical_remainder_q8=0,player_diagonal_remainder_q16=0;
   bool player_grounded=false,player_climbing=false,player_drop_through_active=false;
   int player_ignored_platform_index=-1;
-  std::string player_direction="right";
+  const char* player_diagonal_direction=nullptr;std::string player_direction="right";
   const Scenes* currentScene=nullptr; const Sprites* sprite_resources[3]{};
   std::optional<Sprite> sprites[3]{Sprite{}}; std::optional<Tiles> sprite_tiles_items[3]{Tiles{}};
   const SpriteAnimationDefinition* sprite_animations[3]{}; int sprite_animation_frames[3]{},sprite_animation_updates[3]{};
@@ -65,13 +65,20 @@ void GraphicsManager::set_player_animation(bool,const char*){}
 ${method('void GraphicsManager::move_player_from_input(')}
 int main(){GraphicsManager manager;Scenes scene;Sprites sprite;auto&input=InputManager::instance();
  scene.scene_type="Adventure";scene.scene_width=scene.scene_height=10000;manager.currentScene=&scene;manager.sprite_resources[0]=&sprite;
- manager.player_physics.config.allow_diagonal=true;
+ manager.player_physics.reset_for_scene(scene.scene_type);
+ assert(!manager.player_physics.config.allow_diagonal);
+ settings.move_speed=2;input.down={"move_right","move_down"};manager.move_player_from_input();
+ assert(manager.player_world_x==42 && manager.player_world_y==50 && !manager.player_diagonal_direction);
+ scene.scene_type="Top Down";manager.player_physics.reset_for_scene(scene.scene_type);
+ assert(manager.player_physics.config.allow_diagonal);
  for(int speed:{1,2,4}) for(int sx:{-1,1}) for(int sy:{-1,1}) {
   settings.move_speed=speed;manager.player_world_x=manager.player_world_y=5000;manager.player_diagonal_remainder_q16=0;
   input.down={sx<0?"move_left":"move_right",sy<0?"move_up":"move_down"};
   for(int frame=0;frame<1000;++frame)manager.move_player_from_input();
   const int displacement=(1000*speed*46341)/65536;
   assert(manager.player_world_x==5000+sx*displacement);assert(manager.player_world_y==5000+sy*displacement);
+  assert(std::string(manager.player_diagonal_direction)==(sy<0?(sx<0?"up-left":"up-right"):(sx<0?"down-left":"down-right")));
+  input.down.clear();manager.move_player_from_input();assert(manager.player_diagonal_direction);
  }
  input.down={"move_right"};manager.player_world_x=100;for(int frame=0;frame<10;++frame)manager.move_player_from_input();assert(manager.player_world_x==140);
  manager.player_physics.config.allow_diagonal=false;manager.player_world_y=100;input.down={"move_right","move_down"};manager.move_player_from_input();assert(manager.player_world_y==100);

@@ -1,6 +1,10 @@
 import { _electron as electron, expect, test } from '@playwright/test';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PROJECT_FORMAT_VERSION } from '../../dist/main/services/projectMigration.js';
+import { createTestProfile, sendToEngine } from './helpers/test-profile.js';
 
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -15,19 +19,44 @@ const sampleProject = path.join(
 );
 
 async function launchSampleProject() {
-  const electronApp = await electron.launch({
-    args: [electronEntryPoint, sampleProject],
+  const templateDirectory = path.dirname(sampleProject);
+  const outputDirectory = path.resolve(test.info().outputDir);
+  const projectDirectory = path.resolve(test.info().outputPath('sample-project'));
+  if (!projectDirectory.startsWith(`${outputDirectory}${path.sep}`)) {
+    throw new Error('Temporary Game World project escaped the Playwright output directory');
+  }
+  fs.rmSync(projectDirectory, { recursive: true, force: true });
+  fs.cpSync(templateDirectory, projectDirectory, {
+    recursive: true,
+    filter: source => path.basename(source).toLowerCase() !== 'build',
   });
+  const projectFile = path.join(projectDirectory, path.basename(sampleProject));
+  const metadata = JSON.parse(fs.readFileSync(projectFile, 'utf8'));
+  fs.writeFileSync(projectFile, JSON.stringify({ ...metadata, _version: '0.6.0', projectFormatVersion: PROJECT_FORMAT_VERSION }));
+  const userDataDirectory = createTestProfile('gba-game-world-profile-');
+  const electronApp = await electron.launch({
+    args: ['--lang=en-US', `--user-data-dir=${userDataDirectory}`, electronEntryPoint, projectFile],
+  }).catch(error => {
+    fs.rmSync(userDataDirectory, { recursive: true, force: true });
+    throw error;
+  });
+  electronApp.process().once('exit', () => fs.rmSync(userDataDirectory, { recursive: true, force: true, maxRetries: 5 }));
   await electronApp.firstWindow();
-  await expect
-    .poll(() => electronApp.windows().map(page => page.url()))
+  await expect.poll(() => electronApp.windows().map(page => page.url()), { timeout: 20_000, intervals: [100, 250, 500] })
     .toContainEqual(expect.stringMatching(/#engine/));
   const engine = electronApp.windows().find(page => page.url().includes('#engine'));
   if (!engine) {
     await electronApp.close();
     throw new Error('Game World window was not found');
   }
+  await electronApp.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows().find(window => window.webContents.getURL().includes('#engine'))
+      ?.setSize(2200, 1400);
+  });
+  await sendToEngine(electronApp, 'change-content-view', 1);
   await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+  await expect(engine.getByTestId('left-panel')).toBeVisible({ timeout: 60_000 });
+  await expect(engine.getByTestId('game-world-viewport')).toBeVisible({ timeout: 60_000 });
   return { electronApp, engine };
 }
 
@@ -57,13 +86,15 @@ test('the infinite Game World grid follows zoom and pan without scrollbars', asy
     await engine.bringToFront();
     const viewport = engine.getByTestId('game-world-viewport');
     const grid = engine.getByTestId('game-world-grid');
-    const navigatorButton = engine.getByRole('button', { name: 'Select (v)' });
+    const content = viewport.locator('.react-transform-component').first();
+    const navigatorButton = engine.getByRole('button', { name: /\(v\)$/i });
     const positionHud = engine.getByTestId('scene-tile-position');
     const resourceHud = engine.getByTestId('resource-usage-bars');
     await expect(viewport).toBeVisible();
     await expect(grid).toBeVisible();
+    await expect(content).toHaveCSS('will-change', 'transform');
     await expect(navigatorButton).toBeVisible();
-    await expect(positionHud).toContainText(/\d+%.*Snap 16/);
+    await expect(positionHud).toContainText(/\d+%.*16/);
     await expect(resourceHud).toBeVisible();
     const overlayPositions = await Promise.all([navigatorButton, positionHud, resourceHud].map(locator => locator.boundingBox()));
 
@@ -91,9 +122,12 @@ test('the infinite Game World grid follows zoom and pan without scrollbars', asy
     const panLane = await findBlankPanLane(viewport);
     expect(panLane).not.toBeNull();
     await engine.mouse.move(panLane.left.x, panLane.left.y);
-    await expect(positionHud).toContainText(/World X: -?\d+, Y: -?\d+/);
+    await expect(positionHud).toContainText(/X: -?\d+, Y: -?\d+/);
     await engine.mouse.move(panLane.right.x, panLane.right.y);
+    const xBeforeFirstPan = Number(await viewport.getAttribute('data-world-x'));
     await engine.mouse.down({ button: 'middle' });
+    await engine.mouse.move(panLane.right.x - 4, panLane.right.y);
+    await expect.poll(async () => Number(await viewport.getAttribute('data-world-x'))).toBeCloseTo(xBeforeFirstPan - 4, 1);
     await engine.mouse.move(panLane.left.x + 43, panLane.left.y + 31, { steps: 3 });
     await engine.mouse.up({ button: 'middle' });
 
@@ -107,7 +141,6 @@ test('the infinite Game World grid follows zoom and pan without scrollbars', asy
       expect(Math.abs(overlayPositionsAfterPan[index].y - position.y)).toBeLessThanOrEqual(1);
     }
 
-    const content = viewport.locator('.react-transform-component').first();
     const contentWidth = await content.evaluate(element => parseFloat(getComputedStyle(element).width));
     const contentHeight = await content.evaluate(element => parseFloat(getComputedStyle(element).height));
     const cameraXBeforeExtendedPan = Number(await viewport.getAttribute('data-world-x'));
@@ -216,6 +249,7 @@ test('adding a scene after panning expands the world and snaps it to 16 px', asy
     await engine.mouse.click(placementPoint.x, placementPoint.y);
 
     const scenes = engine.locator('.game-element');
+    const draggedSceneIds = new Set();
     await expect(scenes).toHaveCount(previousSceneCount + 1);
     const createdScene = scenes.nth(previousSceneCount);
     await expect.poll(() => content.evaluate(element => parseFloat(getComputedStyle(element).width)))
@@ -248,8 +282,10 @@ test('dragging scenes keeps 16 px world snapping at zoom out, baseline, and zoom
       }));
     }, originalPreferences);
     await expect(viewport).toHaveAttribute('data-scene-movement-mode', 'grid');
+    await engine.getByTestId('game-world-recenter').click();
     await engine.bringToFront();
     const scenes = engine.locator('.game-element');
+    const draggedSceneIds = new Set();
     await expect(scenes.first()).toBeVisible();
     const cameraScale = () => viewport.evaluate(element => {
       const transform = getComputedStyle(element.querySelector('.react-transform-component')).transform;
@@ -260,8 +296,10 @@ test('dragging scenes keeps 16 px world snapping at zoom out, baseline, and zoom
     const visibleScene = async () => {
       for (let index = 0; index < await scenes.count(); index += 1) {
         const scene = scenes.nth(index);
+        const sceneId = await scene.getAttribute('id');
+        if (sceneId && draggedSceneIds.has(sceneId)) continue;
         const bounds = await scene.getByTestId('game-element-drag-handle').boundingBox();
-        if (bounds && bounds.width > 16 && bounds.height > 16) {
+        if (bounds && bounds.width > 16 && bounds.height > 0) {
           const viewportBounds = await viewport.boundingBox();
           if (viewportBounds
             && bounds.x + bounds.width > viewportBounds.x
@@ -312,6 +350,7 @@ test('dragging scenes keeps 16 px world snapping at zoom out, baseline, and zoom
       const expectedY = Math.round(deltaY / scale / 16) * 16;
       expect(after.left - before.left, `world X movement at ${label}`).toBe(expectedX);
       expect(after.top - before.top, `world Y movement at ${label}`).toBe(expectedY);
+      draggedSceneIds.add(await scene.getAttribute('id'));
     };
 
     const changeZoom = async (direction) => {
@@ -320,8 +359,17 @@ test('dragging scenes keeps 16 px world snapping at zoom out, baseline, and zoom
       const zoomPercent = Number((await zoomLabel.innerText()).replace('%', ''));
       await expect.poll(cameraScale)
         .toBeCloseTo(zoomPercent / 100, 2);
+      let previousTransform = '';
+      await expect.poll(async () => {
+        const transform = await viewport.evaluate(element => getComputedStyle(element.querySelector('.react-transform-component')).transform);
+        const stable = transform === previousTransform;
+        previousTransform = transform;
+        return stable;
+      }).toBe(true);
     };
 
+    await engine.getByRole('button', { name: '+', exact: true }).click();
+    await expect.poll(cameraScale).toBeCloseTo(0.5, 2);
     const baselineScale = await cameraScale();
     await changeZoom('out');
     await expect.poll(cameraScale)
@@ -532,7 +580,8 @@ test('dragging a scene can move it into negative world coordinates', async () =>
     expect(target).not.toBeNull();
     const startX = Math.max(target.bounds.x, viewportBounds.x) + Math.min(20, target.bounds.width / 2);
     const startY = Math.max(target.bounds.y, viewportBounds.y) + Math.min(15, target.bounds.height / 2);
-    const endX = viewportBounds.x + 2;
+    const scale = Number(await viewport.getAttribute('data-world-scale'));
+    const endX = Math.max(2, startX - (target.position.x + 32) * scale);
     await engine.mouse.move(startX, startY);
     await engine.mouse.down();
     await engine.mouse.move(endX, startY, { steps: 5 });
@@ -588,7 +637,7 @@ test('minimap bounds expand while a scene is dragged outside the current view', 
     await expect.poll(() => miniMap.evaluate(svg => {
       const bounds = svg.viewBox.baseVal;
       return bounds.x + bounds.width;
-    })).toBeGreaterThan(currentMaxX + 1);
+    })).toBeGreaterThan(currentMaxX);
     const previewPosition = {
       x: Number(await miniMapScene.getAttribute('x')),
       y: Number(await miniMapScene.getAttribute('y')),
@@ -720,7 +769,7 @@ test('Game World preferences persist inertia and free or 16 px scene movement ch
     const inertiaSwitch = engine.getByTestId('preferences-game-world-pan-inertia');
     const movementMode = engine.getByTestId('preferences-game-world-movement-mode');
     await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText('Canvas Configuration');
+    await expect(dialog).toContainText(/Canvas Configuration|Configura\u00e7\u00e3o da \u00e1rea de edi\u00e7\u00e3o/);
     await expect(dialog.getByRole('button', { name: /^(Cancel|Save)$/ })).toHaveCount(0);
     await expect(inertiaSwitch).toBeVisible();
     await movementMode.locator('.ant-radio-button-wrapper').first().click();

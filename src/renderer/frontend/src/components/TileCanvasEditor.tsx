@@ -2,7 +2,7 @@ import useAppContexts from '@/providers/contexts/AppContexts';
 import { useHistory } from '@/providers/HistoryProvider';
 import { ISceneSettings } from '@/providers/contexts/interfaces/ISceneElement';
 import { useI18n } from '@/i18n/I18n';
-import { AimOutlined, ArrowLeftOutlined, BorderOutlined, DeleteOutlined, EditOutlined, EnvironmentOutlined, GatewayOutlined, PictureFilled, PlusSquareFilled, RedoOutlined, ReloadOutlined, TableOutlined, TagOutlined, UndoOutlined, ZoomInOutlined, ZoomOutOutlined } from '@ant-design/icons';
+import { AimOutlined, ArrowLeftOutlined, BorderOutlined, DeleteOutlined, EditOutlined, EnvironmentOutlined, GatewayOutlined, PictureFilled, TriggerIcon, RedoOutlined, ReloadOutlined, TableOutlined, TagOutlined, UndoOutlined, ZoomInOutlined, ZoomOutOutlined } from '@/components/common/EditorIcons';
 import { Button, Flex, Segmented, Select, Space, Tag, theme, Typography } from 'antd';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TransformComponent, TransformWrapper } from 'react-zoom-pan-pinch';
@@ -28,8 +28,10 @@ export default function TileCanvasEditor({ scene, resetPanelSize, setShowFloatBu
   const [assetReloadVersion, setAssetReloadVersion] = useState(0);
   useEffect(() => {
     const reload = () => setAssetReloadVersion(version => version + 1);
+    const rename_reload = (event: Event) => { const detail = (event as CustomEvent).detail; if (['tilesets'].includes(detail.asset.folder)) reload(); };
+    window.addEventListener('gba-studio:image-renamed', rename_reload);
     window.addEventListener('gba-studio:assets-reloaded', reload);
-    return () => window.removeEventListener('gba-studio:assets-reloaded', reload);
+    return () => { window.removeEventListener('gba-studio:image-renamed', rename_reload); window.removeEventListener('gba-studio:assets-reloaded', reload); };
   }, []);
   const active = (elementSelected?.id === scene.id ? elementSelected : scene) as ISceneSettings;
   const grid = active.gridSize ?? 16;
@@ -155,7 +157,7 @@ export default function TileCanvasEditor({ scene, resetPanelSize, setShowFloatBu
     }
     event.currentTarget.setPointerCapture(event.pointerId); setPointer(cell);
     if (tool === 'collision' || tool === 'trigger') setStart(cell);
-    else if (tool === 'actor') { update({ actors: [...(active.actors ?? []), { id: uuidv4(), name: `Actor ${(active.actors?.length ?? 0) + 1}`, x: cell.col * grid, y: cell.row * grid, width: grid, height: grid, direction: 'right' }] }); }
+    else if (tool === 'actor') { update({ actors: [...(active.actors ?? []), { id: uuidv4(), name: `Actor ${(active.actors?.length ?? 0) + 1}`, x: cell.col * grid, y: cell.row * grid, width: grid, height: grid, direction: 'right', collideActors: true }] }); }
     else if (tool === 'spawn') { update({ spawnPoints: [...(active.spawnPoints ?? []), { id: uuidv4(), name: `Spawn ${(active.spawnPoints?.length ?? 0) + 1}`, x: cell.col * grid, y: cell.row * grid, direction: 'right' }] }); }
     else { setPainting(true); paint(cell); }
   };
@@ -185,26 +187,26 @@ export default function TileCanvasEditor({ scene, resetPanelSize, setShowFloatBu
 
   const chooseTool = (next: Tool) => { setTool(next); setSettingUtils(previous => ({ ...previous, activeButton: next, activeSubButton: '' })); };
   const actions: IActions[] = [
-    { key: 'move', icon: <AimOutlined />, tooltip: 'Move (V)', active: tool === 'move', onClick: () => chooseTool('move'), subMenu: { type: SubMenuType.TOOLTIP, items: [
-      { key: 'zoomIn', icon: <ZoomInOutlined />, tooltip: 'Zoom in', onClick: () => transformRef.current?.zoomIn() }, { key: 'zoomOut', icon: <ZoomOutOutlined />, tooltip: 'Zoom out', onClick: () => transformRef.current?.zoomOut() }, { key: 'reset', icon: <ReloadOutlined />, tooltip: 'Reset view', onClick: () => transformRef.current?.resetTransform() }, { key: 'grid', icon: <TableOutlined />, tooltip: 'Grid', active: showGrid, onClick: () => setShowGrid(value => !value) },
+    { key: 'move', icon: <AimOutlined />, tooltip: t("backgrounds.interface.moveV"), active: tool === 'move', onClick: () => chooseTool('move'), subMenu: { type: SubMenuType.TOOLTIP, items: [
+      { key: 'zoomIn', icon: <ZoomInOutlined />, tooltip: t("topbar.zoomIn"), onClick: () => transformRef.current?.zoomIn() }, { key: 'zoomOut', icon: <ZoomOutOutlined />, tooltip: t("topbar.zoomOut"), onClick: () => transformRef.current?.zoomOut() }, { key: 'reset', icon: <ReloadOutlined />, tooltip: t("backgrounds.interface.resetView"), onClick: () => transformRef.current?.resetTransform() }, { key: 'grid', icon: <TableOutlined />, tooltip: t("tiles.grid"), active: showGrid, onClick: () => setShowGrid(value => !value) },
     ] } },
     { key: 'paint', type: SubMenuType.DROPDOWN, icon: <EditOutlined />, active: ['brush', 'stamp', 'fill'].includes(tool), subMenu: { items: [
-      { key: 'Brush', icon: <EditOutlined />, tooltip: 'Brush (B)', active: tool === 'brush', onClick: () => chooseTool('brush') }, { key: 'Stamp', icon: <TagOutlined />, tooltip: 'Stamp', active: tool === 'stamp', onClick: () => chooseTool('stamp') }, { key: 'Fill', icon: <PictureFilled />, tooltip: 'Fill (F)', active: tool === 'fill', onClick: () => chooseTool('fill') },
+      { key: 'Brush', icon: <EditOutlined />, tooltip: t("backgrounds.interface.brushB"), active: tool === 'brush', onClick: () => chooseTool('brush') }, { key: 'Stamp', icon: <TagOutlined />, tooltip: t("backgrounds.interface.stamp"), active: tool === 'stamp', onClick: () => chooseTool('stamp') }, { key: 'Fill', icon: <PictureFilled />, tooltip: t("backgrounds.interface.fillF"), active: tool === 'fill', onClick: () => chooseTool('fill') },
     ] } },
-    { key: 'erase', icon: <DeleteOutlined />, tooltip: 'Erase (E)', active: tool === 'erase', onClick: () => chooseTool('erase') },
-    { key: 'collision', icon: <BorderOutlined />, tooltip: 'Collision (C)', active: tool === 'collision', onClick: () => { chooseTool('collision'); setOverlay('collisions'); } },
-    { key: 'trigger', icon: <PlusSquareFilled />, tooltip: 'Trigger (T)', active: tool === 'trigger', onClick: () => { chooseTool('trigger'); setOverlay('triggers'); } },
-    { key: 'actor', icon: <GatewayOutlined />, tooltip: 'Actor (A)', active: tool === 'actor', onClick: () => { chooseTool('actor'); setOverlay('objects'); } },
-    { key: 'spawn', icon: <EnvironmentOutlined />, tooltip: 'Spawn point (P)', active: tool === 'spawn', onClick: () => { chooseTool('spawn'); setOverlay('objects'); } },
+    { key: 'erase', icon: <DeleteOutlined />, tooltip: t("backgrounds.interface.eraseE"), active: tool === 'erase', onClick: () => chooseTool('erase') },
+    { key: 'collision', icon: <BorderOutlined />, tooltip: t("backgrounds.interface.collisionC"), active: tool === 'collision', onClick: () => { chooseTool('collision'); setOverlay('collisions'); } },
+    { key: 'trigger', icon: <TriggerIcon />, tooltip: t("backgrounds.interface.triggerT"), active: tool === 'trigger', onClick: () => { chooseTool('trigger'); setOverlay('triggers'); } },
+    { key: 'actor', icon: <GatewayOutlined />, tooltip: t("backgrounds.interface.actorA"), active: tool === 'actor', onClick: () => { chooseTool('actor'); setOverlay('objects'); } },
+    { key: 'spawn', icon: <EnvironmentOutlined />, tooltip: t("backgrounds.interface.spawnPointP"), active: tool === 'spawn', onClick: () => { chooseTool('spawn'); setOverlay('objects'); } },
   ];
 
   return <Flex vertical style={{ width: '100%', height: '100%', minHeight: 0, position: 'relative', background: token.colorBgLayout }}>
     <FloatButtons actions={actions} onResetPanelSize={resetPanelSize} onShowFloatButton={setShowFloatButton} showFloatButton={showFloatButton} />
     <Flex align="center" justify="space-between" gap={8} style={{ padding: '8px 12px 8px 82px', borderBottom: `1px solid ${token.colorBorderSecondary}`, background: token.colorBgContainer }}>
-      <Segmented value={overlay} onChange={value => setOverlay(value as Overlay)} options={[{ label: 'Tiles', value: 'tiles' }, { label: `Collision ${active.collisions?.length ?? 0}`, value: 'collisions' }, { label: `Triggers ${active.triggers?.length ?? 0}`, value: 'triggers' }, { label: `Objects ${(active.actors?.length ?? 0) + (active.spawnPoints?.length ?? 0)}`, value: 'objects' }]} />
-      <Space>{onExit && <Button icon={<ArrowLeftOutlined />} onClick={onExit}>Back to world</Button>}<Button icon={<UndoOutlined />} disabled={!canUndo} onClick={undo} /><Button icon={<RedoOutlined />} disabled={!canRedo} onClick={redo} /><Select value={active.renderMode ?? 'regular_tilemap'} style={{ width: 260 }} onChange={renderMode => update({ renderMode })} options={[{ value: 'regular_tilemap', label: t('tiles.regular') }, { value: 'palette_bitmap', label: t('tiles.paletteBitmap') }, { value: 'direct_bitmap', label: t('tiles.directBitmap') }]} /></Space>
+      <Segmented value={overlay} onChange={value => setOverlay(value as Overlay)} options={[{ label: t("images.tiles"), value: 'tiles' }, { label: t("backgrounds.interface.collision", { value0: String(active.collisions?.length ?? 0) }), value: 'collisions' }, { label: t("backgrounds.interface.triggers", { value0: String(active.triggers?.length ?? 0) }), value: 'triggers' }, { label: t("backgrounds.interface.objects", { value0: String((active.actors?.length ?? 0) + (active.spawnPoints?.length ?? 0)) }), value: 'objects' }]} />
+      <Space>{onExit && <Button icon={<ArrowLeftOutlined />} onClick={onExit}>{t("backgrounds.interface.backToWorld")}</Button>}<Button icon={<UndoOutlined />} disabled={!canUndo} onClick={undo} /><Button icon={<RedoOutlined />} disabled={!canRedo} onClick={redo} /><Select value={active.renderMode ?? 'regular_tilemap'} style={{ width: 260 }} onChange={renderMode => update({ renderMode })} options={[{ value: 'regular_tilemap', label: t('tiles.regular') }, { value: 'palette_bitmap', label: t('tiles.paletteBitmap') }, { value: 'direct_bitmap', label: t('tiles.directBitmap') }]} /></Space>
     </Flex>
-    <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}><TransformWrapper ref={transformRef} minScale={0.25} maxScale={8} centerOnInit limitToBounds={false} wheel={{ step: .1 }} panning={{ disabled: tool !== 'move' }} doubleClick={{ disabled: true }}><TransformComponent wrapperStyle={{ width: '100%', height: '100%' }} contentStyle={{ width, height }}><canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={() => setPointer(null)} style={{ width, height, display: 'block', imageRendering: 'pixelated', cursor: tool === 'move' ? 'grab' : 'crosshair', boxShadow: token.boxShadowSecondary }} /></TransformComponent></TransformWrapper></div>
-    <Flex align="center" justify="space-between" style={{ minHeight: 28, paddingInline: 10, borderTop: `1px solid ${token.colorBorderSecondary}`, background: token.colorBgContainer }}><Typography.Text type="secondary">{active.name} · {columns}×{rows} · {width}×{height}px · grid {grid}px</Typography.Text><Flex gap={6}><Tag>{tool}</Tag>{pointer && <Typography.Text type="secondary">x {pointer.col}, y {pointer.row}</Typography.Text>}</Flex></Flex>
+    <div dir="ltr" style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}><TransformWrapper ref={transformRef} minScale={0.25} maxScale={8} centerOnInit limitToBounds={false} wheel={{ step: .1 }} panning={{ disabled: tool !== 'move' }} doubleClick={{ disabled: true }}><TransformComponent wrapperStyle={{ width: '100%', height: '100%' }} contentStyle={{ width, height }}><canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={() => setPointer(null)} style={{ width, height, display: 'block', imageRendering: 'pixelated', cursor: tool === 'move' ? 'grab' : 'crosshair', boxShadow: token.boxShadowSecondary }} /></TransformComponent></TransformWrapper></div>
+    <Flex align="center" justify="space-between" style={{ minHeight: 28, paddingInline: 10, borderTop: `1px solid ${token.colorBorderSecondary}`, background: token.colorBgContainer }}><Typography.Text type="secondary">{active.name} · {columns}×{rows} · {width}×{height}{t("backgrounds.interface.pxGrid")} {grid}px</Typography.Text><Flex gap={6}><Tag>{tool}</Tag>{pointer && <Typography.Text type="secondary">x {pointer.col}, y {pointer.row}</Typography.Text>}</Flex></Flex>
   </Flex>;
 }

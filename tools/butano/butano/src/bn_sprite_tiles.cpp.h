@@ -30,6 +30,11 @@ int available_items_count()
     return sprite_tiles_manager::available_items_count();
 }
 
+void reclaim_unused()
+{
+    sprite_tiles_manager::update();
+}
+
 void log_status()
 {
     #if BN_CFG_LOG_ENABLED

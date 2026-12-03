@@ -1,0 +1,19 @@
+{
+  "id": "d612cc95-5785-4c7b-8263-118f9b596534",
+  "_resourceType": "image-asset",
+  "folder": "backgrounds",
+  "filename": "background_in_castle.bmp",
+  "sourceFilename": "background_in_castle.bmp",
+  "aliases": [
+    "background_in_castle.bmp",
+    "background_in_castle"
+  ],
+  "fingerprint": "ab56634b20434b75875b7e84ca3c13c7274f14354f177f94f4028c3a58ce5de7",
+  "sourceSize": 66614,
+  "sourceModifiedAt": 1763056200888.236,
+  "sourceFileId": "1090506678:9007199255538478",
+  "paletteTreatment": {
+    "equalize": true,
+    "limit": 0
+  }
+}

@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { build } from 'esbuild';
+import { chromium, expect } from '@playwright/test';
+const frontend = path.resolve('src/renderer/frontend/src');
+const bundle = await build({ stdin: { resolveDir: frontend, loader: 'tsx', contents: `
+import React,{useState}from'react';import{createRoot}from'react-dom/client';import{ConfigProvider,Tooltip}from'antd';import PointerSlider from'./components/PointerSlider';
+function Fixture(){const[value,setValue]=useState(.5),[rtl,setRtl]=useState(false),[disabled,setDisabled]=useState(false);window.setRtl=setRtl;window.setDisabled=setDisabled;window.value=value;return <React.StrictMode><ConfigProvider direction={rtl?'rtl':'ltr'}><div style={{height:2200,padding:80}}><Tooltip title="Volume help"><div style={{width:300}}><PointerSlider ariaLabelForHandle="Volume" min={0} max={1} step={.01} value={value} disabled={disabled} onChange={setValue} onChangeComplete={value=>window.completed.push(value)} tooltip={{formatter:value=>Math.round(value*100)+'%'}}/></div></Tooltip></div></ConfigProvider></React.StrictMode>};createRoot(document.getElementById('root')).render(<Fixture/>);` }, bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', alias: { '@': frontend }, define: { 'process.env.NODE_ENV': '"development"' } });
+const browser = await chromium.launch({ headless: true });
+try {
+  const page=await browser.newPage({hasTouch:true,viewport:{width:800,height:600}});const warnings=[];page.on('console',m=>{if(/findDOMNode|non-passive|Unable to preventDefault/i.test(m.text()))warnings.push(m.text());});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.setContent('<div id="root"></div>');
+  await page.evaluate(()=>{window.completed=[];window.blocking=[];const original=EventTarget.prototype.addEventListener;EventTarget.prototype.addEventListener=function(type,listener,options){if(type==='touchmove'&&!(typeof options==='object'&&options?.passive))window.blocking.push(type);return original.call(this,type,listener,options);};});
+  await page.addScriptTag({content:bundle.outputFiles[0].text});
+  const handle=page.getByRole('slider',{name:'Volume'}),slider=page.locator('.ant-slider');
+  await expect(handle).toHaveAttribute('aria-valuenow','0.5');
+  const bounds=await slider.boundingBox();assert.ok(bounds);
+  const at=f=>({x:bounds.x+bounds.width*f,y:bounds.y+bounds.height/2});
+  await page.mouse.click(at(.25).x,at(.25).y);
+  await expect(handle).toHaveAttribute('aria-valuenow','0.25');
+  await handle.focus();await handle.press('End');await handle.press('ArrowLeft');await expect(handle).toHaveAttribute('aria-valuenow','0.99');
+  await page.mouse.move(at(.99).x,at(.99).y);await page.mouse.down();await page.mouse.move(at(1).x+100,at(1).y);await page.mouse.up();
+  await expect(handle).toHaveAttribute('aria-valuenow','1');
+  const cdp=await page.context().newCDPSession(page);
+  const touch=async(type,point)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:point?[{x:point.x,y:point.y,id:1}]:[]});
+  const scroll=await page.evaluate(()=>scrollY);
+  await touch('touchStart',at(.8));await touch('touchMove',at(.2));await touch('touchEnd');
+  await expect(handle).toHaveAttribute('aria-valuenow','0.2');
+  assert.equal(await page.evaluate(()=>scrollY),scroll,'Dragging with touch must not scroll the page');
+  const completed=await page.evaluate(()=>window.completed.length);
+  await touch('touchStart',at(.3));await touch('touchCancel');
+  await expect.poll(()=>page.evaluate(()=>window.completed.length)).toBe(completed+1);
+  await page.evaluate(()=>window.setDisabled(true));await expect(handle).toHaveAttribute('aria-disabled','true');
+  const before=await page.evaluate(()=>window.value);await page.mouse.click(at(.7).x,at(.7).y);assert.equal(await page.evaluate(()=>window.value),before);
+  await page.evaluate(()=>{window.setDisabled(false);window.setRtl(true);});
+  await expect(handle).toHaveAttribute('aria-disabled','false');
+  await expect(slider).toHaveClass(/ant-slider-rtl/);
+  await page.mouse.click(at(.25).x,at(.25).y);await expect(handle).toHaveAttribute('aria-valuenow','0.75');
+  assert.deepEqual(await page.evaluate(()=>window.blocking),[]);assert.deepEqual(warnings,[]);assert.deepEqual(errors,[]);
+  console.log('Ant Design pointer slider: mouse/track/keyboard/touch, capture outside track, cancellation, disabled state, RTL and no blocking touchmove listeners or DOM-ref warnings passed.');
+} finally {await browser.close();}

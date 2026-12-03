@@ -31,7 +31,14 @@ export function useSceneTileAnimationFrames(sceneId: string, animations: readonl
     setFrames(initial);
     if(!playing || !initial.length) return;
     let started = performance.now();
-    const pauseReasons = new Set<string>([...(isPanelResizing() ? ['resize'] : []), ...(isPlayerTargetDragging() ? ['target'] : [])]);
+    const isEventTextInput = (target: Element | null) => target instanceof HTMLElement
+      && target.matches('input, textarea, [contenteditable="true"], [role="textbox"]')
+      && Boolean(target.closest('.gba-event-list, [data-event-preview-area]'));
+    const pauseReasons = new Set<string>([
+      ...(isPanelResizing() ? ['resize'] : []),
+      ...(isPlayerTargetDragging() ? ['target'] : []),
+      ...(isEventTextInput(document.activeElement) ? ['event-input'] : []),
+    ]);
     let pausedAt: number | null = pauseReasons.size ? started : null;
     let pausedDuration = 0;
     let request = 0;
@@ -50,6 +57,24 @@ export function useSceneTileAnimationFrames(sceneId: string, animations: readonl
         request = requestAnimationFrame(update);
       }
     };
+    const setEventInputPaused = (paused: boolean) => {
+      if (paused) pauseReasons.add('event-input'); else pauseReasons.delete('event-input');
+      if (pauseReasons.size && pausedAt === null) {
+        pausedAt = performance.now();
+        cancelAnimationFrame(request);
+      } else if (!pauseReasons.size && pausedAt !== null) {
+        const now = performance.now();
+        pausedDuration += now - pausedAt;
+        pausedAt = null;
+        request = requestAnimationFrame(update);
+      }
+    };
+    let focusCheck = 0;
+    const focusIn = (event: FocusEvent) => setEventInputPaused(isEventTextInput(event.target as Element | null));
+    const focusOut = () => {
+      cancelAnimationFrame(focusCheck);
+      focusCheck = requestAnimationFrame(() => setEventInputPaused(isEventTextInput(document.activeElement)));
+    };
     const update = () => {
       if(pausedAt !== null) return;
       const next = resolveTileAnimationFrames(animations ?? [], Math.floor((performance.now() - started - pausedDuration) * 60 / 1000), sceneId, hidden ?? [], layerTilesetIds);
@@ -60,11 +85,16 @@ export function useSceneTileAnimationFrames(sceneId: string, animations: readonl
     window.addEventListener('gba-studio:world-pan', setPaused);
     window.addEventListener('gba-studio:panel-resize', setPaused);
     window.addEventListener('gba-studio:player-target-drag', setPaused);
+    document.addEventListener('focusin', focusIn, true);
+    document.addEventListener('focusout', focusOut, true);
     if (!pauseReasons.size) request = requestAnimationFrame(update);
     return () => {
       window.removeEventListener('gba-studio:world-pan', setPaused);
       window.removeEventListener('gba-studio:panel-resize', setPaused);
       window.removeEventListener('gba-studio:player-target-drag', setPaused);
+      document.removeEventListener('focusin', focusIn, true);
+      document.removeEventListener('focusout', focusOut, true);
+      cancelAnimationFrame(focusCheck);
       cancelAnimationFrame(request);
     };
   }, [initial, playing]);

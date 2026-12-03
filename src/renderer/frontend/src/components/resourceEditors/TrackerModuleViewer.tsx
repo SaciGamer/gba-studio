@@ -3,7 +3,7 @@ import { trackerChannelAllowsInstrument, type TrackerChannelSettings } from '@/u
 import { trackerEffectLabel } from '@/utils/trackerEffectLabels';
 import { trackerMixerStorageKey } from '@/utils/trackerMixerState';
 import { createTrackerNoteAudition } from '@/utils/trackerNoteAudition';
-import { CustomerServiceOutlined } from '@ant-design/icons';
+import { CustomerServiceOutlined } from '@/components/common/EditorIcons';
 import { Alert, App, Button, Empty, Flex, message, Select, Tag, Tooltip, Typography } from 'antd';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { inferXmNoteLength, analyzeTrackerPreview, applyMusicEditorSourceCommand, compileMusicEditorSourceCommand, compileMusicEditorSourceDocument, createMusicEditorSourceDocument, createMusicEditorSourceSnapshot, createTrackerUuid, flattenItInstrumentModeForBuild, getMusicModuleFingerprint, hasUniqueTrackerUuidIds, isMusicEditorSourceDocument, isTrackerExtension, isTrackerUuid, MusicEditorSourceCommand, MusicEditorSourceDocument, MusicEditorSourceSnapshot, parseItPatternRows, parseItSamples, parseS3mPatternRows, parseS3mSamples, parseTrackerCompatibilityWarnings, parseTrackerModule, parseTrackerOrderTable, parseTrackerPlaybackRows, parseXmPatternRows, parseXmSamples, replaceItInstrumentPcm, replaceItSamplePcm, replaceS3mSamplePcm, replaceXmSamplePcm, restoreMusicEditorModuleSnapshot, restoreTrackerChannelPans, TRACKER_MOD_CHANNEL_PAN_DEFAULTS_VERSION, TrackerInstrumentPresetId, TrackerModuleInfo, TrackerPatternEvent, TrackerPatternEventUpdate, TrackerPlaybackPosition, TrackerSample, updateItPatternEvent, updateItPatternEvents, updateItSample, updateS3mPatternEvent, updateS3mPatternEvents, updateS3mSample, updateXmSample } from '@/utils/trackerModule';
@@ -214,24 +214,63 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
   const musicProjectOrigin = useRef<'scratch' | 'imported'>('imported');
   const musicComposition = useRef<MusicCompositionDocument | null>(null);
   const sampleHistory = useRef(new WeakMap<object, MusicCompositionDocument['samples']>());
+  const sampleFingerprintHistory = useRef(new Map<string, MusicCompositionDocument['samples']>());
   const compositionHistory = useRef(new WeakMap<object, MusicCompositionDocument>());
+  const compositionFingerprintHistory = useRef(new Map<string, MusicCompositionDocument>());
+  const importedAudioSourcesRef = useRef<ImportedAudioSource[]>([]);
+  const importedAudioSourceHistory = useRef(new WeakMap<object, ImportedAudioSource[]>());
+  const importedAudioSourceFingerprintHistory = useRef(new Map<string, ImportedAudioSource[]>());
+  const getTrackerHistoryFingerprint = (module: object) => {
+    const bytes = module instanceof ArrayBuffer ? new Uint8Array(module) : (module as { bytes?: Uint8Array }).bytes;
+    if (!(bytes instanceof Uint8Array)) return undefined;
+    const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    return getMusicModuleFingerprint(buffer);
+  };
+  const rememberComposition = (module: object, composition: MusicCompositionDocument) => {
+    compositionHistory.current.set(module, composition);
+    const fingerprint = getTrackerHistoryFingerprint(module);
+    if (fingerprint) compositionFingerprintHistory.current.set(fingerprint, composition);
+  };
+  const rememberSamples = (module: object, samples: MusicCompositionDocument['samples']) => {
+    sampleHistory.current.set(module, samples);
+    const fingerprint = getTrackerHistoryFingerprint(module);
+    if (fingerprint) sampleFingerprintHistory.current.set(fingerprint, samples);
+  };
+  const rememberImportedAudioSources = (module: object, sources: ImportedAudioSource[] = importedAudioSourcesRef.current) => {
+    importedAudioSourceHistory.current.set(module, sources);
+    const fingerprint = getTrackerHistoryFingerprint(module);
+    if (fingerprint) importedAudioSourceFingerprintHistory.current.set(fingerprint, sources);
+  };
+  const getImportedAudioSourcesForModule = (module: object) => {
+    const remembered = importedAudioSourceHistory.current.get(module);
+    if (remembered) return remembered;
+    const fingerprint = getTrackerHistoryFingerprint(module);
+    return fingerprint ? importedAudioSourceFingerprintHistory.current.get(fingerprint) : undefined;
+  };
   const restoreSampleHistory = (current: object, target: object) => {
     const composition = musicComposition.current;
     if (!composition) return;
-    compositionHistory.current.set(current, composition);
-    const restoredComposition = compositionHistory.current.get(target);
+    rememberComposition(current, composition);
+    rememberImportedAudioSources(current);
+    const importedAudioSources = getImportedAudioSourcesForModule(target);
+    if (importedAudioSources) {
+      importedAudioSourcesRef.current = importedAudioSources;
+      setImportedAudioSources(importedAudioSources);
+    }
+    const restoredComposition = compositionHistory.current.get(target)
+      ?? (getTrackerHistoryFingerprint(target) ? compositionFingerprintHistory.current.get(getTrackerHistoryFingerprint(target)!) : undefined);
     if (restoredComposition) {
       musicComposition.current = restoredComposition;
       canonicalAuthoringPendingRef.current = true;
       return;
     }
-    sampleHistory.current.set(current, composition.samples);
-    const samples = sampleHistory.current.get(target);
+    rememberSamples(current, composition.samples);
+    const samples = sampleHistory.current.get(target)
+      ?? (getTrackerHistoryFingerprint(target) ? sampleFingerprintHistory.current.get(getTrackerHistoryFingerprint(target)!) : undefined);
     if (samples) musicComposition.current = { ...composition, samples };
   };
   const [importedAudioSources, setImportedAudioSources] = useState<ImportedAudioSource[]>([]);
   const [trackerSamples, setTrackerSamples] = useState<Map<number, TrackerSample>>(new Map());
-  const importedAudioSourcesRef = useRef<ImportedAudioSource[]>([]);
   const appendImportedAudioSource = (source: ImportedAudioSource) => {
     const next = [...importedAudioSourcesRef.current, source];
     importedAudioSourcesRef.current = next;
@@ -253,13 +292,22 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
     }))
     : new Map(trackerSamples);
     const composition = projectPackage ? musicComposition.current : null;
+    const sourceModule = composition?.sourceModules[0];
+    const sourceBytes = originalModuleBytes.current;
+    const sourceSamples = sourceModule && sourceBytes
+      ? sourceModule.format === 'XM' ? parseXmSamples(sourceBytes)
+        : sourceModule.format === 'S3M' ? parseS3mSamples(sourceBytes)
+          : sourceModule.format === 'IT' ? parseItSamples(sourceBytes)
+            : trackerSamples
+      : trackerSamples;
     // MOD's exported module already contains the exact sample slot order and
     // sample data used by playback. Canonical instrument indices refer to the
     // source composition and can differ after MOD export compacts its slots.
     // Overlaying by those stale indices makes Quick Preview use the wrong PCM.
     if (composition && isMusicCompositionDocument(composition) && (info?.format !== 'MOD' || includeCanonicalMod)) {
       for (const instrument of composition.instruments) {
-        const variants = instrument.sampleIds.map(sampleId => composition.samples.find(item => item.id === sampleId)).filter((sample): sample is NonNullable<typeof sample> => Boolean(sample)).map(sample => {
+        const sourceSample = sourceSamples.get(instrument.index + 1);
+        const variants = instrument.sampleIds.map(sampleId => composition.samples.find(item => item.id === sampleId)).filter((sample): sample is NonNullable<typeof sample> => Boolean(sample)).map((sample, variantIndex) => {
           const bytes = base64ToBytes(sample.pcmData);
           const bytesPerValue = sample.bitDepth / 8;
           const frameCount = Math.floor(bytes.length / (bytesPerValue * sample.channels));
@@ -280,7 +328,12 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
             ...(sample.tuningFormat === 'XM' ? factorySamplePreviewTuning(sample, info?.format ?? 'XM') : {}),
             panning: Math.max(0, Math.min(255, Math.round(sample.panning * 127 + 128))),
             name: sample.name,
-            sixteenBit: sample.bitDepth === 16, volume: Math.round(sample.volume * 64),
+            sixteenBit: sample.bitDepth === 16,
+            pcmEditable: (() => {
+              const sourceVariant = sourceSample?.variants?.[variantIndex] ?? (variantIndex === 0 ? sourceSample : undefined);
+              return sourceVariant ? !sourceVariant.sixteenBit && !sourceVariant.stereo : sample.channels === 1;
+            })(),
+            volume: Math.round(sample.volume * 64),
             maxmodSampleGlobalVolume: sample.maxmodSampleGlobalVolume ?? 64,
             maxmodInstrumentGlobalVolume: sample.maxmodInstrumentGlobalVolume ?? 128,
             loopType: sample.loopType === 'forward' ? 1 : sample.loopType === 'ping-pong' ? 2 : 0,
@@ -453,7 +506,7 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
           return sample && parsedSample ? {
             name: sample.name, volume: parsedSample.volume ?? 64, loopStart: sample.loopStart, loopEnd: sample.loopEnd,
             rootNote: parsedSample.rootNote, fineTune: parsedSample.fineTune ?? 0, panning: Math.max(0, Math.min(255, Math.round(sample.panning * 127 + 128))),
-            length: parsedSample.samples.length, zones: [], waveform: sampleWaveformTrace(parsedSample.samples), pcmEditable: !parsedSample.sixteenBit,
+            length: parsedSample.samples.length, zones: [], waveform: sampleWaveformTrace(parsedSample.samples), pcmEditable: parsedSample.pcmEditable ?? sample.channels === 1,
           } : undefined;
         }
         if (info.format === 'MOD') {
@@ -1412,7 +1465,7 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
     const sampleId = instrument?.sampleIds[variantIndex];
     if (!sampleId) return;
     const historyKey = info.format === 'MOD' ? mod : moduleBytes;
-    if (historyKey) sampleHistory.current.set(historyKey, musicComposition.current.samples);
+    if (historyKey) rememberSamples(historyKey, musicComposition.current.samples);
     const { volume, panning, ...rest } = patch;
     const currentSample = musicComposition.current.samples.find(sample => sample.id === sampleId);
     musicComposition.current = setMusicCompositionSampleProperties(musicComposition.current, sampleId, {
@@ -1460,8 +1513,12 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
     const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
     const nextMod = composition.targetFormat === 'MOD' ? parseModModule(buffer) : null;
     const previousKey = composition.targetFormat === 'MOD' ? mod : moduleBytes;
-    if (previousKey) compositionHistory.current.set(previousKey, musicComposition.current);
-    compositionHistory.current.set(nextMod ?? buffer, composition);
+    if (previousKey) {
+      rememberComposition(previousKey, musicComposition.current);
+      rememberImportedAudioSources(previousKey);
+    }
+    rememberComposition(nextMod ?? buffer, composition);
+    rememberImportedAudioSources(nextMod ?? buffer);
     if (composition.targetFormat === 'MOD' && mod) {
       setModUndo(history => [...history.slice(-31), mod]); setModRedo([]);
     } else if (composition.targetFormat === 'XM' && moduleBytes) {
@@ -1488,7 +1545,7 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
     const inserted = edits.find(edit => edit.oldRow === undefined);
     if (audition && inserted) void trackerPlayer.current.auditionNote(inserted.note, inserted.instrument, auditionSamples, composition.targetFormat);
     markCurrentTrackDirty();
-    return true;
+    return buffer;
   };
   const displacedXmTail = (start: number, end: number, channel: number, targetPattern: number, excludedRows: number[] = []) => {
     const rows = parseXmPatternRows(moduleBytes!, targetPattern, 256);
@@ -1620,6 +1677,7 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
     setSelectedOrder(createdOrder);
   };
   const reorderXmOrder = (index: number, target: number) => {
+    console.log('Music order reorder callback', { index, target, projectPackage: Boolean(projectPackage), selectedOrder, orderCount: musicComposition.current?.order.length ?? trackerOrderTable.length });
     if (projectPackage && musicComposition.current) {
       const previous = musicComposition.current;
       const composition = moveMusicOrder(previous, index, target);
@@ -1982,13 +2040,15 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
         return;
       }
       const sampleName = file.name.replace(/\.[^.]+$/, '').slice(0, 64) || t('music.instruments.sample');
+      const importedSample = {
+        name: sampleName, sampleRate, channels: 1, bitDepth: 8 as const,
+        pcmData: bytesToBase64(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)),
+        volume: 1, panning: 0, rootNote: 48, fineTune: 0, loopStart: 0, loopEnd: 0, loopType: 'none' as const,
+      };
       let next = musicComposition.current;
       if (noteZone) {
         const canonicalZone = { low: noteZone.low - 1, high: noteZone.high - 1 };
-        next = addMusicCompositionSampleToInstrument(next, instrument.index, {
-          name: sampleName, sampleRate, channels: 1, bitDepth: 8, pcmData: bytesToBase64(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)),
-          volume: 1, panning: 0, rootNote: 48, fineTune: 0, loopStart: 0, loopEnd: 0, loopType: 'none',
-        }, canonicalZone);
+        next = addMusicCompositionSampleToInstrument(next, instrument.index, importedSample, canonicalZone);
         if (next === musicComposition.current) {
           message.error(t('music.warning.sampleImportFailed'));
           return;
@@ -1996,13 +2056,14 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
       } else {
         const sampleId = instrument.sampleIds[0];
         if (!sampleId) {
-          message.error(t('music.warning.sampleImportFailed'));
-          return;
+          next = addMusicCompositionSampleToInstrument(next, instrument.index, importedSample, { low: 0, high: 127 });
+          if (next === musicComposition.current) {
+            message.error(t('music.warning.sampleImportFailed'));
+            return;
+          }
+        } else {
+          next = setMusicCompositionSampleProperties(next, sampleId, importedSample);
         }
-        next = setMusicCompositionSampleProperties(next, sampleId, {
-          name: sampleName, sampleRate, channels: 1, bitDepth: 8, pcmData: bytesToBase64(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)),
-          volume: 1, panning: 0, rootNote: 48, fineTune: 0, loopStart: 0, loopEnd: 0, loopType: 'none',
-        });
       }
       next = {
         ...next,
@@ -2015,17 +2076,8 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
           }
           : item),
       };
-      const exported = exportMusicComposition(next, next.targetFormat);
-      const bytes = new Uint8Array(exported.moduleData);
-      const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-      musicComposition.current = next;
-      canonicalAuthoringPendingRef.current = true;
-      setModuleBytes(buffer);
-      setInfo(parseTrackerModule(buffer, next.targetFormat));
-      setMod(next.targetFormat === 'MOD' ? parseModModule(buffer) : null);
-      if (next.targetFormat === 'XM') setTrackerSamples(parseXmSamples(buffer));
-      else if (next.targetFormat === 'S3M') setTrackerSamples(parseS3mSamples(buffer));
-      else if (next.targetFormat === 'IT') setTrackerSamples(parseItSamples(buffer));
+      const buffer = commitCanonicalRollEdits([], selectedPattern, false, undefined, next);
+      if (!(buffer instanceof ArrayBuffer)) return;
       setActiveInstrument(instrumentIndex);
       appendImportedAudioSource({
         id: createTrackerUuid(), fileName: file.name, mimeType: file.type || 'application/octet-stream',
@@ -2034,7 +2086,7 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
         channels: decoded.numberOfChannels, durationSeconds: decoded.duration, trimStart, trimEnd, gain,
         removeDc, fadeInMs, fadeOutMs, instrumentIndex, ...(noteZone ? { noteZone } : {}),
       });
-      markCurrentTrackDirty();
+      rememberImportedAudioSources(buffer);
       message.success(noteZone
         ? t('music.warning.sampleImportedZone', { file: file.name, instrument: instrumentIndex, low: noteZone.low, high: noteZone.high })
         : t('music.warning.sampleImported', { file: file.name, instrument: instrumentIndex }));
@@ -2758,7 +2810,7 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
     if (!moduleBytes || !info) return;
     const instrumentSample = unifiedSamples.get(sampleIndex);
     const current = instrumentSample?.variants?.[variantIndex] ?? (variantIndex === 0 ? instrumentSample : undefined);
-    if (!current || current.sixteenBit || current.stereo || (variantIndex > 0 && info.format !== 'XM')) return;
+    if (!current || !(current.pcmEditable ?? (!current.sixteenBit && !current.stereo)) || (variantIndex > 0 && info.format !== 'XM')) return;
     const pcm = editTrackerPcm(current.samples, operation, range, frameEdits);
     if (!pcm.length) return;
     const name = current.name ?? `Sample ${sampleIndex}`;

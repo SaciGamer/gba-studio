@@ -1,3 +1,5 @@
+export type ConditionInputValue = { kind: 'input'; type: 'boolean'; inputId: string };
+
 /** Standard project actions. Physical button names remain the GBA ABI. */
 export const DEFAULT_INPUT_MAP: Readonly<Record<string, readonly string[]>> = {
   move_left: ['LEFT'], move_right: ['RIGHT'], move_up: ['UP'], move_down: ['DOWN'],

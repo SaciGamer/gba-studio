@@ -8,6 +8,11 @@ const preview=path.join(os.tmpdir(),'gba-numeric-values-preview.png');
 try {
  const page = await browser.newPage();
  await page.goto(`http://127.0.0.1:${server.address().port}`);
+ await page.getByTestId('y').getByRole('button',{name:'Choose value type'}).click();
+ await page.getByRole('menuitem',{name:'Text',exact:true}).waitFor();
+ await page.getByRole('menuitem',{name:'Number',exact:true}).waitFor();
+ assert.equal(await page.getByRole('menuitem',{name:'Button',exact:true}).count(),0);
+ await page.keyboard.press('Escape');
  for (const field of ['x', 'y']) {
   const input = page.getByTestId(field).getByRole('combobox').last();
   for (const query of ['pontuacao', 'SCORE', 'pontua\u00e7\u00e3o']) {
@@ -20,5 +25,8 @@ try {
   await page.locator('.ant-select-item-option').filter({hasText:'Pontua\u00e7\u00e3o'}).filter({visible:true}).waitFor({state:'hidden'});
   await page.keyboard.press('Escape');
  }
+ await page.getByTestId('y').getByRole('button',{name:'Choose value type'}).click();
+ await page.getByRole('menuitem',{name:'Number',exact:true}).click();
+ assert.deepEqual(await page.evaluate(()=>window.values.y),{kind:'literal',type:'number',value:0});
  console.log('If/Else variable search: name, symbol, accents and unmatched query passed.');
 } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }

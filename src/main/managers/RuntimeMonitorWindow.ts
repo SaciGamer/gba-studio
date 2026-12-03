@@ -24,7 +24,7 @@ export class RuntimeMonitorWindow {
   }
 
   private fromEmulator(sender: WebContents): boolean {
-    return !!this.owner && !this.owner.isDestroyed() && this.owner.webContents === sender;
+    return !!this.owner && !this.owner.isDestroyed() && !sender.isDestroyed() && this.owner.webContents === sender;
   }
 
   open(sender: WebContents, title: unknown): void {
@@ -50,29 +50,37 @@ export class RuntimeMonitorWindow {
       webPreferences: { preload: this.options.preloadPath, nodeIntegration: false, contextIsolation: true },
     });
     this.window = monitor;
+    this.owner!.webContents.send('runtime-monitor-enabled', true);
     this.options.onWindowChange?.(monitor);
     monitor.setMenu(null);
     monitor.setMenuBarVisibility(false);
     monitor.once('ready-to-show', () => {
-      if (!monitor.isDestroyed() && this.owner?.isVisible()) monitor.show();
+      if (this.window === monitor && !monitor.isDestroyed() && this.owner && !this.owner.isDestroyed() && !this.owner.webContents.isDestroyed() && this.owner.isVisible()) monitor.show();
     });
     monitor.once('closed', () => {
       if (this.window === monitor) {
         this.window = null;
+        if (this.owner && !this.owner.isDestroyed() && !this.owner.webContents.isDestroyed()) this.owner.webContents.send('runtime-monitor-enabled', false);
         this.options.onWindowChange?.(null);
       }
     });
-    void monitor.loadURL(this.options.rendererUrl);
+    void monitor.loadURL(this.options.rendererUrl).catch(error => {
+      // Closing either window cancels pending navigation; only report failures
+      // while this monitor still belongs to a live emulator session.
+      if (this.window === monitor && !monitor.isDestroyed() && this.owner && !this.owner.isDestroyed() && !this.owner.webContents.isDestroyed()) {
+        console.warn('Unable to load the Resource Monitor:', error);
+      }
+    });
   }
 
   publish(sender: WebContents, message: unknown): void {
     if (!this.fromEmulator(sender) || typeof message !== 'string' || message.length > 512 || !/\[GBAS_MONITOR:1\]/.test(message)) return;
     this.latestMessage = message;
-    if (this.window && !this.window.isDestroyed()) this.window.webContents.send('runtime-monitor-metrics', message);
+    if (this.window && !this.window.isDestroyed() && !this.window.webContents.isDestroyed()) this.window.webContents.send('runtime-monitor-metrics', message);
   }
 
   ready(sender: WebContents): void {
-    if (this.window && !this.window.isDestroyed() && this.window.webContents === sender && this.latestMessage) {
+    if (this.window && !this.window.isDestroyed() && !sender.isDestroyed() && this.window.webContents === sender && this.latestMessage) {
       sender.send('runtime-monitor-metrics', this.latestMessage);
     }
   }

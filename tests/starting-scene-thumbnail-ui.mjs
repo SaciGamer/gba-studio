@@ -7,12 +7,12 @@ const frontend=path.resolve('src/renderer/frontend/src');
 const sceneId='9b546bda-e28f-4950-89a4-010b7b180e28';
 const tileId='e320cba3-5821-4fdf-8b3d-6d25c7d8dc72';
 const bundle=await build({stdin:{resolveDir:frontend,loader:'tsx',contents:`
-import React,{useState}from'react';import{createRoot}from'react-dom/client';import{ConfigProvider,App}from'antd';import SettingsPanel from'./components/RightPanelGWSettings';
+import React,{useState}from'react';import{createRoot}from'react-dom/client';import{ConfigProvider,App}from'antd';import SettingsPanel from'./components/RightPanelGWSettings';import{I18nProvider}from'./i18n/I18n';
 const scene={id:'${sceneId}',name:'Layer composition',x:20,y:20,width:32,height:16,gridSize:8,sceneType:'Adventure',backgrounds:[{layerId:3,backgroundId:'a761fbb9-77ab-4cb4-996f-e5bb3d31e7f9',x:0,y:0},{layerId:2,selectedTilesetId:'${tileId}',tileMap:[[0,-1,0,-1]],tileMapTilesetIds:[['${tileId}',null,'${tileId}',null]]},{layerId:0,backgroundId:'71fd274f-cefd-46b7-b6a9-2a7945a53f44',x:0,y:0}],actors:[],triggers:[],collisions:[]};
 function Fixture(){const[scenes,setScenes]=useState([scene,{...scene,id:'d4612b62-7678-46d2-98f4-d8d7d80c4a98',name:'Tiles only',backgrounds:[scene.backgrounds[1]]}]);const[settings,setSettings]=useState({startSceneId:scene.id,startX:0,startY:0,startMoveSpeed:1,startAnimSpeed:4,startDirection:'down',colorMode:'mono'});const[project,setProject]=useState({name:'Test',author:'Test'});
 window.moveCamera=()=>setScenes(previous=>previous.map(item=>({...item,cameraPosition:{x:16,y:0}})));
 window.testContext={settings,setSettings,project,setProject,scenes,backgrounds:[{id:'a761fbb9-77ab-4cb4-996f-e5bb3d31e7f9',filename:'front.svg'},{id:'71fd274f-cefd-46b7-b6a9-2a7945a53f44',filename:'back.svg'}],spriteResources:[],palettes:{palettes:[]},settingUtils:{localImagePath:location.origin,projectPathFile:'fixture'}};
-return <ConfigProvider><App><div style={{width:420}}><SettingsPanel controllerView={()=>{}}/></div></App></ConfigProvider>}
+return <ConfigProvider><App><I18nProvider language="en_US"><div style={{width:420}}><SettingsPanel controllerView={()=>{}}/></div></I18nProvider></App></ConfigProvider>}
 createRoot(document.getElementById('root')).render(<Fixture/>);
 `},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',alias:{'@':frontend},loader:{'.css':'empty','.png':'dataurl','.jpg':'dataurl'},define:{'process.env.NODE_ENV':'"production"'},plugins:[{name:'context',setup(b){b.onResolve({filter:/AppContexts$/},()=>({path:'context',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export default ()=>window.testContext;',loader:'js'}));}}]});
 const app=express();app.get('/test.js',(_,r)=>r.type('js').send(bundle.outputFiles[0].text));

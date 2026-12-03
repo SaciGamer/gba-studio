@@ -10,7 +10,7 @@ for (const activation of ['enter', 'exit', 'stay', 'interact', 'touch', 'input',
 }
 assert.match(source, /cooldown_frames/);
 assert.match(source, /trigger\.once && state\.fired/);
-assert.match(source, /trigger\.activation == TriggerActivation::exit \? trigger\.on_leave/);
+assert.match(source, /fire_leave \? trigger\.on_leave : trigger\.on_enter/);
 assert.match(source, /cancel_scene\(scene_id\)/);
 assert.match(game, /trigger_manager\.update/);
 console.log('Script trigger runtime guard passed.');

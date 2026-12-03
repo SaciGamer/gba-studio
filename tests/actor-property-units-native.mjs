@@ -27,6 +27,8 @@ class GraphicsManager { public:
  int actor_slots[1]{1},actor_world_x[1]{240},actor_world_y[1]{172},actor_direction_override[1]{-1};
  int sprite_animation_frames[2]{},sprite_animation_speeds[2]{6,4};
  const Scenes* currentScene=nullptr;std::optional<Sprite> sprites[2]{Sprite{},Sprite{}};const Sprites* sprite_resources[2]{};
+ struct Residence { bool enabled=false; int x=0,y=0; const SceneActor* definition=nullptr; };
+ const Residence* actor_residence(const char*)const{return nullptr;}
  int read_numeric_actor_property(const char*,int)const;
  bool script_actor_blocked(const char*,const Sprites&,int,int)const;
  int script_actor_minimum_distance(const char*,const Sprites&,int,int)const;
@@ -40,6 +42,11 @@ int main(){GraphicsManager graphics;Sprites body{};body.frame_width=16;body.fram
  assert(graphics.read_numeric_actor_property("door",5)==15&&graphics.read_numeric_actor_property("door",6)==10);
  assert(graphics.read_numeric_actor_property("door",7)==240&&graphics.read_numeric_actor_property("door",8)==172);
  assert(graphics.read_numeric_actor_property("__PLAYER__",5)==2&&graphics.read_numeric_actor_property("__PLAYER__",6)==4);
+ SceneActor definition{};definition.id="door";definition.direction="up";
+ Scenes scene{};scene.actors=&definition;scene.actors_count=1;graphics.currentScene=&scene;
+ assert(graphics.read_numeric_actor_property("door",0)==240&&graphics.read_numeric_actor_property("door",2)==0);
+ graphics.actor_direction_override[0]=2;assert(graphics.read_numeric_actor_property("door",2)==2);
+ graphics.currentScene=nullptr;
  graphics.actor_world_x[0]=31;graphics.actor_world_y[0]=-17;
  assert(graphics.read_numeric_actor_property("door",5)==1&&graphics.read_numeric_actor_property("door",6)==-1);
  graphics.actor_world_x[0]=96;graphics.actor_world_y[0]=64;

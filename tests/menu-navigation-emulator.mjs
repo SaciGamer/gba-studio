@@ -42,6 +42,7 @@ try {
   };
   await waitFor(() => ready().length >= 1, '32-option menu must open');
   assert.ok(ready()[0].includes('32'));
+  await page.evaluate(() => window.EJS_emulator.setRuntimeMonitorEnabled(true));
   if (process.argv.includes('--sprite-pressure')) {
     await waitFor(() => logs.some(message => message.includes('[MENU_PRESSURE_READY]')), 'Pressure fixture must fill all 128 sprite slots');
     await press(8);
@@ -49,6 +50,9 @@ try {
     await waitFor(() => logs.some(message => message.includes('[MENU_PRESSURE_RELEASED]')) && logs.some(message => message.includes('[MENU_SPRITES]')), 'Menu must recover when 32 sprite slots become available');
     assert.ok(logs.some(message => message.includes('[MENU] Not enough sprite resources')), 'OAM exhaustion must be reported');
   }
+  await waitFor(() => logs.some(message => message.includes('[MENU_CURSOR_FRAME]1')) &&
+    logs.some(message => message.includes('[MENU_CURSOR_FRAME]2')), 'The selected menu option must render both Hover cursor frames');
+  console.log('mGBA rendered both Hover frames before the selection moved.');
 
   // Row order: right, down, left, up returns to 0. Left wraps to option 31 on page 3.
   for (const button of [7, 5, 6, 4, 6, 8]) await press(button);

@@ -1,6 +1,7 @@
 #include <iostream>
 #include "local_variables.h"
 #include "script_command_manager.h"
+#include "execution_pause.h"
 #include "script_trigger_manager.h"
 #include "variable_manager.h"
 #include "input_manager.h"
@@ -40,6 +41,177 @@ void reset() {
 int main() {
     auto& scheduler = ScriptCommand::instance();
     auto& input = InputManager::instance();
+    {
+        reset();
+        const char* scene = "3e060841-d43e-42da-8ab8-fe77eabfb888";
+        const char* actor = "7f86b626-5cfb-41a5-abdb-b6a5f29aef2f";
+        const char* trigger = "af505a82-bf64-471c-a06b-3296fc770ec2";
+        const char* keys[] = {"START"};
+        const ButtonWaitEventData binding{keys, 1, true};
+        const ExecutionPauseEventData pause{true, false, true};
+        const ScriptCommandData program[] = {
+            command("EVENT_WAIT_FOR_BUTTON", &binding, 3, 1),
+            command("EVENT_RESUME_EXECUTION", nullptr, 2),
+            command("EVENT_VARIABLE", &mark2, 3),
+            command("EVENT_PAUSE_EXECUTION", &pause, 4),
+            command("EVENT_WAIT", &wait2, 5),
+            command("EVENT_VARIABLE", &mark3),
+        };
+        const ScriptCommandData other[] = {command("EVENT_VARIABLE", &mark1)};
+        require(!scheduler.execute(scene, program, 6, actor) && trace.empty(),
+                "Self-pause must yield before the actor's next event");
+        require(ExecutionPause::paused.actors && ExecutionPause::paused.world && !ExecutionPause::paused.triggers,
+                "Only selected groups are paused");
+        for(int frame = 0; frame < 5; ++frame)
+            require(!scheduler.execute(scene, program, 6, actor), "Paused actor cannot advance");
+        require(scheduler.execute(scene, other, 1, nullptr, trigger), "An unpaused trigger can still execute");
+        input.pressed_buttons.insert("START");
+        scheduler.update_button_bindings(scene);
+        input.pressed_buttons.clear();
+        require(trace == std::vector<int>({1, 2}) && !ExecutionPause::paused.world,
+                "The same actor's button branch can resume during world pause");
+        require(!scheduler.execute(scene, program, 6, actor) && trace == std::vector<int>({1, 2}),
+                "The actor starts its next wait only after resuming");
+        require(!scheduler.execute(scene, program, 6, actor) && trace == std::vector<int>({1, 2}),
+                "The actor's wait must keep its full duration");
+        require(scheduler.execute(scene, program, 6, actor) && trace == std::vector<int>({1, 2, 3}),
+                "The actor resumes at its saved instruction without restarting");
+    }
+    {
+        reset();
+        ScriptTriggerManager manager;
+        const ExecutionPauseEventData pause{false, true, false};
+        const ScriptCommandData first[] = {
+            command("EVENT_PAUSE_EXECUTION", &pause, 1), command("EVENT_VARIABLE", &mark1),
+        };
+        const ScriptCommandData second[] = {command("EVENT_VARIABLE", &mark2)};
+        const ScriptCommandData resume[] = {command("EVENT_RESUME_EXECUTION")};
+        const ScriptTrigger triggers[] = {
+            {0, 0, 8, 8, TriggerActivation::enter, true, false, 0, first, 2, nullptr, 0, "d74ba0b1-0950-4b1d-8981-be9af193093f"},
+            {0, 0, 8, 8, TriggerActivation::enter, true, false, 0, second, 1, nullptr, 0, "edacb1e6-cb8e-47e0-afbb-effca6f5f4fc"},
+        };
+        Scenes scene{};
+        scene.id = "4b250bdf-4beb-4d16-be54-ef82316f0fd0";
+        scene.triggers = triggers;
+        scene.triggers_count = 2;
+        manager.update(scene, 1, 1, false, false, false);
+        manager.update(scene, 1, 1, false, false, false);
+        require(trace.empty(), "Self-pausing trigger and later trigger must both freeze");
+        require(scheduler.execute(scene.id, resume, 1, "e6a89865-c73d-4291-bf14-1c25642f68aa"), "An actor can resume the trigger group");
+        manager.update(scene, 1, 1, false, false, false);
+        require(trace == std::vector<int>({1, 2}), "Resume continues the first trigger and detects the second entry");
+    }
+    {
+        reset();
+        auto& graphics = GraphicsManager::instance();
+        graphics.scale_starts = 0;
+        const ActorTransformEventData scale[] = {{"__PLAYER__",120,0,25},{"__PLAYER__",80,0,25},{"__PLAYER__",100,0,25}};
+        const ScriptCommandData program[] = {
+            command("EVENT_ACTOR_SET_SCALE",&scale[0],1),
+            command("EVENT_ACTOR_SET_SCALE",&scale[1],2),
+            command("EVENT_ACTOR_SET_SCALE",&scale[2],3),
+            command("EVENT_VARIABLE",&mark1),
+        };
+        for(int frame = 0; frame < 75; ++frame) {
+            require(!scheduler.execute("scale",program,4), "Scale sequence must yield during its transitions");
+            require(graphics.scale_starts == frame / 25 + 1 && graphics.scale_target == scale[frame / 25].value,
+                    "Each scale target must start once and keep its full 25 frames");
+        }
+        require(scheduler.execute("scale",program,4) && trace == std::vector<int>({1}),
+                "Scale sequence must advance after the last transition");
+    }
+    {
+        reset();
+        const char* scene="3b7cb3fb-1d6e-49d9-8e38-c83a6d1ee083";
+        const char* owner="0596c207-0457-438b-9e90-69bd9e251034";
+        const ActorFadeEventData fade{"__SELF__",2};
+        const ScriptCommandData program[]={command("EVENT_ACTOR_FADE_OUT",&fade,1),command("EVENT_VARIABLE",&mark1)};
+        require(!scheduler.execute(scene,program,2,owner) && trace.empty(),"Actor fade must yield before next");
+        require(GraphicsManager::instance().fade_actor_id==owner,"Actor fade must bind Self");
+        require(!scheduler.execute(scene,program,2,owner),"Actor fade must remain running for its duration");
+        require(scheduler.execute(scene,program,2,owner) && trace==std::vector<int>({1}),"Actor fade must complete and advance next once");
+        scheduler.restart(scene,program,owner);
+        scheduler.execute(scene,program,2,owner);
+        require(GraphicsManager::instance().fade_owner!=nullptr,"Actor fade restart must acquire channel");
+        scheduler.cancel_actor(scene,owner);
+        require(!GraphicsManager::instance().fade_owner,"Actor cancellation must release fade channel");
+        scheduler.execute(scene,program,2,owner);
+        scheduler.cancel_scene(scene);
+        require(!GraphicsManager::instance().fade_owner,"Scene cancellation must release fade channel");
+    }
+    {
+        reset();
+        auto& graphics = GraphicsManager::instance(); graphics.sprite_change_count = 0;
+        const char* scene = "6114a8c2-7e42-4b89-a7ad-6173a476a64a";
+        const char* owner = "0ed0e3c2-fe1c-4bc9-927c-2f34b4d0494b";
+        const ActorChangeSpriteEventData change{"__SELF__", "014d3235-1e03-4ffd-9073-8e8e1fc30221"};
+        const ScriptCommandData program[] = {command("EVENT_ACTOR_CHANGE_SPRITE", &change, 1), command("EVENT_VARIABLE", &mark1)};
+        require(scheduler.execute(scene, program, 2, owner), "Sprite change must complete and follow next");
+        require(graphics.sprite_change_count == 1 && graphics.sprite_change_actor == owner && trace == std::vector<int>({1}), "Sprite change must bind Self and advance exactly once");
+        reset(); graphics.sprite_change_result = false;
+        scheduler.execute(scene, program, 2, owner);
+        require(trace == std::vector<int>({1}) && !scheduler_logs.empty(), "Failed sprite replacement must report failure and advance without blocking the scheduler");
+        graphics.sprite_change_result = true;
+    }
+    {
+        reset();
+        auto& graphics = GraphicsManager::instance(); graphics.flip_count = 0;
+        const char* scene = "23671b1e-e225-4973-a45a-64fa97006cd1";
+        const char* owner = "4dc28ae2-06b2-4f30-bada-258aa92a746c";
+        const ActorFlipEventData flip{"__SELF__", 2, 2};
+        const ScriptCommandData program[] = {command("EVENT_ACTOR_SET_FLIP", &flip, 1), command("EVENT_WAIT", &wait2, 2), command("EVENT_ACTOR_SET_FLIP", &flip)};
+        for(int cycle = 0; cycle < 100; ++cycle) {
+            require(!scheduler.execute(scene, program, 3, owner), "Restarted update must yield at a fresh WAIT");
+            int frames = 0; while(!scheduler.execute(scene, program, 3, owner) && ++frames < 5) {}
+            require(frames < 5 && graphics.flip_count == (cycle + 1) * 2, "Cached restart must execute both flips exactly once per update");
+            require(graphics.flip_actor == owner, "Flip Self must resolve to the current actor");
+            scheduler.restart(scene, program, owner);
+        }
+        const ScriptCommandData waiting[8][1] = {{command("EVENT_WAIT", &wait2)}, {command("EVENT_WAIT", &wait2)}, {command("EVENT_WAIT", &wait2)}, {command("EVENT_WAIT", &wait2)}, {command("EVENT_WAIT", &wait2)}, {command("EVENT_WAIT", &wait2)}, {command("EVENT_WAIT", &wait2)}, {command("EVENT_WAIT", &wait2)}};
+        for(const auto& pending : waiting) require(!scheduler.execute(scene, pending, 1, owner), "Cached completed update must leave all eight active slots available");
+        require(scheduler_logs.empty(), "Reusing a completed update must not leak scope or scheduler capacity");
+    }
+    {
+        reset();
+        auto& graphics = GraphicsManager::instance();
+        graphics.copy_count = 0;
+        const char* scene = "c282d417-fc8e-4ec9-acd2-4f3fa7088a81";
+        const char* owner = "1dff50cf-01fc-4233-b71f-15b15dc0ed08";
+        const ActorCopyPropertiesEventData copy{"__PLAYER__", "__SELF__", ACTOR_COPY_POSITION};
+        const ActorCopyPropertiesEventData reverse{"__SELF__", "__PLAYER__", ACTOR_COPY_BLEND};
+        const ForEventData loop{"index", 1, 3, 1};
+        ScriptConditionData condition{}; condition.left.boolean_value = true;
+        const ScriptCommandData script[] = {
+            command("EVENT_IF", &condition, 1, 5),
+            command("EVENT_FOR", &loop, 2, 4, 0),
+            command("EVENT_ACTOR_COPY_PROPERTIES", &copy, 3),
+            command("EVENT_CONTINUE", nullptr, 1, -1, 0),
+            command("EVENT_VARIABLE", &mark1),
+            command("EVENT_ACTOR_COPY_PROPERTIES", &reverse)
+        };
+        require(scheduler.execute(scene, script, 6, owner), "Copy within IF/FOR must complete cooperatively");
+        require(graphics.copy_count == 3 && trace == std::vector<int>({1}), "Copy must follow then, next and continue indices");
+        require(graphics.copy_target == owner && graphics.copy_source == "__PLAYER__", "Copy destination Self must bind to the script owner");
+        scheduler.restart(scene, script, owner); condition.left.boolean_value = false;
+        scheduler.execute(scene, script, 6, owner);
+        require(graphics.copy_count == 4 && graphics.copy_source == owner && graphics.copy_target == "__PLAYER__", "Copy source Self and else branch must bind correctly");
+        const ScriptCommandData with_break[] = {
+            command("EVENT_FOR", &loop, 1, 3, 0), command("EVENT_ACTOR_COPY_PROPERTIES", &copy, 2),
+            command("EVENT_BREAK", nullptr, 3, -1, 0)
+        };
+        scheduler.execute(scene, with_break, 3, owner);
+        require(graphics.copy_count == 5, "Break must stop additional copies");
+        const ScriptCommandData failed[] = {command("EVENT_ACTOR_COPY_PROPERTIES", &copy, 1), command("EVENT_VARIABLE", &mark2)};
+        trace.clear(); graphics.copy_result = false;
+        scheduler.execute(scene, failed, 2, owner);
+        require(trace == std::vector<int>({2}) && !scheduler_logs.empty(), "Failed copy must report failure and preserve the scheduler's failure continuation behavior");
+        graphics.copy_result = true;
+        graphics.copy_callback = [] { ScriptCommand::instance().cancel_scene("c282d417-fc8e-4ec9-acd2-4f3fa7088a81"); };
+        scheduler.restart(scene, failed, owner); trace.clear();
+        scheduler.execute(scene, failed, 2, owner);
+        require(trace.empty(), "Cancellation during a copy must skip the old continuation");
+        graphics.copy_callback = nullptr;
+    }
     {
         reset();
         auto& vm = VariableManager::instance();
@@ -375,6 +547,39 @@ int main() {
         input.held_buttons.insert("LEFT");
         scheduler.update_button_bindings("scene");
         require(trace == std::vector<int>({1, 2, 1, 1}), "The replaced branch must not remain active beside the restored assignment");
+    }
+    reset();
+    {
+        const char* buttons[] = {"A"};
+        const ButtonWaitEventData binding{buttons, 1, false};
+        const WaitEventData wait{0, 2, "frames"};
+        const ScriptCommandData script[] = {
+            command("EVENT_WAIT_FOR_BUTTON", &binding, -1, 1),
+            command("EVENT_VARIABLE", &mark1, 2),
+            command("EVENT_WAIT", &wait)
+        };
+        scheduler.execute("scene", script, 3);
+        input.pressed_buttons.insert("A");
+        input.held_buttons.insert("A");
+        scheduler.update_button_bindings("scene");
+        input.pressed_buttons.clear();
+        input.held_buttons.clear();
+        scheduler.update_button_bindings("scene");
+
+        // A can confirm the menu on the frame the attached branch finishes.
+        input.pressed_buttons.insert("A");
+        input.held_buttons.insert("A");
+        scheduler.update_button_bindings("scene");
+        input.pressed_buttons.clear();
+        scheduler.update_button_bindings("scene");
+        require(trace == std::vector<int>({1}), "input held when an attached branch completes must not restart it");
+
+        input.held_buttons.clear();
+        scheduler.update_button_bindings("scene");
+        input.pressed_buttons.insert("A");
+        input.held_buttons.insert("A");
+        scheduler.update_button_bindings("scene");
+        require(trace == std::vector<int>({1, 1}), "a fresh press must restart the completed attached branch");
     }
     reset();
     {

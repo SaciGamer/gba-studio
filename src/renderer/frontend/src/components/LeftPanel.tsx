@@ -5,7 +5,8 @@ import { cacheLeftNavigation, cachedWorkspaceLayout, loadWorkspaceLayout, restor
 import useAppContexts from '@/providers/contexts/AppContexts';
 import { matchesSceneSearch, sceneSearchAfterSelection } from '@/utils/sceneSearch';
 import { ETypeScene, ISceneSettings } from '@/providers/contexts/interfaces/ISceneElement';
-import { AudioMutedOutlined, EyeOutlined, EyeInvisibleOutlined, SoundOutlined, BuildOutlined, CaretRightFilled, CaretRightOutlined, CopyOutlined, CustomerServiceOutlined, FileFilled, FolderOutlined, GatewayOutlined, PlusOutlined, SearchOutlined, SettingOutlined, SwapOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { AudioMutedOutlined, EyeOutlined, EyeInvisibleOutlined, SoundOutlined, CaretRightOutlined, CopyOutlined, CustomerServiceOutlined, PlusOutlined, SearchOutlined, SwapOutlined } from '@/components/common/EditorIcons';
+import { ChevronDown, ChevronLeft, ChevronRight, File, Folder, Layers, Plus, Search, Settings, TriangleAlert, UserRound, Zap } from 'lucide-react';
 import { Button, Collapse, Divider, Dropdown, Flex, Input, Layout, List, message, Space, Splitter, Tooltip, Tree, TreeDataNode, Typography } from 'antd';
 import React, { Key, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
@@ -14,13 +15,12 @@ import { IVariableDefinition } from '@/providers/contexts/interfaces/IVariablesE
 import { IScriptDefinition } from '@/providers/contexts/interfaces/IScriptElement';
 import { PREFAB_ACTORS_FOLDER_ID, PREFAB_TRIGGERS_FOLDER_ID } from '@/providers/contexts/interfaces/IPrefabElement';
 import type { IPrefabDefinition } from '@/providers/contexts/interfaces/IPrefabElement';
-import { useI18n } from '@/i18n/I18n';
+import { getLanguageDirection, useI18n } from '@/i18n/I18n';
 import { useMusicEditorWorkspace } from './resourceEditors/MusicEditorWorkspace';
 import { canCreateScratchInstrument, canImportWavSample } from './resourceEditors/musicEditorCapabilities';
-import { TRACKER_INSTRUMENT_PRESETS } from '@/utils/trackerModule';
+import { isTrackerExtension, TRACKER_INSTRUMENT_PRESETS } from '@/utils/trackerModule';
 import { MAX_MUSIC_COMPOSITION_INSTRUMENTS } from '@/utils/trackerComposition';
 import { encodePcm16Wav, generateSfx, type SfxParameters } from '@/utils/sfxGenerator';
-import { WarningOutlined } from '@ant-design/icons';
 import { countObjectAttention, countPrefabAttention, countSceneAttention, countScriptAttention } from '../../../../shared/events/eventAttention';
 
 const { Content } = Layout;
@@ -41,9 +41,9 @@ const SceneLeftPanel: React.FC<{ showScriptsAndVariables?: boolean }> = ({ showS
 
   const { scenes, settings, variables, setVariables, scripts, setScripts, prefabs, setPrefabs, settingUtils, setSettingUtils, elementSelected, setElementSelected } = useAppContexts();
 
-  const leftNavigationProjectId = workspaceLayoutKey(settingUtils.projectPathFile);
-  const initialNavigation = restoreLeftNavigation(cachedWorkspaceLayout(settingUtils.projectPathFile)?.leftNavigation);
-  const [navigationReady, setNavigationReady] = useState(() => Boolean(cachedWorkspaceLayout(settingUtils.projectPathFile)));
+  const leftNavigationProjectId = workspaceLayoutKey(settingUtils.projectId || settingUtils.projectPathFile);
+  const initialNavigation = restoreLeftNavigation(cachedWorkspaceLayout(settingUtils.projectId || settingUtils.projectPathFile)?.leftNavigation);
+  const [navigationReady, setNavigationReady] = useState(() => Boolean(cachedWorkspaceLayout(settingUtils.projectId || settingUtils.projectPathFile)));
   const [isScenesOpen, setIsScenesOpen] = useState(initialNavigation.sections.scenes);
   const [isScriptsOpen, setIsScriptsOpen] = useState(initialNavigation.sections.scripts);
   const [isPrefabsOpen, setIsPrefabsOpen] = useState(initialNavigation.sections.prefabs);
@@ -56,7 +56,13 @@ const SceneLeftPanel: React.FC<{ showScriptsAndVariables?: boolean }> = ({ showS
   const [searchOpen, setSearchOpen] = useState({ scenes: false, prefabs: false, scripts: false, variables: false });
   const searchInputRef = useRef<any>(null);
   const { token } = AntdToken();
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const isRtl = getLanguageDirection(language) === 'rtl';
+  const tooltipSide = isRtl ? 'left' : 'right';
+  const navigationChevron = (expanded?: boolean) => {
+    const Chevron = expanded ? ChevronDown : isRtl ? ChevronLeft : ChevronRight;
+    return <Chevron size="1em" aria-hidden className="left-panel-chevron" />;
+  };
 
   const HEADER_HEIGHT = 40; // Altura fixa do header
   const [panelSizes, setPanelSizes] = useState(initialNavigation.sizes);
@@ -71,15 +77,14 @@ const SceneLeftPanel: React.FC<{ showScriptsAndVariables?: boolean }> = ({ showS
     const panels = navigationRef.current?.querySelectorAll<HTMLElement>('.ant-splitter-panel');
     if (!panels) return;
 
-    const updateTreeHeights = () => {
-      setTreeHeightScenes(Math.max(0, (panels[0]?.clientHeight ?? 0) - 60));
-      setTreeHeightPrefabs(Math.max(0, (panels[1]?.clientHeight ?? 0) - 60));
-      setTreeHeightScripts(Math.max(0, (panels[2]?.clientHeight ?? 0) - 60));
-      setTreeHeightVariables(Math.max(0, (panels[3]?.clientHeight ?? 0) - 60));
-    };
-    const observer = new ResizeObserver(updateTreeHeights);
+    const setters = [setTreeHeightScenes, setTreeHeightPrefabs, setTreeHeightScripts, setTreeHeightVariables];
+    const observer = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        const index = Array.prototype.indexOf.call(panels, entry.target);
+        if (index >= 0) setters[index]?.(Math.max(0, entry.contentRect.height - 60));
+      }
+    });
     panels.forEach(panel => observer.observe(panel));
-    updateTreeHeights();
     return () => observer.disconnect();
   }, [showScriptsAndVariables]);
   useLayoutEffect(() => {
@@ -98,11 +103,11 @@ const SceneLeftPanel: React.FC<{ showScriptsAndVariables?: boolean }> = ({ showS
       loadedNavigationProjectRef.current = leftNavigationProjectId;
       setNavigationReady(true);
     };
-    const cached = cachedWorkspaceLayout(settingUtils.projectPathFile);
+    const cached = cachedWorkspaceLayout(settingUtils.projectId || settingUtils.projectPathFile);
     if (cached) restore(cached);
     else {
       setNavigationReady(false);
-      void loadWorkspaceLayout(settingUtils.projectPathFile).then(restore);
+      void loadWorkspaceLayout(settingUtils.projectId || settingUtils.projectPathFile).then(restore);
     }
     return () => { cancelled = true; };
   }, [leftNavigationProjectId]);
@@ -110,7 +115,7 @@ const SceneLeftPanel: React.FC<{ showScriptsAndVariables?: boolean }> = ({ showS
   // Adicione esse novo estado no início do componente
   const [globalSelectedKey, setGlobalSelectedKey] = useState<string | null>(null);
 
-  // Keep the three trees mutually exclusive even when selection is cleared
+  // Keep the navigation trees mutually exclusive even when selection is cleared
   // from another component (for example, by clicking the empty game world).
   useEffect(() => {
     if (!elementSelected) {
@@ -178,15 +183,15 @@ const SceneLeftPanel: React.FC<{ showScriptsAndVariables?: boolean }> = ({ showS
     key: scene.id,
     title: (
       <Flex align='center' style={{ width: '100%', paddingRight: 4 }}>
-        <BuildOutlined />
+        <Layers size="1em" />
         <Text ellipsis style={{ marginLeft: 5, flex: 1, minWidth: 0 }}>{scene.name}</Text>
         {attentionIndicator(countSceneAttention(scene, settings), `scene-${scene.id}`)}
       </Flex>
     ),
     isLeaf: false,
     children: [
-      ...(scene.actors ?? []).map(actor => ({ key: `actor:${scene.id}:${actor.id}`, title: <Flex align="center" style={{ width: '100%', paddingRight: 4 }}><GatewayOutlined /><Text ellipsis style={{ marginLeft: 5, flex: 1, minWidth: 0 }}>{actor.name || 'Actor'}</Text>{attentionIndicator(countObjectAttention(actor), `actor-${scene.id}-${actor.id}`)}</Flex> })),
-      ...(scene.triggers ?? []).map(trigger => ({ key: `trigger:${scene.id}:${trigger.id}`, title: <Flex align="center" style={{ width: '100%', paddingRight: 4 }}><ThunderboltOutlined /><Text ellipsis style={{ marginLeft: 5, flex: 1, minWidth: 0 }}>{trigger.name || 'Trigger'}</Text>{attentionIndicator(countObjectAttention(trigger), `trigger-${scene.id}-${trigger.id}`)}</Flex> })),
+      ...(scene.actors ?? []).map(actor => ({ key: `actor:${scene.id}:${actor.id}`, title: <Flex align="center" style={{ width: '100%', paddingRight: 4 }}><UserRound size="1em" /><Text ellipsis style={{ marginLeft: 5, flex: 1, minWidth: 0 }}>{actor.name || 'Actor'}</Text>{attentionIndicator(countObjectAttention(actor), `actor-${scene.id}-${actor.id}`)}</Flex> })),
+      ...(scene.triggers ?? []).map(trigger => ({ key: `trigger:${scene.id}:${trigger.id}`, title: <Flex align="center" style={{ width: '100%', paddingRight: 4 }}><Zap size="1em" /><Text ellipsis style={{ marginLeft: 5, flex: 1, minWidth: 0 }}>{trigger.name || 'Trigger'}</Text>{attentionIndicator(countObjectAttention(trigger), `trigger-${scene.id}-${trigger.id}`)}</Flex> })),
     ],
   }));
 
@@ -234,17 +239,17 @@ const SceneLeftPanel: React.FC<{ showScriptsAndVariables?: boolean }> = ({ showS
   function attentionIndicator(count: number, id: string) { return count > 0 ? (
     <Tooltip title={t('events.hierarchyWarning')} trigger={['hover', 'focus']} zIndex={10000} getPopupContainer={() => document.body}>
       <span className="gba-hierarchy-warning" role="img" tabIndex={0} aria-label={t('events.hierarchyWarning')} data-testid={`event-attention-${id}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 3, marginLeft: 6, flexShrink: 0, color: token.colorWarning }}>
-        <WarningOutlined />{count}
+        <TriangleAlert size="1em" />{count}
       </span>
     </Tooltip>
   ) : null; }
   const treeDataScripts: TreeDataNode[] = scripts.scripts.filter(script => isActiveProjectEntry(script) && (!searchTerms.scripts || (script.name || '').toLowerCase().includes(searchTerms.scripts.toLowerCase()))).map(script => ({
     key: script.id,
-    title: <Flex align="center" style={{ width: '100%', paddingRight: 4 }}><Text ellipsis style={{ marginLeft: 5, flex: 1, minWidth: 0 }}><FileFilled /> {script.name}</Text>{attentionIndicator(countScriptAttention(script), `script-${script.id}`)}</Flex>,
+    title: <Flex align="center" style={{ width: '100%', paddingRight: 4 }}><Text ellipsis style={{ marginLeft: 5, flex: 1, minWidth: 0 }}><File size="1em" /> {script.name}</Text>{attentionIndicator(countScriptAttention(script), `script-${script.id}`)}</Flex>,
   }));
 
   const genExtra = () => (
-    <SettingOutlined
+    <Settings size="1em"
       onClick={(event) => {
         // If you don't want click extra trigger collapse, you can prevent this:
         console.log(event.detail);
@@ -255,11 +260,18 @@ const SceneLeftPanel: React.FC<{ showScriptsAndVariables?: boolean }> = ({ showS
     />
   );
 
-  const functionSearch = (section: 'scenes' | 'prefabs' | 'scripts' | 'variables') => (
-    <Tooltip placement="right" title={section === 'prefabs' ? t('prefabs.search') : t('common.search')} color={token.colorBorder}>
-      <SearchOutlined style={{ marginLeft: 8, padding: 4, borderRadius: token.borderRadius, backgroundColor: searchOpen[section] ? token.colorPrimary : 'transparent', cursor: 'pointer' }} onPointerDown={e => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); handleSearchClick(section); }} />
-    </Tooltip>
-  );
+  const headerActions = (section: 'scenes' | 'prefabs' | 'scripts' | 'variables', add: React.ReactNode) => {
+    const searchLabel = section === 'prefabs' ? t('prefabs.search') : t('common.search');
+    return <Flex gap={4} align="center" onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}
+      onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}>
+      {add}
+      <Tooltip placement={tooltipSide} title={searchLabel} color={token.colorBorder}>
+        <Button type="text" size="small" aria-label={searchLabel} aria-pressed={searchOpen[section]} icon={<Search size="1em" />}
+          style={{ backgroundColor: searchOpen[section] ? token.colorPrimary : undefined }}
+          onClick={() => handleSearchClick(section)} />
+      </Tooltip>
+    </Flex>;
+  };
 
   const handleCallNewScene = () => {
     setElementSelected(null);
@@ -275,16 +287,14 @@ const SceneLeftPanel: React.FC<{ showScriptsAndVariables?: boolean }> = ({ showS
   }
 
   const functionAdd = () => (
-    <Tooltip placement="bottom" title={"Add Scene"} color={token.colorBorder} >
-      <span role="button" aria-label="Add Scene" style={{ display: 'inline-flex' }}>
-        <PlusOutlined style={{ marginLeft: 8, cursor: 'pointer' }} onClick={(e) => { e.stopPropagation(); handleCallNewScene() }} />
-      </span>
+    <Tooltip placement="bottom" title={t('world.library.addScene')} color={token.colorBorder} >
+      <Button type="text" size="small" aria-label={t('world.library.addScene')} icon={<Plus size="1em" />} onClick={event => { event.stopPropagation(); handleCallNewScene(); }} />
     </Tooltip>
   );
 
   const selectPrefabForEdit = (prefab: IPrefabDefinition) => {
     setElementSelected({ ...prefab, _resourceType: 'prefab' });
-    setSettingUtils(previous => ({ ...previous, selectedSceneIds: previous.selectedSceneIds?.slice(-1) ?? [], tileEditSceneId: null, tileEditLayerId: null, activeSceneObject: null, activeTriggerId: null, pendingPrefabPlacement: null }));
+    setSettingUtils(previous => ({ ...previous, selectedSceneIds: [], tileEditSceneId: null, tileEditLayerId: null, activeSceneObject: null, activeTriggerId: null, pendingPrefabPlacement: null }));
     setGlobalSelectedKey(`prefabs-prefab:${prefab.id}`);
   };
   const addPrefab = (type: 'actor' | 'trigger') => {
@@ -309,14 +319,14 @@ const SceneLeftPanel: React.FC<{ showScriptsAndVariables?: boolean }> = ({ showS
     { key: 'trigger', label: t('prefabs.addTrigger'), onClick: () => addPrefab('trigger') },
   ] };
   const prefabNodes = (): TreeDataNode[] => [
-      { key: `prefab-folder:${PREFAB_ACTORS_FOLDER_ID}`, title: <Flex align="center"><FolderOutlined /><Text style={{ marginLeft: 5 }}>{t('prefabs.actorsFolder')}</Text></Flex>, children: prefabs.prefabs.filter(prefab => prefab.type === 'actor' && (!searchTerms.prefabs || prefab.name.toLowerCase().includes(searchTerms.prefabs.toLowerCase()))).map(prefab => ({
+      { key: `prefab-folder:${PREFAB_ACTORS_FOLDER_ID}`, title: <Flex align="center"><Folder size="1em" /><Text style={{ marginLeft: 5 }}>{t('prefabs.actorsFolder')}</Text></Flex>, children: prefabs.prefabs.filter(prefab => prefab.type === 'actor' && (!searchTerms.prefabs || prefab.name.toLowerCase().includes(searchTerms.prefabs.toLowerCase()))).map(prefab => ({
         key: `prefab:${prefab.id}`,
-        title: <Flex align="center" style={{ width: '100%', paddingRight: 4 }}><GatewayOutlined /><Text ellipsis style={{ marginLeft: 5, flex: 1 }}>{prefab.name}</Text><Tooltip title={t('prefabs.addToScene')}><PlusOutlined aria-label={`${t('prefabs.add')} ${prefab.name}`} onClick={event => { event.stopPropagation(); startPrefabPlacement(prefab); }} /></Tooltip>{attentionIndicator(countPrefabAttention(prefab), 'prefab-' + prefab.id)}</Flex>,
+        title: <Flex align="center" style={{ width: '100%', paddingRight: 4 }}><UserRound size="1em" /><Text ellipsis style={{ marginLeft: 5, flex: 1 }}>{prefab.name}</Text><Tooltip title={t('prefabs.addToScene')}><Plus size="1em" aria-label={`${t('prefabs.add')} ${prefab.name}`} onClick={event => { event.stopPropagation(); startPrefabPlacement(prefab); }} /></Tooltip>{attentionIndicator(countPrefabAttention(prefab), 'prefab-' + prefab.id)}</Flex>,
         isLeaf: true,
       })) },
-      { key: `prefab-folder:${PREFAB_TRIGGERS_FOLDER_ID}`, title: <Flex align="center"><FolderOutlined /><Text style={{ marginLeft: 5 }}>{t('prefabs.triggersFolder')}</Text></Flex>, children: prefabs.prefabs.filter(prefab => prefab.type === 'trigger' && (!searchTerms.prefabs || prefab.name.toLowerCase().includes(searchTerms.prefabs.toLowerCase()))).map(prefab => ({
+      { key: `prefab-folder:${PREFAB_TRIGGERS_FOLDER_ID}`, title: <Flex align="center"><Folder size="1em" /><Text style={{ marginLeft: 5 }}>{t('prefabs.triggersFolder')}</Text></Flex>, children: prefabs.prefabs.filter(prefab => prefab.type === 'trigger' && (!searchTerms.prefabs || prefab.name.toLowerCase().includes(searchTerms.prefabs.toLowerCase()))).map(prefab => ({
         key: `prefab:${prefab.id}`,
-        title: <Flex align="center" style={{ width: '100%', paddingRight: 4 }}><GatewayOutlined /><Text ellipsis style={{ marginLeft: 5, flex: 1 }}>{prefab.name}</Text><Tooltip title={t('prefabs.addToScene')}><PlusOutlined aria-label={`${t('prefabs.add')} ${prefab.name}`} onClick={event => { event.stopPropagation(); startPrefabPlacement(prefab); }} /></Tooltip>{attentionIndicator(countPrefabAttention(prefab), 'prefab-' + prefab.id)}</Flex>,
+        title: <Flex align="center" style={{ width: '100%', paddingRight: 4 }}><Zap size="1em" /><Text ellipsis style={{ marginLeft: 5, flex: 1 }}>{prefab.name}</Text><Tooltip title={t('prefabs.addToScene')}><Plus size="1em" aria-label={`${t('prefabs.add')} ${prefab.name}`} onClick={event => { event.stopPropagation(); startPrefabPlacement(prefab); }} /></Tooltip>{attentionIndicator(countPrefabAttention(prefab), 'prefab-' + prefab.id)}</Flex>,
         isLeaf: true,
       })) },
     ];
@@ -391,7 +401,7 @@ const SceneLeftPanel: React.FC<{ showScriptsAndVariables?: boolean }> = ({ showS
       sections: { scenes: isScenesOpen, prefabs: isPrefabsOpen, scripts: isScriptsOpen, variables: isVariablesOpen },
       expandedKeys: expandedTrees,
     };
-    cacheLeftNavigation(settingUtils.projectPathFile, leftNavigation);
+    cacheLeftNavigation(settingUtils.projectId || settingUtils.projectPathFile, leftNavigation);
     window.electronAPI.saveLastPositionSplitters({ projectId: leftNavigationProjectId, leftNavigation }).catch((error: unknown) => console.error('Failed to save navigation state:', error));
   }, [leftNavigationProjectId, panelSizes, isScenesOpen, isPrefabsOpen, isScriptsOpen, isVariablesOpen, expandedTrees]);
 
@@ -517,20 +527,20 @@ const SceneLeftPanel: React.FC<{ showScriptsAndVariables?: boolean }> = ({ showS
           defaultActiveKey={['1']}
           activeKey={isScenesOpen ? 1 : 0}
           onChange={() => toggleSection('scenes')}
-          expandIcon={({ isActive }) => <CaretRightOutlined rotate={isActive ? 90 : 0} style={{ fontSize: token.fontSize, }} />}
+          expandIcon={({ isActive }) => navigationChevron(isActive)}
           style={{ height: 40, border: 'none' }}
           items={[
             {
               key: '1',
-              label: 'SCENES',
-              extra: <Flex gap={4}>{functionAdd()}{functionSearch('scenes')}</Flex>,
+              label: t("world.library.scenes"),
+              extra: headerActions('scenes', functionAdd()),
               style: panelStyle,
               children: (
                 <Content style={{ height: '100vh', flex: 1 }}>
                   {searchOpen.scenes && (
                     <Input
                       ref={searchInputRef}
-                      placeholder="Search..."
+                      placeholder={t("world.library.search")}
                       value={searchTerms.scenes}
                       onChange={(e) => setSearchTerms(previous => ({ ...previous, scenes: e.target.value }))}
                       style={{
@@ -546,7 +556,7 @@ const SceneLeftPanel: React.FC<{ showScriptsAndVariables?: boolean }> = ({ showS
                     className="custom-tree event-attention-tree"
                     showIcon
                     showLine={{ showLeafIcon: false }}
-                    switcherIcon={({ expanded }) => <CaretRightOutlined className="left-panel-switcher" rotate={expanded ? 90 : 0} />}
+                    switcherIcon={({ expanded }) => navigationChevron(expanded)}
                     multiple
                     height={Math.max(0, treeHeightScenes - (searchOpen.scenes ? 30 : 0))}
                     treeData={treeDataScenes}
@@ -571,12 +581,12 @@ const SceneLeftPanel: React.FC<{ showScriptsAndVariables?: boolean }> = ({ showS
         <>
           <Splitter.Panel size={panelSizes[1]} min={HEADER_HEIGHT} style={{ overflow: 'hidden' }}>
             <Collapse className="left-navigation-section" defaultActiveKey={['1']} activeKey={isPrefabsOpen ? 1 : 0}
-              onChange={() => toggleSection('prefabs')} expandIcon={({ isActive }) => <CaretRightOutlined rotate={isActive ? 90 : 0} style={{ fontSize: token.fontSize }} />}
-              style={{ height: 40, border: 'none' }} items={[{ key: '1', label: t('prefabs.section').toUpperCase(), extra: <Flex gap={4} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
-                <Dropdown menu={prefabAddMenu} trigger={['click']}><PlusOutlined aria-label={t('prefabs.add')} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()} /></Dropdown>{functionSearch('prefabs')}
-              </Flex>, style: panelStyle, children: <Content style={{ height: '100vh', flex: 1 }}>
-                {searchOpen.prefabs && <Input ref={searchInputRef} placeholder="Search..." value={searchTerms.prefabs} onChange={event => setSearchTerms(previous => ({ ...previous, prefabs: event.target.value }))} style={{ marginBottom: 5, height: 25, border: 'none', backgroundColor: searchTerms.prefabs ? token.colorBorder : token.colorBgBase }} />}
-                <Tree key={`prefabs-${leftNavigationProjectId}`} className="custom-tree event-attention-tree" showIcon showLine={{ showLeafIcon: false }} switcherIcon={({ expanded }) => <CaretRightOutlined className="left-panel-switcher" rotate={expanded ? 90 : 0} />}
+              onChange={() => toggleSection('prefabs')} expandIcon={({ isActive }) => navigationChevron(isActive)}
+              style={{ height: 40, border: 'none' }} items={[{ key: '1', label: t('prefabs.section').toUpperCase(), extra: headerActions('prefabs',
+                <Dropdown menu={prefabAddMenu} trigger={['click']}><Tooltip title={t('prefabs.add')} placement="bottom"><Button type="text" size="small" aria-label={t('prefabs.add')} icon={<Plus size="1em" />} /></Tooltip></Dropdown>
+              ), style: panelStyle, children: <Content style={{ height: '100vh', flex: 1 }}>
+                {searchOpen.prefabs && <Input ref={searchInputRef} placeholder={t("world.library.search")} value={searchTerms.prefabs} onChange={event => setSearchTerms(previous => ({ ...previous, prefabs: event.target.value }))} style={{ marginBottom: 5, height: 25, border: 'none', backgroundColor: searchTerms.prefabs ? token.colorBorder : token.colorBgBase }} />}
+                <Tree key={`prefabs-${leftNavigationProjectId}`} className="custom-tree event-attention-tree" showIcon showLine={{ showLeafIcon: false }} switcherIcon={({ expanded }) => navigationChevron(expanded)}
                   height={Math.max(0, treeHeightPrefabs - (searchOpen.prefabs ? 30 : 0))} treeData={treeDataPrefabs} defaultExpandAll
                   {...(expandedTrees.prefabs === undefined ? {} : { expandedKeys: expandedTrees.prefabs })} onExpand={keys => handleTreeExpand('prefabs', keys)} blockNode
                   selectedKeys={getSelectedKeyFromGlobal('prefabs')} onSelect={(_, info) => handleSelectElement(info.node.key)} style={{ background: token.colorBgBase }} />
@@ -589,24 +599,26 @@ const SceneLeftPanel: React.FC<{ showScriptsAndVariables?: boolean }> = ({ showS
               defaultActiveKey={['1']}
               activeKey={isScriptsOpen ? 1 : 0}
               onChange={() => toggleSection('scripts')}
-              expandIcon={({ isActive }) => <CaretRightOutlined rotate={isActive ? 90 : 0} style={{ fontSize: token.fontSize, }} />}
+              expandIcon={({ isActive }) => navigationChevron(isActive)}
               style={{ height: 40, border: 'none' }}
               items={[
                 {
                   key: '1',
-                  label: 'SCRIPTS',
-                  extra: <Flex gap={4}><Tooltip title="Add script"><PlusOutlined onClick={event => { event.stopPropagation(); handleAddScript(); }} /></Tooltip>{functionSearch('scripts')}</Flex>,
+                  label: t("world.library.scripts"),
+                  extra: headerActions('scripts', <Tooltip title={t('world.library.addScript')}>
+                    <Button type="text" size="small" aria-label={t('world.library.addScript')} icon={<Plus size="1em" />} onClick={handleAddScript} />
+                  </Tooltip>),
                   style: panelStyle,
                   children: (
                     <Content style={{ height: '100vh', flex: 1 }}>
-                    {searchOpen.scripts && <Input ref={searchInputRef} placeholder="Search..." value={searchTerms.scripts} onChange={event => setSearchTerms(previous => ({ ...previous, scripts: event.target.value }))} style={{ marginBottom: 5, height: 25, border: 'none', backgroundColor: searchTerms.scripts === '' ? token.colorBgBase : token.colorBorder }} />}
+                    {searchOpen.scripts && <Input ref={searchInputRef} placeholder={t("world.library.search")} value={searchTerms.scripts} onChange={event => setSearchTerms(previous => ({ ...previous, scripts: event.target.value }))} style={{ marginBottom: 5, height: 25, border: 'none', backgroundColor: searchTerms.scripts === '' ? token.colorBgBase : token.colorBorder }} />}
                     <Tree
                       key={`scripts-${leftNavigationProjectId}`}
                       className="custom-tree event-attention-tree"
                       showIcon
                       showLine={{ showLeafIcon: false }}
-                      switcherIcon={({ expanded }) => <CaretRightOutlined className="left-panel-switcher" rotate={expanded ? 90 : 0} />}
-                      // icon={<FileFilled />}
+                      switcherIcon={({ expanded }) => navigationChevron(expanded)}
+                      // icon={<File size="1em" />}
                       height={Math.max(0, treeHeightScripts - (searchOpen.scripts ? 30 : 0))}
                       treeData={treeDataScripts}
                       defaultExpandAll
@@ -632,30 +644,25 @@ const SceneLeftPanel: React.FC<{ showScriptsAndVariables?: boolean }> = ({ showS
               defaultActiveKey={['1']}
               activeKey={isVariablesOpen ? 1 : 0}
               onChange={() => toggleSection('variables')}
-              expandIcon={({ isActive }) => <CaretRightOutlined rotate={isActive ? 90 : 0} style={{ fontSize: token.fontSize, }} />}
+              expandIcon={({ isActive }) => navigationChevron(isActive)}
               style={{ height: 40, border: 'none' }}
               items={[
                 {
                   key: '1',
-                  label: 'VARIABLES',
-                  extra: (
-                    <Flex gap={4}>
-                      <Tooltip title="Add variable">
-                        <PlusOutlined style={{ marginRight: 8 }} onClick={(event) => { event.stopPropagation(); handleAddVariable(); }} />
-                      </Tooltip>
-                      {functionSearch('variables')}
-                    </Flex>
-                  ),
+                  label: t("world.library.variables"),
+                  extra: headerActions('variables', <Tooltip title={t('world.library.addVariable')}>
+                    <Button type="text" size="small" aria-label={t('world.library.addVariable')} icon={<Plus size="1em" />} onClick={handleAddVariable} />
+                  </Tooltip>),
                   style: panelStyle,
                   children: (
                     <Content style={{ height: '100vh', flex: 1 }}>
-                    {searchOpen.variables && <Input ref={searchInputRef} placeholder="Search..." value={searchTerms.variables} onChange={event => setSearchTerms(previous => ({ ...previous, variables: event.target.value }))} style={{ marginBottom: 5, height: 25, border: 'none', backgroundColor: searchTerms.variables === '' ? token.colorBgBase : token.colorBorder }} />}
+                    {searchOpen.variables && <Input ref={searchInputRef} placeholder={t("world.library.search")} value={searchTerms.variables} onChange={event => setSearchTerms(previous => ({ ...previous, variables: event.target.value }))} style={{ marginBottom: 5, height: 25, border: 'none', backgroundColor: searchTerms.variables === '' ? token.colorBgBase : token.colorBorder }} />}
                     <Tree
                       key={`variables-${leftNavigationProjectId}`}
                       className="custom-tree"
                       showIcon
                       showLine={{ showLeafIcon: false }}
-                      switcherIcon={({ expanded }) => <CaretRightOutlined className="left-panel-switcher" rotate={expanded ? 90 : 0} />}
+                      switcherIcon={({ expanded }) => navigationChevron(expanded)}
                       // icon={<div>$</div>}
                       height={Math.max(0, treeHeightVariables - (searchOpen.variables ? 30 : 0))}
                       treeData={treeDataVariables}
@@ -698,7 +705,7 @@ function MusicEditorLeftPanel() {
   const sampleInput = useRef<HTMLInputElement>(null);
   const sampleImportAsVariant = useRef(false);
   const [projectSfxFiles, setProjectSfxFiles] = useState<string[]>([]);
-  const projectId = encodeURIComponent((settingUtils?.projectPathFile || 'unsaved-project').replace(/\\/g, '/').toLowerCase());
+  const projectId = encodeURIComponent((settingUtils?.projectId || settingUtils?.projectPathFile || 'unsaved-project').replace(/\\/g, '/').toLowerCase());
   const visibleAssets = assets.filter(asset => asset.name.toLowerCase().includes(searches.files.trim().toLowerCase()));
   const toggleSearch = (panel: MusicPanel) => setSearchOpen(previous => {
     const next = !previous[panel];
@@ -820,14 +827,14 @@ function MusicEditorLeftPanel() {
     </Flex>
   </Flex>;
   const searchInput = (panel: MusicPanel, label: string) => sidebarSections[panel] && searchOpen[panel] ? <Input autoFocus allowClear aria-label={`${t('common.search')} ${label}`} placeholder={`${t('common.search')} ${label}`} value={searches[panel]} onChange={event => setSearch(panel, event.target.value)} style={{ margin: '8px 16px', width: 'calc(100% - 32px)', background: token.colorBgBase, border: `1px solid ${token.colorBorder}` }} /> : null;
-  const itemButton = (label: string, active: boolean, onClick: () => void, key: number) => <button key={key} type="button" onClick={onClick} style={{ width: '100%', border: `1px solid ${active ? token.colorPrimaryBorder : 'transparent'}`, borderRadius: token.borderRadius, background: active ? token.colorPrimaryBg : 'transparent', color: token.colorText, textAlign: 'left', padding: '5px 8px', cursor: 'pointer' }}>{label}</button>;
+  const itemButton = (label: string, active: boolean, onClick: () => void, key: number) => <button key={key} type="button" onClick={onClick} style={{ width: '100%', border: `1px solid ${active ? token.colorPrimaryBorder : 'transparent'}`, borderRadius: token.borderRadius, background: active ? token.colorPrimaryBg : 'transparent', color: token.colorText, textAlign: 'start', padding: '5px 8px', cursor: 'pointer' }}>{label}</button>;
   const sectionItems = (panel: 'channels' | 'instruments') => {
     const kind = panel === 'channels' ? 'channel' : 'instrument';
     const count = editorInfo?.[panel] ?? 0;
     const query = searches[panel].trim().toLowerCase();
     const indices = Array.from({ length: count }, (_, index) => index).filter(index => {
       const id = String(index + 1);
-      const label = panel === 'channels' ? (editorInfo?.channelSettings?.[String(index)]?.name || t('music.channels.defaultName', { number: index + 1 })) : `${editorInfo?.instrumentNames?.[id] ?? ''} Instrument ${String(index + 1).padStart(2, '0')}`;
+      const label = panel === 'channels' ? (editorInfo?.channelSettings?.[String(index)]?.name || t('music.channels.defaultName', { number: index + 1 })) : `${editorInfo?.instrumentNames?.[id] ?? ''} ${t('music.instruments.instrumentNumber', { number: String(index + 1).padStart(2, '0') })}`;
       const channelType = editorInfo?.channelInstrumentTypes?.[String(editorInfo.selectedChannel)] ?? 'Duty';
       return `${label} ${channelType}`.toLowerCase().includes(query);
     });
@@ -838,22 +845,22 @@ function MusicEditorLeftPanel() {
               ? <Collapse ghost size="small" defaultActiveKey={['Duty', 'Wave', 'Noise', 'Other']} items={(['Duty', 'Wave', 'Noise', 'Other'] as const).map(category => ({
                 key: category,
                 label: <Flex align="center" justify="space-between" style={{ width: '100%', paddingRight: 8 }}>
-                  <Typography.Text>{category === 'Other' ? t('music.instruments.other') : category}</Typography.Text>
+              <Typography.Text>{category === 'Other' ? t('music.instruments.other') : category === 'Duty' ? t('music.instruments.psgChannels.duty') : category === 'Wave' ? t('music.instruments.psgChannels.wave') : category === 'Noise' ? t('music.instruments.psgChannels.noise') : category}</Typography.Text>
                 </Flex>,
                 children: indices.filter(index => category === 'Other' ? !editorInfo.instrumentCategories?.[String(index + 1)] : editorInfo.instrumentCategories?.[String(index + 1)] === category).map(renderInstrumentButton),
               })).filter(item => item.children.length > 0)} />
               : <>
-            {editorInfo.format === 'MOD' && <Typography.Text type="secondary" style={{ display: 'block', fontSize: 10, padding: '6px 8px 2px' }}>{editorInfo.channelInstrumentTypes?.[String(editorInfo.selectedChannel)] ?? 'Duty'}</Typography.Text>}
+            {editorInfo.format === 'MOD' && <Typography.Text type="secondary" style={{ display: 'block', fontSize: 10, padding: '6px 8px 2px' }}>{editorInfo.channelInstrumentTypes?.[String(editorInfo.selectedChannel)] === 'Wave' ? t('music.instruments.psgChannels.wave') : editorInfo.channelInstrumentTypes?.[String(editorInfo.selectedChannel)] === 'Noise' ? t('music.instruments.psgChannels.noise') : t('music.instruments.psgChannels.duty')}</Typography.Text>}
             {indices.map(renderInstrumentButton)}
               </>}
           </div> : indices.map(index => {
-          const label = panel === 'channels' ? (editorInfo?.channelSettings?.[String(index)]?.name || t('music.channels.defaultName', { number: index + 1 })) : `Instrument ${String(index + 1).padStart(2, '0')}`;
+          const label = panel === 'channels' ? (editorInfo?.channelSettings?.[String(index)]?.name || t('music.channels.defaultName', { number: index + 1 })) : t('music.instruments.instrumentNumber', { number: String(index + 1).padStart(2, '0') });
           const active = panel === 'channels' ? editorInfo?.selectedChannel === index : editorInfo?.selectedInstrument === index + 1;
           if (panel === 'channels') {
             const muted = editorInfo?.channelMuteStates?.[index] ?? false;
             const hidden = editorInfo?.channelSettings?.[String(index)]?.hidden ?? false;
             return <Flex key={index} align="center" gap={2} style={{ border: `1px solid ${active ? token.colorPrimaryBorder : 'transparent'}`, borderRadius: token.borderRadius, background: active ? token.colorPrimaryBg : 'transparent', paddingRight: 3 }}>
-              <button type="button" aria-pressed={active} onClick={() => selectEditorItem(kind, index)} style={{ flex: 1, minWidth: 0, border: 0, background: 'transparent', color: token.colorText, textAlign: 'left', padding: '5px 8px', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</button>
+              <button type="button" aria-pressed={active} onClick={() => selectEditorItem(kind, index)} style={{ flex: 1, minWidth: 0, border: 0, background: 'transparent', color: token.colorText, textAlign: 'start', padding: '5px 8px', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</button>
               <Tooltip title={t(muted ? 'music.channels.unmute' : 'music.channels.mute')}><Button size="small" type="text" aria-label={`${t(muted ? 'music.channels.unmute' : 'music.channels.mute')}: ${label}`} aria-pressed={muted} icon={muted ? <AudioMutedOutlined /> : <SoundOutlined />} style={{ color: muted ? token.colorError : token.colorTextSecondary }} onClick={() => window.dispatchEvent(new CustomEvent('gba-studio:music-editor-set-channel', { detail: { kind: 'toggle-mute', channel: index } }))} /></Tooltip>
               <Tooltip title={t(hidden ? 'music.channels.showNotes' : 'music.channels.hideNotes')}><Button size="small" type="text" aria-label={`${t(hidden ? 'music.channels.showNotes' : 'music.channels.hideNotes')}: ${label}`} aria-pressed={hidden} icon={hidden ? <EyeInvisibleOutlined /> : <EyeOutlined />} onClick={() => window.dispatchEvent(new CustomEvent('gba-studio:music-editor-set-channel-settings', { detail: { channel: index, hidden: !hidden } }))} /></Tooltip>
             </Flex>;
@@ -868,13 +875,13 @@ function MusicEditorLeftPanel() {
     const displayNumber = trackerInstrumentHierarchyNumber(index + 1, editorInfo?.instrumentCategories ?? {});
     const number = String(displayNumber).padStart(2, '0');
     const name = editorInfo?.instrumentNames?.[id]?.trim();
-    const label = name ? `${number}: ${name}` : `Instrument ${number}`;
+    const label = name ? `${number}: ${name}` : t('music.instruments.instrumentNumber', { number });
     const active = editorInfo?.selectedInstrument === index + 1;
     const color = trackerInstrumentHierarchyColor(index + 1, editorInfo?.instrumentCategories ?? {}, editorInfo?.channelInstrumentTypes?.[String(editorInfo?.selectedChannel)], editorInfo?.instrumentConfigs ?? {}, editorInfo?.instrumentPresetColors ?? {});
-    return <button key={index} type="button" onClick={() => selectEditorItem('instrument', index)} style={{ width: '100%', border: `1px solid ${active ? token.colorPrimaryBorder : 'transparent'}`, borderRadius: token.borderRadius, background: active ? token.colorPrimaryBg : 'transparent', color: token.colorText, textAlign: 'left', padding: '5px 8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7 }}><i aria-hidden="true" style={{ width: 9, height: 9, borderRadius: '50%', background: color, flex: 'none' }} />{label}</button>;
+    return <button key={index} type="button" onClick={() => selectEditorItem('instrument', index)} style={{ width: '100%', border: `1px solid ${active ? token.colorPrimaryBorder : 'transparent'}`, borderRadius: token.borderRadius, background: active ? token.colorPrimaryBg : 'transparent', color: token.colorText, textAlign: 'start', padding: '5px 8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7 }}><i aria-hidden="true" style={{ width: 9, height: 9, borderRadius: '50%', background: color, flex: 'none' }} />{label}</button>;
   };
   const musicHeaderActions = <Flex gap={4} align="center" onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
-        <Tooltip title={t('music.create.title')}><Dropdown trigger={['click']} menu={{ items: [
+        <Dropdown trigger={['click']} menu={{ items: [
           { type: 'group', label: t('music.create.musicTypes'), children: [
             { key: 'mod', label: t('music.create.mod'), title: t('music.create.moduleHelp') },
             { key: 'xm', label: t('music.create.xm'), title: t('music.create.xmHelp') },
@@ -885,14 +892,14 @@ function MusicEditorLeftPanel() {
           { type: 'group', label: t('music.create.soundTypes'), children: [
             { key: 'wav', label: t('music.create.wav'), disabled: true, title: t('music.create.wavHelp') },
           ] },
-        ], onClick: ({ key }) => { if (['mod', 'xm', 's3m', 'it'].includes(key)) window.dispatchEvent(new CustomEvent('gba-studio:music-editor-action', { detail: { kind: 'create-beat', format: key.toUpperCase() } })); } }}><Button type="text" size="small" aria-label={t('music.create.title')} icon={<PlusOutlined />} /></Dropdown></Tooltip>
+        ], onClick: ({ key }) => { if (['mod', 'xm', 's3m', 'it'].includes(key)) window.dispatchEvent(new CustomEvent('gba-studio:music-editor-action', { detail: { kind: 'create-beat', format: key.toUpperCase() } })); } }}><Tooltip title={t('music.create.title')}><Button type="text" size="small" aria-label={t('music.create.title')} icon={<PlusOutlined />} /></Tooltip></Dropdown>
       </Flex>;
   return <Flex ref={sidebarRef} vertical style={{ width: '100%', height: '100%', borderRight: `1px solid ${token.colorBorderSecondary}`, background: token.colorBgBase, overflow: 'hidden' }}>
     <Splitter layout="vertical" style={{ height: '100%', minHeight: 0, background: token.colorBgBase }} onResize={sizes => handleMusicResize(sizes)} onResizeEnd={sizes => handleMusicResize(sizes, true)}>
       <Splitter.Panel size={!projectSelected ? '100%' : sidebarSections.files ? sidebarSizes[0] : 40} min={40} style={{ overflow: 'hidden' }}>
         <Flex vertical style={{ height: '100%', minHeight: 0, overflow: 'hidden' }}>
-          {sectionHeader('files', t('editor.music').toUpperCase(), musicHeaderActions)}
-          {searchInput('files', t('editor.music').toLowerCase())}
+          {sectionHeader('files', t('editor.musicTracks').toUpperCase(), musicHeaderActions)}
+          {searchInput('files', t('editor.musicTracks').toLowerCase())}
           {sidebarSections.files && <div onClick={event => {
             const target = event.target as HTMLElement;
             if (target.closest('.ant-list-item, input, button, [role="button"], .ant-input-affix-wrapper')) return;
@@ -902,7 +909,7 @@ function MusicEditorLeftPanel() {
               const groupChanged = asset.musicRole !== visibleAssets[index - 1]?.musicRole;
               return <React.Fragment key={asset.id}>
                 {groupChanged && asset.musicRole && <Divider orientation="left" plain style={{ margin: '8px 0' }}>{t(`music.library.${asset.musicRole}`)}</Divider>}
-                <List.Item onClick={() => selectAsset(asset.id)} style={{ cursor: 'pointer', borderRadius: token.borderRadius, padding: '4px 8px', background: selectedAssetId === asset.id ? token.colorPrimaryBg : undefined }}><Flex align="center" gap={8} style={{ minWidth: 0, width: '100%' }}><CustomerServiceOutlined aria-hidden style={{ color: token.colorTextSecondary, flex: 'none' }} /><Typography.Text ellipsis style={{ color: token.colorText }}>{asset.name.split(/[\\/]/).pop()}{dirtyAssetIds.includes(asset.id) ? ' *' : ''}</Typography.Text></Flex></List.Item>
+                <List.Item onClick={() => selectAsset(asset.id)} style={{ cursor: 'pointer', borderRadius: token.borderRadius, padding: '4px 8px', background: selectedAssetId === asset.id ? token.colorPrimaryBg : undefined }}><Flex align="center" gap={8} style={{ minWidth: 0, width: '100%' }}><CustomerServiceOutlined aria-hidden style={{ color: token.colorTextSecondary, flex: 'none' }} /><Typography.Text ellipsis type={asset.musicRole === 'original' && !isTrackerExtension(asset.extension) ? 'secondary' : undefined}>{asset.name.split(/[\\/]/).pop()}{dirtyAssetIds.includes(asset.id) ? ' *' : ''}</Typography.Text></Flex></List.Item>
               </React.Fragment>;
             }} /> : <Typography.Text type="secondary">{t('common.noItems')}</Typography.Text>}
           </div>}
@@ -910,7 +917,7 @@ function MusicEditorLeftPanel() {
       </Splitter.Panel>
       {projectSelected && (['channels', 'instruments'] as const).map((panel, index) => <Splitter.Panel key={panel} size={sidebarSections[panel] ? sidebarSizes[index + 1] : 40} min={40} style={{ overflow: 'hidden' }}>
         <Flex vertical style={{ height: '100%', minHeight: 0, overflow: 'hidden' }}>
-          {sectionHeader(panel, panel.toUpperCase(), panel === 'instruments' ? instrumentHeaderActions : undefined)}
+          {sectionHeader(panel, panel === 'channels' ? t('music.interface.channels2') : t('music.interface.instruments'), panel === 'instruments' ? instrumentHeaderActions : undefined)}
           {searchInput(panel, panel)}
           {sidebarSections[panel] && sectionItems(panel)}
         </Flex>

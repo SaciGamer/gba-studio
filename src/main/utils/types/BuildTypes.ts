@@ -1,3 +1,4 @@
+import type { BuildCancellation } from '../../services/BuildCancellation';
 import type { CanvasAnimationPlan } from '../builders/spriteCanvasPlan';
 /**
  * Types and interfaces for GBA project building using Butano template structure
@@ -36,7 +37,10 @@ export interface TranscodeOptions {
   parallel?: number;
   onProgress?: (message: string, messageKey?: string, messageParams?: Record<string, string | number>) => void;
   projectDir: string;
+  shouldCancel?: () => boolean;
+  cancellation?: BuildCancellation;
   markerProjectDir?: string;
+  transitionAssetDir?: string;
   outputDir?: string;
   projectName?: string;
   includeAssets?: boolean;
@@ -52,6 +56,8 @@ export interface TranscodeResult {
 }
 
 export interface CompileOptions {
+  cancellation?: BuildCancellation;
+  managed?: boolean;
   buildDir: string;
   parallel?: number;
   verbose?: boolean;
@@ -88,6 +94,12 @@ export interface GameConfig {
 }
 
 export interface JsonResourceDefault {
+    sourceFolder?: 'sprites' | 'emotes' | 'avatars' | 'ui';
+    imageAsset?: string;
+    portraitAsset?: boolean;
+    uiAsset?: boolean;
+  colors?: string[];
+  colorPaletteIds?: Array<string | null>;
   /** Only attached to the build copy; never serialized into project assets. */
   __spriteCanvas?: { graphicsName: string; width: number; height: number; frameWidth: number; frameHeight: number; canvasWidth: number; canvasHeight: number; partsColumns: number; partsRows: number; idleFrame: number; animations: CanvasAnimationPlan[] };
   playerAnimationStripOrientation?: 'horizontal' | 'vertical';
@@ -105,10 +117,14 @@ export interface JsonResourceDefault {
   backgrounds?: any[];
   script?: any[];
   fadeDirection?: 0 | 1;
+  backgroundColorMode?: 'black' | 'white' | 'custom';
+  backgroundColor?: string;
+  backgroundColorRgb555?: number;
   startAnimSpeed?: number;
   playerSpriteId?: string | null;
   uiCursorImage?: string | null;
   uiFrameImage?: string | null;
+  uiDialoguePauseImage?: string | null;
   font8x8Image?: string | null;
   font8x16Image?: string | null;
   font8x8VariablesImage?: string | null;
@@ -159,6 +175,7 @@ interface SpriteCanvasFrame {
   width: number;
   height: number;
   pieces: Array<{
+    paletteSlot?: number;
     id: string;
     sourceX: number;
     sourceY: number;

@@ -2,6 +2,7 @@
 #include <set>
 #include <string>
 struct InputBinding;
+struct SceneInputMap;
 struct InputSnapshot {
     bool interact_pressed = false;
     bool input_pressed = false;
@@ -14,7 +15,9 @@ public:
     std::set<std::string> pressed_buttons, held_buttons, overrides;
     InputSnapshot snapshot;
     static InputManager& instance() { static InputManager value; return value; }
-    void configure(const InputBinding*, int) {}
+    void configure(const InputBinding*, int, const unsigned short* = nullptr) {}
+    void configure_scene_maps(const SceneInputMap*, int) {}
+    void set_scene_type(const char*) {}
     bool pressed(const char* button) const { return !is_blocked(button) && pressed_buttons.count(button) != 0; }
     bool binding_pressed(const char* button) const { return pressed_buttons.count(button) != 0; }
     bool binding_held(const char* button) const { return held_buttons.count(button) != 0; }

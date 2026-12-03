@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import vm from 'node:vm';
+import { build } from 'esbuild';
 import ts from 'typescript';
 
 const source = fs.readFileSync('src/renderer/frontend/src/utils/trackerItMaxmodPitch.ts', 'utf8');
@@ -124,4 +126,48 @@ const e2Period = amigaPeriod(8_363, 49, 49);
 const f02Period = e2Period - (5 * (0x02 << 4));
 assert.ok(Math.abs(12 * Math.log2(e2Period / f02Period) - 0.4093) < 0.002, 'five Maxmod F02 ticks reproduce the captured ~0.41 semitone rise at the canonical root pitch');
 
+const playerBundle = await build({
+  entryPoints: [path.resolve('src/renderer/frontend/src/utils/trackerPreviewPlayer.ts')],
+  bundle: true, write: false, platform: 'node', format: 'esm',
+  plugins: [{ name: 'worklet-url', setup(builder) {
+    builder.onResolve({ filter: /\?url$/ }, args => ({ path: args.path, namespace: 'worklet-url' }));
+    builder.onLoad({ filter: /.*/, namespace: 'worklet-url' }, () => ({ contents: 'export default "mock-worklet-url";' }));
+  } }],
+});
+const { TrackerPreviewPlayer } = await import(`data:text/javascript;base64,${Buffer.from(playerBundle.outputFiles[0].text).toString('base64')}`);
+const previewTestSource = fs.readFileSync('tests/tracker-preview-formats.mjs', 'utf8');
+const previewContextSource = previewTestSource.slice(previewTestSource.indexOf('class Param'), previewTestSource.indexOf('const pcm ='));
+const { Context } = await import(`data:text/javascript;base64,${Buffer.from(`import assert from 'node:assert/strict';\n${previewContextSource}\nexport { Context };`).toString('base64')}`);
+const itSample = { samples: Float32Array.from([0, 0.5, -0.5, 0]), sampleRate: 8_363, rootNote: 49, volume: 64, loopStart: 0, loopEnd: 0, loopType: 0 };
+const itRows = Array.from({ length: 14 }, () => []);
+itRows[0][0] = { note: 0x40, instrument: 1, volume: 0, effect: 0, parameter: 0 };
+itRows[2][0] = { note: 0x50, notePresent: true, instrument: 0, volume: 0, effect: 7, parameter: 0x04 };
+for (let row = 3; row <= 8; row += 1) itRows[row][0] = { note: 0, instrument: 0, volume: 0, effect: 7, parameter: 0 };
+itRows[9][0] = { note: 255, instrument: 0, volume: 0, effect: 0, parameter: 0 };
+const itPlayer = new TrackerPreviewPlayer();
+await itPlayer.play(itRows, 4, 6, 125, [], new Map([[1, itSample]]), 'IT');
+const itPortamentoContext = Context.latest;
+assert.equal(itPortamentoContext.sources.length, 1, 'IT Gxx with G00 memory keeps one active Maxmod voice');
+const itPortamentoRates = itPortamentoContext.sources[0].playbackRate.scheduledValues;
+assert.ok(itPortamentoRates.length > 10, 'IT G00 reuses G04 speed across later rows');
+assert.ok(itPortamentoRates.at(-1) > itPortamentoRates[0], 'IT Gxx schedules an upward pitch slide toward the target');
+itPlayer.stop();
+
+const itInstrumentRows = Array.from({ length: 8 }, () => Array(1).fill(undefined));
+itInstrumentRows[0][0] = { note: 60, notePresent: true, instrument: 1, instrumentPresent: true };
+itInstrumentRows[1][0] = { note: 61, notePresent: true, instrument: 0, instrumentPresent: true };
+itInstrumentRows[2][0] = { note: 62, notePresent: true, instrument: 0, instrumentPresent: false };
+itInstrumentRows[3][0] = { note: 0, notePresent: false, instrument: 1, instrumentPresent: true };
+itInstrumentRows[4][0] = { note: 63, notePresent: true, instrument: 0, instrumentPresent: false };
+const itInstrumentPlayer = new TrackerPreviewPlayer();
+await itInstrumentPlayer.play(itInstrumentRows, 1, 6, 125, [], new Map([[1, itSample]]), 'IT');
+const itInstrumentSources = Context.latest.sources;
+assert.equal(itInstrumentSources.length, 2, 'IT explicit instrument zero suppresses notes until a new instrument is selected');
+const itRowDuration = itInstrumentSources[1].startTime - itInstrumentSources[0].startTime;
+assert.ok(itRowDuration > 0.45 && itRowDuration < 0.5,
+  `IT note-only playback resumes four rows after instrument memory is restored (${itRowDuration} seconds)`);
+itInstrumentPlayer.stop();
+
 console.log('IT preview pitch, Amiga E/F slides, Amiga-period Uxy vibrato, and nearest-neighbor sample step follow the checked-in Maxmod core.');
+console.log('IT Gxx/G00 preview keeps one active voice and continues the pitch slide with remembered speed.');
+console.log('IT explicit instrument zero suppresses notes until instrument memory is restored.');

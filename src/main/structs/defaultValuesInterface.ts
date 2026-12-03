@@ -19,6 +19,8 @@ export const defaultMainSettings: IMainSettings = {
     startAnimSpeed: 4,
     startDirection: 'right',
     fadeDirection: 0,
+    backgroundColorMode: 'white',
+    backgroundColor: '#000000',
     inputMap: withDefaultInputMap(),
     playerSpriteId: null,
     uiCursorImage: null,

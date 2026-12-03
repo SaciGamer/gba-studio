@@ -1,20 +1,20 @@
 import { hasLocalVariableOwner } from '../../../../../shared/localVariables';
-import { isActiveProjectEntry } from '../../../../../shared/projectCollectionEntries';
 import useAppContexts from '@/providers/contexts/AppContexts';
 import { reconcileSceneFadeIn } from '@/utils/createSceneFadeIn';
-import { useScriptParameterVariables } from './ScriptParameterContext';
 import { ETypeScene, IConditionValue, IScriptsElement } from '@/providers/contexts/interfaces/ISceneElement';
-import { ArrowRightOutlined, BranchesOutlined, PlusSquareOutlined, StarFilled, StarOutlined } from '@ant-design/icons';
+import { ArrowRightOutlined, BranchesOutlined, PlusSquareOutlined, SnippetsOutlined, StarFilled, StarOutlined } from '@/components/common/EditorIcons';
 import { Button, Divider, Drawer, Empty, Flex, Input, InputRef, Menu, Space, Tooltip, Typography } from "antd";
 import { Content } from 'antd/es/layout/layout';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { AntdToken } from '../common/AntDToken';
 import DefaultValueEvents, { VariableEventPreset } from './DefaultValueEvents';
 import FlowEditorManager, { ScriptKey } from './FlowEditorManager';
-import { useI18n } from '@/i18n/I18n';
+import { getLanguageDirection, useI18n } from '@/i18n/I18n';
 import { EEvents, EVENT_INFO, getEventLabel } from './interfaces/IEvents';
 import { EVENT_CATALOG_BY_CODE, EVENT_CREATION_ALIASES } from '../../../../../shared/events/eventCatalog';
+import usePreparedEventClipboard from './usePreparedEventClipboard';
+import { cloneEventTree, eventInsertionError, type EventDestination } from './eventTree';
 
 type MenuEventPreset = 'menu-dialogue' | 'menu-full-screen' | 'menu-left' | 'menu-right';
 type EventPreset = VariableEventPreset | MenuEventPreset;
@@ -70,8 +70,13 @@ const FUNCTIONS_BY_CATEGORY: Record<string, Record<string, EventOption[]>> = {
     Triggers: [{ id: EEvents.TRIGGER_SET_ENABLED, name: EVENT_INFO[EEvents.TRIGGER_SET_ENABLED].name }],
     Scene: [
       { id: EEvents.CHANGE_SCENE, name: EVENT_INFO[EEvents.CHANGE_SCENE].name },
+      { id: EEvents.PAUSE_EXECUTION, name: EVENT_INFO[EEvents.PAUSE_EXECUTION].name },
+      { id: EEvents.RESUME_EXECUTION, name: EVENT_INFO[EEvents.RESUME_EXECUTION].name },
     ],
     "Background Layers": [
+      { id: EEvents.BACKGROUND_FADE_IN, name: EVENT_INFO[EEvents.BACKGROUND_FADE_IN].name },
+      { id: EEvents.BACKGROUND_FADE_OUT, name: EVENT_INFO[EEvents.BACKGROUND_FADE_OUT].name },
+      { id: EEvents.BACKGROUND_SET_BLEND, name: EVENT_INFO[EEvents.BACKGROUND_SET_BLEND].name },
       { id: EEvents.CHANGE_LAYER, name: EVENT_INFO[EEvents.CHANGE_LAYER].name },
       { id: EEvents.VISIBLE_BACKGROUND, name: EVENT_INFO[EEvents.VISIBLE_BACKGROUND].name },
       { id: EEvents.BACKGROUND_SCROLL, name: EVENT_INFO[EEvents.BACKGROUND_SCROLL].name },
@@ -111,7 +116,10 @@ const FUNCTIONS_BY_CATEGORY: Record<string, Record<string, EventOption[]>> = {
       { id: EEvents.SHOW_ALL_SPRITES, name: EVENT_INFO[EEvents.SHOW_ALL_SPRITES].name },
     ],
     Animation: [
+      { id: EEvents.ACTOR_CHANGE_PALETTE, name: EVENT_INFO[EEvents.ACTOR_CHANGE_PALETTE].name },
+      { id: EEvents.ACTOR_CHANGE_SPRITE, name: EVENT_INFO[EEvents.ACTOR_CHANGE_SPRITE].name },
       { id: EEvents.SHOW_EMOTE, name: EVENT_INFO[EEvents.SHOW_EMOTE].name },
+      { id: EEvents.EMOTE_ANIMATION, name: EVENT_INFO[EEvents.EMOTE_ANIMATION].name },
       { id: EEvents.SET_ANIMATION_SPEED, name: EVENT_INFO[EEvents.SET_ANIMATION_SPEED].name },
       { id: EEvents.ACTOR_SET_DIRECTION, name: EVENT_INFO[EEvents.ACTOR_SET_DIRECTION].name },
       { id: EEvents.ACTOR_SET_STATE, name: EVENT_INFO[EEvents.ACTOR_SET_STATE].name },
@@ -122,6 +130,11 @@ const FUNCTIONS_BY_CATEGORY: Record<string, Record<string, EventOption[]>> = {
       { id: EEvents.ACTOR_SET_TINT, name: EVENT_INFO[EEvents.ACTOR_SET_TINT].name },
       { id: EEvents.ACTOR_SET_SATURATION, name: EVENT_INFO[EEvents.ACTOR_SET_SATURATION].name },
       { id: EEvents.ACTOR_SET_BRIGHTNESS, name: EVENT_INFO[EEvents.ACTOR_SET_BRIGHTNESS].name },
+      { id: EEvents.ACTOR_SET_FLIP, name: EVENT_INFO[EEvents.ACTOR_SET_FLIP].name },
+      { id: EEvents.ACTOR_COPY_PROPERTIES, name: EVENT_INFO[EEvents.ACTOR_COPY_PROPERTIES].name },
+      { id: EEvents.ACTOR_SET_BLEND, name: EVENT_INFO[EEvents.ACTOR_SET_BLEND].name },
+      { id: EEvents.ACTOR_FADE_IN, name: EVENT_INFO[EEvents.ACTOR_FADE_IN].name },
+      { id: EEvents.ACTOR_FADE_OUT, name: EVENT_INFO[EEvents.ACTOR_FADE_OUT].name },
       { id: EEvents.ACTOR_SET_OPACITY, name: EVENT_INFO[EEvents.ACTOR_SET_OPACITY].name },
     ],
   },
@@ -133,12 +146,19 @@ const FUNCTIONS_BY_CATEGORY: Record<string, Record<string, EventOption[]>> = {
     { id: EEvents.SAVE_REMOVE, name: EVENT_INFO[EEvents.SAVE_REMOVE].name },
   ] },
   Screen: {
+    Background: [
+      { id: EEvents.SET_BACKGROUND_COLOR, name: EVENT_INFO[EEvents.SET_BACKGROUND_COLOR].name },
+    ],
     Rumble: [
       { id: EEvents.RUMBLE, name: EVENT_INFO[EEvents.RUMBLE].name },
     ],
     "H-Blank Effects": [
       { id: EEvents.HBE_EFFECT_ENABLE, name: EVENT_INFO[EEvents.HBE_EFFECT_ENABLE].name },
       { id: EEvents.HBE_EFFECT_DISABLE, name: EVENT_INFO[EEvents.HBE_EFFECT_DISABLE].name },
+    ],
+    'Window Effects': [
+      { id: EEvents.WINDOW_EFFECT_ENABLE, name: EVENT_INFO[EEvents.WINDOW_EFFECT_ENABLE].name },
+      { id: EEvents.WINDOW_EFFECT_DISABLE, name: EVENT_INFO[EEvents.WINDOW_EFFECT_DISABLE].name },
     ],
     Transparency: [
       { id: EEvents.BLEND_ALPHA, name: EVENT_INFO[EEvents.BLEND_ALPHA].name },
@@ -150,6 +170,10 @@ const FUNCTIONS_BY_CATEGORY: Record<string, Record<string, EventOption[]>> = {
     ],
   },
   UI: {
+    Images: [
+      { id: EEvents.UI_SET_IMAGE, name: EVENT_INFO[EEvents.UI_SET_IMAGE].name },
+      { id: EEvents.UI_IMAGE_ANIMATION, name: EVENT_INFO[EEvents.UI_IMAGE_ANIMATION].name },
+    ],
     Text: [
       { id: EEvents.UI_SET_TEXT, name: EVENT_INFO[EEvents.UI_SET_TEXT].name },
       { id: EEvents.UI_SET_VALUE, name: EVENT_INFO[EEvents.UI_SET_VALUE].name },
@@ -195,10 +219,13 @@ const FUNCTIONS_BY_CATEGORY: Record<string, Record<string, EventOption[]>> = {
     ],
   }, */
   Dialogue: {
+    Appearance: [
+      { id: EEvents.DIALOGUE_SET_UI_IMAGES, name: EVENT_INFO[EEvents.DIALOGUE_SET_UI_IMAGES].name },
+    ],
     Dialogue: [
       { id: EEvents.DISPLAY_DIALOGUE, name: EVENT_INFO[EEvents.DISPLAY_DIALOGUE].name },
+      { id: EEvents.AVATAR_ANIMATION, name: EVENT_INFO[EEvents.AVATAR_ANIMATION].name },
       { id: EEvents.HIDE_DIALOGUE, name: EVENT_INFO[EEvents.HIDE_DIALOGUE].name },
-      { id: EEvents.TEXT_SCROLL, name: EVENT_INFO[EEvents.TEXT_SCROLL].name },
     ],
     Menus: [
       ...(['dialogue', 'full-screen', 'left', 'right'] as const).map(position => ({ id: EEvents.MENU_OPEN, name: '', preset: `menu-${position}` as MenuEventPreset })),
@@ -237,6 +264,7 @@ const FUNCTIONS_BY_CATEGORY: Record<string, Record<string, EventOption[]>> = {
   Variables: {
     Assignment: [
       { id: EEvents.VARIABLE, name: 'Variable Set to Value', preset: 'value' },
+      { id: EEvents.VARIABLE, name: 'Variable Set to Random', preset: 'random' },
       { id: EEvents.DISPLAY_VARIABLE_TEXT, name: EVENT_INFO[EEvents.DISPLAY_VARIABLE_TEXT].name },
     ],
     Boolean: [
@@ -253,7 +281,7 @@ const FUNCTIONS_BY_CATEGORY: Record<string, Record<string, EventOption[]>> = {
 const CATEGORIES = Object.keys(FUNCTIONS_BY_CATEGORY);
 
 const CATEGORY_KEYS: Record<string, string> = { Camera: 'camera', Scene: 'scene', Actor: 'actor', 'Save Data': 'save', Screen: 'screen', UI: 'ui', Audio: 'audio', Shooter: 'shooter', Dialogue: 'dialogue', 'Joypad Input': 'input', Timer: 'timer', Scripts: 'scripts', Variables: 'variables' };
-const GROUP_KEYS: Record<string, string> = { Triggers: 'triggers', Rumble: 'rumble', Position: 'position', Scene: 'scene', 'Background Layers': 'backgrounds', Physics: 'physics', 'Actor Functions': 'actors', Visibility: 'visibility', Animation: 'animation', Game: 'game', 'H-Blank Effects': 'hblank', Transparency: 'transparency', Fade: 'fade', Text: 'text', Music: 'music', Sound: 'sound', Session: 'session', Dialogue: 'dialogue', Menus: 'menus', Buttons: 'buttons', Wait: 'wait', Script: 'script', 'Control Flow': 'flow', Assignment: 'assignment', Boolean: 'boolean', Reset: 'reset' };
+const GROUP_KEYS: Record<string, string> = { Background: 'backgroundColor', Triggers: 'triggers', Rumble: 'rumble', Position: 'position', Scene: 'scene', 'Background Layers': 'backgrounds', Physics: 'physics', 'Actor Functions': 'actors', Visibility: 'visibility', Animation: 'animation', Game: 'game', 'H-Blank Effects': 'hblank', 'Window Effects': 'windowEffects', Transparency: 'transparency', Fade: 'fade', Text: 'text', Images: 'uiImages', Music: 'music', Sound: 'sound', Session: 'session', Dialogue: 'dialogue', Menus: 'menus', Buttons: 'buttons', Wait: 'wait', Script: 'script', 'Control Flow': 'flow', Assignment: 'assignment', Boolean: 'boolean', Reset: 'reset' };
 
 function EventOptionHelp({ eventId, label, children }: { eventId: string; label: string; children: React.ReactElement }) {
   const { t } = useI18n();
@@ -276,6 +304,7 @@ interface EventMenuItemProps {
 }
 
 const optionLabel = (eventId: EEvents, preset: EventPreset | undefined, t: (key: string) => string) => {
+  if (eventId === EEvents.VARIABLE && preset === 'random') return t('events.variable.setRandom');
   if (eventId === EEvents.MENU_OPEN && preset?.startsWith('menu-')) return t(`events.menu.preset.${preset.slice(5)}`);
   if (eventId === EEvents.VARIABLE && (preset === 'true' || preset === 'false')) {
     return t(`events.variable.set${preset === 'true' ? 'True' : 'False'}`);
@@ -307,6 +336,7 @@ const EventMenuItem: React.FC<EventMenuItemProps> = ({ eventId, preset, isFavori
 };
 
 interface ISelectEventProps {
+  disabled?: boolean;
   tabIndex?: string;
   subTabIndex?: string;
   showFlowButton?: boolean;
@@ -317,28 +347,37 @@ interface ISelectEventProps {
   hideTrigger?: boolean;
   isEventAllowed?: (command: string) => boolean;
   caseValueType?: 'number' | 'string' | 'boolean';
+  pasteDestination?: { events: IScriptsElement[]; destination: EventDestination };
 }
 
-const SelectNewEvent: React.FC<ISelectEventProps> = ({ tabIndex, subTabIndex, showFlowButton = true, compact = false, onEventCreated, open: controlledOpen, onOpenChange, hideTrigger = false, isEventAllowed: parentEventAllowed, caseValueType }) => {
-  const { t } = useI18n();
+const SelectNewEvent: React.FC<ISelectEventProps> = ({ disabled = false, tabIndex, subTabIndex, showFlowButton = true, compact = false, onEventCreated, open: controlledOpen, onOpenChange, hideTrigger = false, isEventAllowed: parentEventAllowed, caseValueType, pasteDestination }) => {
+  const { t, language } = useI18n();
+  const isRtl = getLanguageDirection(language) === 'rtl';
   const categoryLabel = (category: string) => CATEGORY_KEYS[category] ? t(`events.picker.category.${CATEGORY_KEYS[category]}`) : category;
+  const groupLabel = (group: string) => GROUP_KEYS[group] ? t(`events.picker.group.${GROUP_KEYS[group]}`) : group;
   // const { scenes, setScenes, ignoredFields } = useSceneContext();
   // const { settingUtils, setSettingUtils } = useSettingsUtilsContext();
   // const { elementSelected, setElementSelected } = useElementContext();
 
-  const { scenes, variables: globalVariables, setScenes, setSettingUtils, elementSelected, setElementSelected, userSettings, setUserSettings } = useAppContexts();
+  const { scenes, setScenes, setSettingUtils, elementSelected, setElementSelected, userSettings, setUserSettings } = useAppContexts();
   const localOwnerAvailable = hasLocalVariableOwner(useAppContexts());
   const isEventAllowed = (code: string) => (code !== EEvents.LOCAL_VARIABLE_RESET || localOwnerAvailable) && (!parentEventAllowed || parentEventAllowed(code as EEvents));
-  const parameters = useScriptParameterVariables();
-  const variables = { variables: [...parameters, ...globalVariables.variables].filter(isActiveProjectEntry) };
+  const isEventCreationAllowed = (code: string) => isEventAllowed(EVENT_CREATION_ALIASES[code] ?? code);
+  const clipboard = usePreparedEventClipboard();
+  const pasteError = clipboard ? eventInsertionError(pasteDestination?.events ?? [], clipboard, pasteDestination?.destination ?? {}) : undefined;
+  const pasteDisabled = Boolean(pasteError || clipboard && !isEventAllowed(clipboard.command));
+  const pasteHint = pasteError ? t(`events.organize.error.${pasteError}`) : t('events.picker.paste');
   
-  const favoriteEvents = [...new Set((userSettings.favoriteEvents || []).map(code => (EVENT_CREATION_ALIASES[code] ?? code) as EEvents))].filter(code => code !== EEvents.SPRITE_EFFECT);
+  const favoriteEvents = [...new Set((userSettings.favoriteEvents || []).map(code => (
+    code === EEvents.SET_ANIMATION_SPEED ? code : (EVENT_CREATION_ALIASES[code] ?? code) as EEvents
+  )))].filter(code => code !== EEvents.SPRITE_EFFECT);
   
   const [internalOpen, setInternalOpen] = useState(false);
-  const open = controlledOpen ?? internalOpen;
+  const open = !disabled && (controlledOpen ?? internalOpen);
   const setOpen = (next: boolean) => { setInternalOpen(next); onOpenChange?.(next); };
   const [flowOpen, setFlowOpen] = useState(false);
   const [subOpen, setSubOpen] = useState(false);
+  useEffect(() => { if (disabled) { setInternalOpen(false); setFlowOpen(false); setSubOpen(false); } }, [disabled]);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const searchInputRef = useRef<InputRef>(null);
@@ -385,27 +424,30 @@ const SelectNewEvent: React.FC<ISelectEventProps> = ({ tabIndex, subTabIndex, sh
   }, [searchTerm, t]);
 
   const handleClose = (eventCode: string, variablePreset: EventPreset = 'value') => {
+    const animationSpeedShortcut = eventCode === EEvents.SET_ANIMATION_SPEED;
     eventCode = EVENT_CREATION_ALIASES[eventCode] ?? eventCode;
-    if (isEventAllowed && !isEventAllowed(eventCode)) return;
-    const firstVariableValue = (): IConditionValue => {
-      const variable = variables.variables[0];
-      return variable
-        ? { kind: 'variable', variableId: variable.id, symbol: variable.symbol, type: variable.type }
-        : { kind: 'literal', type: 'number', value: 0 };
-    };
+    if (!isEventAllowed(eventCode)) return;
+    const numberValue = (): IConditionValue => ({ kind: 'literal', type: 'number', value: 0 });
 
     // Criar um elemento de script vÃƒÂ¡lido
     const defaultArgs = eventCode === 'EVENT_SWITCH_CASE'
       ? { value: { kind: 'literal', type: caseValueType ?? 'number', value: caseValueType === 'string' ? '' : caseValueType === 'boolean' ? false : 0 } }
       : [EEvents.IF, EEvents.WHILE].includes(eventCode as EEvents)
-      ? { left: firstVariableValue(), operator: '==', right: firstVariableValue() }
-      : eventCode === EEvents.SWITCH ? { value: firstVariableValue() }
-      : DefaultValueEvents(eventCode, scenes, ['value', 'false', 'true'].includes(variablePreset) ? variablePreset as VariableEventPreset : 'value');
+      ? { left: numberValue(), operator: '==', right: numberValue() }
+      : eventCode === EEvents.SWITCH ? { value: numberValue() }
+      : DefaultValueEvents(eventCode, scenes, ['value', 'false', 'true', 'random'].includes(variablePreset) ? variablePreset as VariableEventPreset : 'value');
+    if (animationSpeedShortcut && defaultArgs) {
+      defaultArgs.actorId = '__PLAYER__';
+      defaultArgs.action = 'speed';
+    }
     if (eventCode === EEvents.MENU_OPEN && variablePreset.startsWith('menu-') && defaultArgs) {
       (defaultArgs as Record<string, unknown>).position = variablePreset.slice(5);
       (defaultArgs as Record<string, unknown>).columns = 1;
     }
     const isSingleLayerScene = elementSelected?.sceneType === ETypeScene.LOGO || elementSelected?.sceneType === ETypeScene.POINTNCLICK;
+    if ([EEvents.BACKGROUND_FADE_IN, EEvents.BACKGROUND_FADE_OUT].includes(eventCode as EEvents) && defaultArgs) {
+      defaultArgs.layerId = isSingleLayerScene ? 2 : elementSelected?.backgrounds?.find(layer => layer.backgroundId || layer.tileMap || layer.autoTileMap)?.layerId ?? 0;
+    }
     if (isSingleLayerScene && [EEvents.CHANGE_LAYER, EEvents.VISIBLE_BACKGROUND, EEvents.CHANGE_PALETTE_BACKGROUND, EEvents.HBE_EFFECT_ENABLE].includes(eventCode as EEvents) && defaultArgs) {
       (defaultArgs as { layerId?: number }).layerId = 2;
     }
@@ -417,12 +459,17 @@ const SelectNewEvent: React.FC<ISelectEventProps> = ({ tabIndex, subTabIndex, sh
       command: eventCode,
       args: defaultArgs,
       ...([EEvents.IF, EEvents.WHILE, EEvents.FOR, EEvents.WAIT_FOR_BUTTON].includes(eventCode as EEvents) ? { children: { then: [] } } : {}),
-      ...(eventCode === EEvents.SWITCH ? { children: { then: [{ id: uuidv4(), command: 'EVENT_SWITCH_CASE', args: { value: { kind: 'literal', type: firstVariableValue().type, value: firstVariableValue().type === 'number' ? 0 : firstVariableValue().type === 'boolean' ? false : '' } }, children: { then: [] } }], else: [] } } : {}),
+      ...(eventCode === EEvents.SWITCH ? { children: { then: [{ id: uuidv4(), command: 'EVENT_SWITCH_CASE', args: { value: numberValue() }, children: { then: [] } }], else: [] } } : {}),
       ...(eventCode === 'EVENT_SWITCH_CASE' ? { children: { then: [] } } : {}),
       ...([EEvents.SAVE_WRITE, EEvents.SAVE_LOAD].includes(eventCode as EEvents) ? { children: { then: [] } } : {}),
       ...([EEvents.IF_ACTOR_FACING, EEvents.IF_BUTTON_HELD].includes(eventCode as EEvents) ? { children: { then: [], else: [] } } : {}),
     };
 
+    appendEvent(newScript);
+  };
+
+  const appendEvent = (newScript: IScriptsElement) => {
+    if (disabled) return;
     if (onEventCreated) {
       onEventCreated(newScript);
       setOpen(false);
@@ -491,15 +538,27 @@ const SelectNewEvent: React.FC<ISelectEventProps> = ({ tabIndex, subTabIndex, sh
       
         <Flex gap="small" style={{ width: '100%' }}>
           <Button
+            disabled={disabled}
             type={compact ? 'text' : 'default'}
             icon={<PlusSquareOutlined style={{fontSize: 20}}/>}
-            style={{ flex: 1, ...(compact ? { backgroundColor: '#6b6b6b', color: '#fff' } : {}) }}
+            style={{ flex: 1, ...(compact && !disabled ? { backgroundColor: '#6b6b6b', color: '#fff' } : {}) }}
             onClick={() => { setSearchTerm(''); setOpen(true); }}
           >
             {t('events.picker.add')}
           </Button>
+          {clipboard && <Tooltip title={pasteHint}>
+            <span style={{ display: 'inline-flex' }}>
+              <Button
+                aria-label={t('events.picker.paste')}
+                icon={<SnippetsOutlined />}
+                disabled={disabled || pasteDisabled}
+                onClick={() => { if (!pasteDisabled) appendEvent(cloneEventTree(clipboard, uuidv4)); }}
+              />
+            </span>
+          </Tooltip>}
           {showFlowButton && (
             <Button
+              disabled={disabled}
               aria-label={t('events.picker.flow')}
               icon={<BranchesOutlined />}
               title={t('events.picker.flow')}
@@ -520,7 +579,7 @@ const SelectNewEvent: React.FC<ISelectEventProps> = ({ tabIndex, subTabIndex, sh
      
       <Drawer
         title={t('events.picker.add')}
-        placement="right"
+        placement={isRtl ? 'left' : 'right'}
         mask={true}
         closable={false}
         onClose={() => setOpen(false)}
@@ -532,7 +591,7 @@ const SelectNewEvent: React.FC<ISelectEventProps> = ({ tabIndex, subTabIndex, sh
          onKeyDown={handleKeyDown}
       >
         {/* Barra de busca */}
-        <Input 
+        <Input dir="auto"
           ref={searchInputRef}
           placeholder={t('events.picker.search')}
           aria-label={t('events.picker.search')}
@@ -550,7 +609,7 @@ const SelectNewEvent: React.FC<ISelectEventProps> = ({ tabIndex, subTabIndex, sh
               <EventMenuItem
                 key={`${fn.id}:${fn.preset ?? 'default'}`}
                 eventId={fn.id}
-                disabled={isEventAllowed ? !isEventAllowed(fn.id) : false}
+                disabled={!isEventCreationAllowed(fn.id)}
                 preset={fn.preset}
                 isFavorite={favoriteEvents.includes(fn.id)}
                 onToggleFavorite={toggleFavorite}
@@ -563,13 +622,13 @@ const SelectNewEvent: React.FC<ISelectEventProps> = ({ tabIndex, subTabIndex, sh
           <>
             {favoriteEvents.length > 0 && (
               <>
-                <Divider orientation="left">{t('events.picker.favorites')}</Divider>
+                <Divider orientation={isRtl ? 'right' : 'left'}>{t('events.picker.favorites')}</Divider>
                 <Menu selectable={false} style={{ background: "transparent", borderInlineEnd: "none" }}>
                   {[...favoriteEvents].sort((a, b) => optionLabel(a, undefined, t).localeCompare(optionLabel(b, undefined, t))).map((item) => (
                     <EventMenuItem
                       key={item}
                       eventId={item as EEvents}
-                      disabled={isEventAllowed ? !isEventAllowed(item) : false}
+                      disabled={!isEventCreationAllowed(item)}
                       isFavorite={true}
                       onToggleFavorite={toggleFavorite}
                       onSelect={() => handleClose(item)}
@@ -579,13 +638,13 @@ const SelectNewEvent: React.FC<ISelectEventProps> = ({ tabIndex, subTabIndex, sh
               </>
             )}
 
-            <Divider orientation="left">{t('events.picker.categories')}</Divider>
+            <Divider orientation={isRtl ? 'right' : 'left'}>{t('events.picker.categories')}</Divider>
             <Menu mode="vertical" selectable={false} style={{ background: "transparent", borderInlineEnd: "none" }}>
-              {CATEGORIES.map((label) => (
+              {[...CATEGORIES].sort((a, b) => categoryLabel(a).localeCompare(categoryLabel(b))).map((label) => (
                 <Menu.Item key={label} onClick={() => { setSelectedCategory(label); setSubOpen(true); }}>
                   <Space style={{ width: "100%", justifyContent: "space-between" }}>
                     <Typography.Text>{categoryLabel(label)}</Typography.Text>
-                    <ArrowRightOutlined />
+                    <ArrowRightOutlined rotate={isRtl ? 180 : 0} />
                   </Space>
                 </Menu.Item>
               ))}
@@ -595,18 +654,18 @@ const SelectNewEvent: React.FC<ISelectEventProps> = ({ tabIndex, subTabIndex, sh
       </Drawer>
 
       {/* Sub-Drawer para funÃƒÂ§ÃƒÂµes da categoria */}
-      <Drawer title={t('events.picker.categoryTitle', { category: selectedCategory ? categoryLabel(selectedCategory) : '' })} placement="right" onClose={() => setSubOpen(false)} open={subOpen}>
+      <Drawer title={t('events.picker.categoryTitle', { category: selectedCategory ? categoryLabel(selectedCategory) : '' })} placement={isRtl ? 'left' : 'right'} onClose={() => setSubOpen(false)} open={subOpen}>
         {selectedCategory && selectedCategory in FUNCTIONS_BY_CATEGORY ? (
           Object.entries(FUNCTIONS_BY_CATEGORY[selectedCategory as keyof typeof FUNCTIONS_BY_CATEGORY]).length > 0 ? (
-            Object.entries(FUNCTIONS_BY_CATEGORY[selectedCategory as keyof typeof FUNCTIONS_BY_CATEGORY]).map(([subCat, funcs]) => (
+            Object.entries(FUNCTIONS_BY_CATEGORY[selectedCategory as keyof typeof FUNCTIONS_BY_CATEGORY]).sort(([a], [b]) => groupLabel(a).localeCompare(groupLabel(b))).map(([subCat, funcs]) => (
               <Content key={subCat} style={{ marginBottom: 24 }}>
-                <Divider orientation="left">{GROUP_KEYS[subCat] ? t(`events.picker.group.${GROUP_KEYS[subCat]}`) : subCat}</Divider>
+                <Divider orientation={isRtl ? 'right' : 'left'}>{groupLabel(subCat)}</Divider>
                 <Menu selectable={false} style={{ background: "transparent", borderInlineEnd: "none" }}>
-                  {funcs.map((fn) => (
+                  {[...funcs].sort((a, b) => optionLabel(a.id, 'preset' in a ? a.preset as EventPreset : undefined, t).localeCompare(optionLabel(b.id, 'preset' in b ? b.preset as EventPreset : undefined, t))).map((fn) => (
                     <EventMenuItem
                       key={`${fn.id}:${'preset' in fn ? fn.preset : 'default'}`}
                       eventId={fn.id}
-                      disabled={isEventAllowed ? !isEventAllowed(fn.id) : false}
+                      disabled={!isEventCreationAllowed(fn.id)}
                       preset={'preset' in fn ? fn.preset as EventPreset : undefined}
                       isFavorite={favoriteEvents.includes(fn.id)}
                       onToggleFavorite={toggleFavorite}

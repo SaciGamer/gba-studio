@@ -1,6 +1,10 @@
 import { _electron as electron, expect, test } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createTestProfile } from './helpers/test-profile.js';
 
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -14,33 +18,71 @@ const sampleProject = path.join(
   'sample_project.gbaproj',
 );
 
+async function stopElectronApp(electronApp) {
+  const child = electronApp.process();
+  if (child.exitCode !== null) return;
+  const exited = new Promise(resolve => child.once('exit', resolve));
+  if (process.platform === 'win32') {
+    try {
+      execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+    } catch {
+      if (child.exitCode === null) child.kill();
+    }
+  } else {
+    child.kill('SIGKILL');
+  }
+  await exited;
+}
+
 async function openTilesetEditor() {
-  const electronApp = await electron.launch({ args: [electronEntryPoint, sampleProject] });
+  const temporaryProject = fs.mkdtempSync(path.join(os.tmpdir(), 'gba-tileset-project-'));
+  const temporaryProfile = createTestProfile('gba-tileset-profile-');
+  const sourceProject = path.dirname(sampleProject);
+  fs.cpSync(sourceProject, temporaryProject, {
+    recursive: true,
+    filter: source => path.basename(source).toLowerCase() !== 'build',
+  });
+  const projectFile = path.join(temporaryProject, path.basename(sampleProject));
+  const electronApp = await electron.launch({ args: ['--lang=en-US', `--user-data-dir=${temporaryProfile}`, electronEntryPoint, projectFile] }).catch(error => {
+    fs.rmSync(temporaryProject, { recursive: true, force: true });
+    fs.rmSync(temporaryProfile, { recursive: true, force: true });
+    throw error;
+  });
+  electronApp.process().once('exit', () => fs.rmSync(temporaryProject, { recursive: true, force: true, maxRetries: 5 }));
+  electronApp.process().once('exit', () => fs.rmSync(temporaryProfile, { recursive: true, force: true, maxRetries: 5 }));
   try {
   await electronApp.firstWindow();
   await expect
-    .poll(() => electronApp.windows().map(page => page.url()))
+    .poll(() => electronApp.windows().map(page => page.url()), { timeout: 20_000 })
     .toContainEqual(expect.stringMatching(/#engine/));
 
   const engine = electronApp.windows().find(page => page.url().includes('#engine'));
   if (!engine) {
-    await electronApp.close();
+    await stopElectronApp(electronApp);
     throw new Error('Game World window was not found');
   }
+  engine.setDefaultTimeout(5_000);
 
   await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
 
-  const scene = engine.locator('.game-element').first();
+  const topDownSceneCanvas = engine.locator('canvas[data-scene-id="738ec3e3-374f-44a8-8bda-8a027cce1d08"]');
+  const scene = engine.locator('.game-element').filter({ has: topDownSceneCanvas });
+  await expect(scene).toHaveCount(1, { timeout: 15_000 });
+  await expect(topDownSceneCanvas).toBeVisible();
   await scene.evaluate(element => element.click());
   await scene.hover();
   const editTilesButton = engine.locator('button[aria-label="Edit tiles"]');
   await expect(editTilesButton).toBeVisible();
-  await editTilesButton.evaluate(button => button.click());
-  await engine.getByRole('button', { name: 'Tiles (l)' }).click();
-  await expect(engine.getByText(/^Layer 2$/)).toBeVisible();
+  await editTilesButton.dispatchEvent('click');
+  await expect(topDownSceneCanvas).toHaveAttribute('data-tile-editing', 'true');
+  await engine.keyboard.press('3');
+  const tilesTool = engine.locator('button[aria-label="Tiles (l)"]');
+  await expect(tilesTool).toHaveCount(1);
+  await tilesTool.dispatchEvent('click');
+  await expect(engine.getByText(/^(Layer|Camada) 2$/)).toBeVisible();
   return { electronApp, engine };
   } catch (error) {
-    await electronApp.close();
+    await stopElectronApp(electronApp);
     throw error;
   }
 }
@@ -59,24 +101,25 @@ test('tileset controls and auto-tile slots are available', async () => {
     await gridCheckbox.uncheck();
     await expect(gridCheckbox).not.toBeChecked();
 
-    await engine.getByText(/^Auto-tiles$/i).click();
+    await engine.getByText(/^(Auto-tiles|Autotiles)$/i).click();
     await expect(engine.getByRole('dialog')).toBeHidden();
     await expect(engine.getByTestId('auto-tile-slots-view')).toBeVisible();
     await expect(engine.getByText(/Auto-Tile Slots|Slots de auto-tile|Espacios de auto-tile|Emplacements d’auto-tile/i)).toHaveCount(0);
-    await engine.getByTitle('Tileset').click();
-    await engine.getByText(/^Auto-tiles$/i).click();
+    await engine.locator('.ant-segmented').getByText(/^Tileset$/).click();
+    await engine.getByText(/^(Auto-tiles|Autotiles)$/i).click();
     await expect(engine.getByRole('dialog')).toBeHidden();
-    await engine.getByRole('button', { name: /Auto-tile Settings|Configurações do auto-tile|Configuración del auto-tile|Paramètres de l’auto-tile/i }).click();
+    await engine.getByRole('button', { name: /Autotile Settings|Configurações do autotile|Configuración del autotile|Paramètres de l’autotile/i }).click();
     const dialog = engine.getByRole('dialog');
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole('combobox', { name: /Auto-tile source tileset|Tileset de origem do auto-tile|Tileset de origen del auto-tile|Tileset source de l’auto-tile/i })).toBeVisible();
+    await expect(dialog.getByRole('combobox', { name: /Autotile source image|Imagem de origem do autotile|Imagen de origen del autotile|Image source de l’autotile/i })).toBeVisible();
 
-    const slotButtons = engine.getByRole('dialog').getByRole('button', {
-      name: /^(Slot|Espaço|Espacio|Emplacement) [1-8]$/i,
-    });
-    await expect(slotButtons).toHaveCount(8);
+    const slotTabs = dialog.getByRole('tab');
+    await expect(slotTabs).toHaveCount(5);
+    await expect(dialog.getByRole('tab', { name: 'Grass' })).toBeVisible();
+    await expect(dialog.getByRole('tab', { name: 'Blue Platform' })).toBeVisible();
+    await expect(dialog.getByRole('tab', { name: 'Red Platform' })).toBeVisible();
     const partGrid = engine.getByTestId('auto-tile-part-grid');
-    await expect(partGrid.getByRole('button')).toHaveCount(1);
+    await expect(partGrid.getByRole('button')).toHaveCount(48);
     await expect(engine.getByTestId('auto-tile-preview')).toBeVisible();
     expect(await engine.getByTestId('auto-tile-configuration-layout').evaluate(layout =>
       layout.firstElementChild?.firstElementChild?.getAttribute('data-testid') === 'auto-tile-preview'
@@ -85,12 +128,12 @@ test('tileset controls and auto-tile slots are available', async () => {
       && getComputedStyle(layout.firstElementChild?.children[1]).gridTemplateColumns.split(' ').length === 8,
     )).toBe(true);
     await expect(partGrid.getByRole('button').first()).toBeVisible();
-    await expect(engine.getByTestId('auto-tile-selected-part-preview')).toBeVisible();
-    await expect(engine.getByText(/No 16×16 tiles available|Nenhum tile 16×16 disponível|No hay tiles de 16×16 disponibles|Aucune tuile 16×16 disponible/i)).toBeVisible();
+    await expect(partGrid.getByRole('button').first()).toHaveAttribute('aria-label', /Blob position 1: Tile \d+/);
+    await expect(dialog.getByText('No tiles of this size are available in this tileset.')).toBeVisible();
     await expect(dialog.getByRole('button', { name: /^(OK|Cancel|Cancelar|Annuler)$/i })).toHaveCount(0);
     await engine.locator('.ant-modal-close').click();
     await expect(engine.getByRole('dialog')).toBeHidden();
   } finally {
-    await electronApp.close();
+    await stopElectronApp(electronApp);
   }
 });

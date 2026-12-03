@@ -11,9 +11,10 @@ import { ChangeLayerEvent, MoveLayerEvent } from "./LayerEvent";
 import { ChangeDefaultPalettesEvent, ChangePaletteBackgroundEvent, VisibleBackgroundEvent } from "./BackgroundEvents";
 import IfEvent from "./IfEvent";
 import VariableEvent from "./VariableEvent";
-import AnimationSpeedEvent from "./AnimationSpeedEvent";
 import CallScriptEvent from './CallScriptEvent';
 import ActorStateEvent from './ActorStateEvent';
+import ActorChangePaletteEvent from './ActorChangePaletteEvent';
+import ActorChangeSpriteEvent from './ActorChangeSpriteEvent';
 import ActorAnimationEvent from './ActorAnimationEvent';
 import CameraEvent from './CameraEvent';
 import RuntimeEventPanel from './RuntimeEventPanel';
@@ -80,16 +81,22 @@ function EventPanelBody({ event, customTitle, onValueChange, switchValueType }: 
       return <VariableTextEvent event={event} onValueChange={onValueChange} />;
     case EEvents.UI_SET_TEXT:
     case EEvents.UI_SET_VALUE:
+    case EEvents.UI_IMAGE_ANIMATION:
+    case EEvents.EMOTE_ANIMATION:
+    case EEvents.AVATAR_ANIMATION:
     case EEvents.UI_ANIMATE:
     case EEvents.UI_DESTROY:
     case EEvents.UI_HIDE:
     case EEvents.UI_SHOW:
     case EEvents.UI_ANIMATION_STOP:
       return <RuntimeEventPanel event={event} onValueChange={onValueChange} />;
-    case EEvents.SET_ANIMATION_SPEED:
-      return <AnimationSpeedEvent event={event} onValueChange={onValueChange} />;
+    case EEvents.ACTOR_CHANGE_PALETTE:
+      return <ActorChangePaletteEvent event={event} onValueChange={onValueChange} />;
+    case EEvents.ACTOR_CHANGE_SPRITE:
+      return <ActorChangeSpriteEvent event={event} onValueChange={onValueChange} />;
     case EEvents.ACTOR_SET_STATE:
       return <ActorStateEvent event={event} onValueChange={onValueChange} />;
+    case EEvents.SET_ANIMATION_SPEED:
     case EEvents.ACTOR_SET_ANIMATION:
       return <ActorAnimationEvent event={event} onValueChange={onValueChange} />;
     case EEvents.SET_ACTOR_PRIORITY:
@@ -123,7 +130,12 @@ function EventPanelBody({ event, customTitle, onValueChange, switchValueType }: 
       return <RuntimeEventPanel event={event} onValueChange={onValueChange} />;
       case EEvents.SOUND_STOP:
       case EEvents.RUMBLE:
+      case EEvents.ACTOR_SET_FLIP:
+      case EEvents.ACTOR_COPY_PROPERTIES:
+      case EEvents.ACTOR_SET_BLEND:
+      case EEvents.BACKGROUND_SET_BLEND:
       case EEvents.BLEND_ALPHA:
+      case EEvents.SET_BACKGROUND_COLOR:
         return <RuntimeEventPanel event={event} onValueChange={onValueChange} />;
     /* TODO(restore-shooter-events): restore this routing when Shooter event editing is re-enabled.
     case EEvents.SHOOTER_START:

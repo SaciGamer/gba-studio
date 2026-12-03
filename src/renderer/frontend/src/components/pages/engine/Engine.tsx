@@ -1,9 +1,13 @@
 import { LOCAL_VARIABLES } from '../../../../../../shared/localVariables';
+import { applyImageAssetRename } from '../../../../../../shared/imageAssetIdentity';
 import { hasDeletedProjectEntries, pruneDeletedProjectEntries } from '../../../../../../shared/projectCollectionEntries';
 import { usePanelResizeHandlers } from '@/utils/panelResize';
 import { normalizeSceneResource } from '../../../../../../shared/sceneResource';
+import { resolveScenePrefabInstances } from '../../../../../../shared/prefabInstances';
 import { cacheWorkspaceLayout, loadWorkspaceLayout, workspaceLayoutKey } from '@/utils/workspaceLayout';
 import useBackgroundCompatibilityValidation from '@/utils/useBackgroundCompatibilityValidation';
+import { reconcileBackgroundFiles } from '@/utils/reconcileBackgroundFiles';
+import { v4 as uuidv4 } from 'uuid';
 import { App as AntDApp, Flex, FloatButton, Layout, Spin, Splitter, Typography, notification } from 'antd';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { sceneSearchAfterSelection } from '../../../utils/sceneSearch';
@@ -24,13 +28,14 @@ import useAppContexts from '@/providers/contexts/AppContexts';
 import { useBuildState } from '@/providers/BuildStateProvider';
 import { IBackgroundSettings } from '@/providers/contexts/interfaces/IBackgroundElement';
 import { IProjectSettings } from '@/providers/contexts/interfaces/IProjectElement';
+import type { ScriptArgumentDomain } from '../../../../../../shared/scriptParameters';
 import { ISceneSettings } from '@/providers/contexts/interfaces/ISceneElement';
 import { IMainSettings } from '@/providers/contexts/interfaces/ISettingElement';
 import { ISpriteSettings } from '@/providers/contexts/interfaces/ISpriteElement';
 import { ISettingUtils } from '@/providers/contexts/interfaces/ISettingUtils';
 import { createEmptyPrefabs, normalizePrefabs } from '@/providers/contexts/interfaces/IPrefabElement';
 import { migrateBlob47Parts } from '@/utils/blobAutoTile';
-import { LayoutOutlined } from '@ant-design/icons';
+import { LayoutOutlined } from '@/components/common/EditorIcons';
 import ErrorBoundary from 'antd/es/alert/ErrorBoundary';
 import { useLocation } from 'react-router-dom';
 import { AntdToken } from '../../common/AntDToken';
@@ -41,7 +46,8 @@ import AssetLibraryEditor from '../../resourceEditors/AssetLibraryEditor';
 import DialogueReviewEditor from '../../resourceEditors/DialogueReviewEditor';
 import { clearImageCache } from '@/utils/imageCache';
 import { clearPaletteTransparentImageCache } from '@/utils/paletteTransparency';
-import { clearProjectAssetFileCache, loadProjectAssetFiles } from '@/utils/projectAssetCache';
+import { clearProjectAssetFileCache, loadMusicAssets, loadProjectAssetFiles, loadTrackerMusicProjects, musicAssetStem } from '@/utils/projectAssetCache';
+import { publishImageRename } from '@/utils/imageAssetRename';
 import { clearSceneCanvasCache } from '@/utils/sceneRenderCache';
 import { loadPaletteLibrary } from '../../resourceEditors/paletteLibrary';
 import { preloadSceneVisualAssets } from '@/utils/preloadSceneVisualAssets';
@@ -83,13 +89,15 @@ function MusicEditorWorkspaceLayout({ setContentView }: { setContentView: (value
 const Engine: React.FC = () => {
   const { token } = AntdToken();
   const { t } = useI18n();
+  const webAppearanceRef = useRef({ colorPrimary: token.colorPrimary, colorBgContainer: token.colorBgContainer, colorText: token.colorText });
+  webAppearanceRef.current = { colorPrimary: token.colorPrimary, colorBgContainer: token.colorBgContainer, colorText: token.colorText };
   const { setBuilding } = useBuildState();
   const location = useLocation();
   const [contentView, setContentView] = useState<number>(1);
   const [loading, setLoading] = useState(true);
   useBackgroundCompatibilityValidation(loading);
   const layoutProjectPath = new URLSearchParams(location.search).get('path') || undefined;
-  const layoutProjectKey = workspaceLayoutKey(layoutProjectPath);
+
   const [readyLayoutProject, setReadyLayoutProject] = useState<string | null>(null);
   const [centerWorkspaceSizes, setCenterWorkspaceSizes] = useState<Array<number | string>>(['75%', '25%']);
   const centerWorkspaceRef = useRef<HTMLDivElement>(null);
@@ -118,24 +126,85 @@ const Engine: React.FC = () => {
     prefabs, setPrefabs, prefabsRef, ignoredFieldsPrefabs
   } = useAppContexts();
 
-  const [availableMusic, setAvailableMusic] = useState<ReadonlySet<string>>();
+  const layoutProjectIdentity = settingUtils.projectId || layoutProjectPath;
+  const layoutProjectKey = workspaceLayoutKey(layoutProjectIdentity);
+
+  useEffect(() => window.electronAPI.subscribe?.('image-asset-renamed', (_event: unknown, detail: any) => {
+    if (!detail?.asset || typeof detail.oldFilename !== 'string') return;
+    const update = (previous: any) => applyImageAssetRename(previous, detail.asset, detail.oldFilename);
+    for (const setter of [setScenes, setSettings, setProject, setScripts, setPrefabs, setBackgrounds, setSpriteResources, setUserSettings, setElementSelected]) setter(update);
+    publishImageRename(detail);
+  }), [setScenes, setSettings, setProject, setScripts, setPrefabs, setBackgrounds, setSpriteResources, setUserSettings, setElementSelected]);
+
+  useEffect(() => window.electronAPI.subscribe?.('update-images', (_event: unknown, directory: string, images: string[]) => {
+    if (typeof directory !== 'string' || !Array.isArray(images)) return;
+    const folder = directory.split('/').at(-1);
+    if (folder !== 'backgrounds' && folder !== 'backgrounds-hd') return;
+    setSettingUtils(previous => folder === 'backgrounds'
+      ? { ...previous, images, localImagePath: directory }
+      : { ...previous, imagesHD: images, localImagePathHD: directory });
+  }), [setSettingUtils]);
+
+  useEffect(() => {
+    if (loading) return;
+    let cancelled = false;
+    const { images, imagesHD, localImagePath, localImagePathHD } = settingUtils;
+    const sources = [
+      { files: images, directory: localImagePath, hd: false },
+      { files: imagesHD, directory: localImagePathHD, hd: true },
+    ];
+    const matches = (background: IBackgroundSettings, filename: string, hd: boolean) =>
+      Boolean(background.hd) === hd && (background.filename
+        ? background.filename.toLowerCase() === filename.toLowerCase()
+        : background.name.toLowerCase() === filename.replace(/\.[^.]+$/, '').toLowerCase());
+    setBackgrounds(previous => {
+      const next = reconcileBackgroundFiles(previous, images, imagesHD);
+      return next.some((background, index) => background !== previous[index]) ? next : previous;
+    });
+    const pending = sources.flatMap(({ files, directory, hd }) => (directory ? files ?? [] : [])
+      .filter(filename => !backgroundsRef.current.some(background => matches(background, filename, hd)))
+      .map(filename => new Promise<IBackgroundSettings | null>(resolve => {
+        const image = new Image();
+        image.onload = () => resolve({
+          _resourceType: 'background', id: uuidv4(), autoColor: false,
+          name: filename.replace(/\.[^.]+$/, ''), filename, hd,
+          imageWidth: image.naturalWidth, imageHeight: image.naturalHeight,
+          tileColors: '', _saved: false, _deleted: false,
+        });
+        image.onerror = () => resolve(null);
+        image.src = `${directory}/${encodeURIComponent(filename)}`;
+      })));
+    if (pending.length) void Promise.all(pending).then(results => {
+      if (cancelled) return;
+      setBackgrounds(previous => {
+        const additions = results.filter((background): background is IBackgroundSettings => background !== null
+          && !previous.some(item => matches(item, background.filename ?? background.name, background.hd)));
+        return additions.length ? [...previous, ...additions] : previous;
+      });
+    });
+    return () => { cancelled = true; };
+  }, [loading, settingUtils.images, settingUtils.imagesHD, settingUtils.localImagePath, settingUtils.localImagePathHD, backgroundsRef, setBackgrounds]);
+
+  const [musicCatalog, setMusicCatalog] = useState<{ scope: string; available: ReadonlySet<string>; incompatible: ReadonlySet<string> }>();
   useEffect(() => {
     if (loading) return;
     let generation = 0;
     let cancelled = false;
     const reload = async () => {
       const request = ++generation;
-      setAvailableMusic(undefined);
+      setMusicCatalog(undefined);
       try {
-        const [music, projects] = await Promise.all([
-          window.electronAPI.fetchImages('musics'), window.electronAPI.listTrackerProjects(),
-        ]);
-        const noMusicDirectory = music?.status === 'error' && music.message === '>> Directory not found.';
-        if (cancelled || request !== generation || (music?.status !== 'success' && !noMusicDirectory) || projects?.status !== 'success') return;
-        setAvailableMusic(new Set([
-          ...(music.fileImages ?? []).map((file: string) => file.replace(/\.[^/.]+$/, '')),
-          ...(projects.projects ?? []).map((project: { id: string }) => project.id),
-        ]));
+        const scope = settingUtils.projectPathFile ?? '';
+        const [music, projects] = await Promise.all([loadMusicAssets(scope), loadTrackerMusicProjects(scope)]);
+        if (cancelled || request !== generation) return;
+        setMusicCatalog({
+          scope,
+          available: new Set([
+            ...music.flatMap(file => file.compatible && file.id ? [file.id, musicAssetStem(file.filename)] : []),
+            ...projects.map(project => project.id),
+          ]),
+          incompatible: new Set(music.flatMap(file => file.compatible ? [] : [file.filename, musicAssetStem(file.filename)])),
+        });
       } catch { /* Keep references intact when the catalog cannot be read. */ }
     };
     void reload();
@@ -152,7 +221,8 @@ const Engine: React.FC = () => {
       triggers: new Set(activeScenes.flatMap(scene => (scene.triggers ?? []).map(trigger => trigger.id))),
       scripts: new Set(scripts.scripts.filter(script => !(script as any)._deleted).map(script => script.id)),
       variables: new Set([...variables.variables.filter(variable => !(variable as any)._deleted).map(variable => variable.id), ...LOCAL_VARIABLES.map(variable => variable.id)]),
-      music: availableMusic,
+      music: musicCatalog?.scope === (settingUtils.projectPathFile ?? '') ? musicCatalog.available : undefined,
+      incompatibleMusic: musicCatalog?.scope === (settingUtils.projectPathFile ?? '') ? musicCatalog.incompatible : undefined,
       backgrounds: new Set(backgrounds.filter(resource => !resource._deleted).map(resource => resource.id)),
       sprites: new Set(spriteResources.filter(resource => !resource._deleted).map(resource => resource.id)),
     };
@@ -170,10 +240,10 @@ const Engine: React.FC = () => {
       let changed = result.changed || assets.changed;
       const base = assets.value;
       const sceneDomain = { actors: ['__PLAYER__', ...(base.actors ?? []).map(actor => actor.id)], triggers: (base.triggers ?? []).map(trigger => trigger.id), scene: true, variables: variableTypes };
-      const repair = <T,>(value: T, domain: typeof sceneDomain): T => {
+      const repair = <T,>(value: T, domain: ScriptArgumentDomain, triggerSelfAllowed = false): T => {
         const cleared = clearMissingEventReferences(value, { ...available,
           actors: new Set((base.actors ?? []).map(actor => actor.id)), triggers: new Set((base.triggers ?? []).map(trigger => trigger.id)),
-          variables: new Set(domain.variables.keys()), parameterIds: new Set<string>(), selfAllowed: domain.actors.includes('__SELF__'),
+          variables: new Set(domain.variables.keys()), parameterIds: new Set<string>(), selfAllowed: domain.actors.includes('__SELF__'), triggerSelfAllowed,
         });
         const checked = repairCallScriptArguments(cleared.value, definitions, domain);
         changed ||= cleared.changed || checked.changed;
@@ -184,7 +254,7 @@ const Engine: React.FC = () => {
         playerHit1Script: repair(base.playerHit1Script, sceneDomain), playerHit2Script: repair(base.playerHit2Script, sceneDomain), playerHit3Script: repair(base.playerHit3Script, sceneDomain),
         eventGraphs: repair(base.eventGraphs, sceneDomain),
         actors: base.actors?.map(actor => repair(actor, { actors: ['__SELF__', actor.id], triggers: [], scene: false, variables: ownerVariableTypes })),
-        triggers: base.triggers?.map(trigger => repair(trigger, { actors: [], triggers: [trigger.id], scene: false, variables: ownerVariableTypes })),
+        triggers: base.triggers?.map(trigger => repair(trigger, { actors: ['__SELF__'], triggers: [trigger.id], scene: false, variables: ownerVariableTypes }, true)),
       };
       if (!changed) return scene;
       scenesChanged = true;
@@ -200,7 +270,7 @@ const Engine: React.FC = () => {
     let scriptsChanged = false;
     const nextScripts = scripts.scripts.map(script => {
       const parameters = script.parameters ?? [];
-      const result = clearMissingEventReferences(script, { ...available, variables: new Set(variableTypes.keys()), actors: new Set<string>(), triggers: new Set<string>(), parameterIds: new Set(parameters.map(parameter => parameter.id)), selfAllowed: false });
+      const result = clearMissingEventReferences(script, { ...available, variables: new Set(variableTypes.keys()), actors: new Set<string>(), triggers: new Set<string>(), parameterIds: new Set(parameters.map(parameter => parameter.id)), selfAllowed: false, triggerSelfAllowed: false });
       const checked = repairCallScriptArguments(result.value, definitions, { actors: [], triggers: [], scene: false,
         variables: new Map([...variableTypes, ...parameters.map(parameter => [parameter.id, parameter.type] as [string, string])]),
       });
@@ -211,10 +281,11 @@ const Engine: React.FC = () => {
     if (scriptsChanged) setScripts(previous => ({ ...previous, scripts: nextScripts, _saved: false }));
     const prefabEvents = clearMissingEventReferences(prefabs, { ...available, selfAllowed: true });
     const prefabAssets = clearMissingAssetReferences(prefabEvents.value, available);
-    if (prefabEvents.changed || prefabAssets.changed) setPrefabs({ ...prefabAssets.value, _saved: false });
+    const prefabCalls = repairCallScriptArguments(prefabAssets.value, definitions);
+    if (prefabEvents.changed || prefabAssets.changed || prefabCalls.changed) setPrefabs({ ...prefabCalls.value, _saved: false });
     const settingsAssets = clearMissingAssetReferences(settings, available);
     if (settingsAssets.changed) setSettings({ ...settingsAssets.value, _saved: false });
-  }, [loading, scenes, backgrounds, spriteResources, settings, scripts.scripts, variables.variables, availableMusic, prefabs, setSettings, setPrefabs, setScenes, setScripts, setElementSelected]);
+  }, [loading, scenes, backgrounds, spriteResources, settings, scripts.scripts, variables.variables, musicCatalog, settingUtils.projectPathFile, prefabs, setSettings, setPrefabs, setScenes, setScripts, setElementSelected]);
 
   const openDialogueScene = useCallback((sceneId: string) => {
     const scene = scenes.find(item => item.id === sceneId && !item._deleted);
@@ -282,7 +353,7 @@ collisionSide: 'solid',
     const compilerHeight = Math.max(COMPILER_STATUS_HEADER_HEIGHT, Math.min(sizes[1], maxCompilerHeight));
     const adjusted = [total - compilerHeight, compilerHeight];
     setCenterWorkspaceSizes(adjusted);
-    cacheWorkspaceLayout(layoutProjectPath, { centerWorkspace: adjusted.map(Math.round) });
+    cacheWorkspaceLayout(layoutProjectIdentity, { centerWorkspace: adjusted.map(Math.round) });
     window.electronAPI.saveLastPositionSplitters({ centerWorkspace: adjusted.map(Math.round) });
   };
   const toggleCompilerStatus = () => {
@@ -320,7 +391,7 @@ collisionSide: 'solid',
     let newSizesRound = newSizes.map(Math.round);
 
     setPanelSizes(newSizesRound);
-    cacheWorkspaceLayout(layoutProjectPath, { main: newSizesRound });
+    cacheWorkspaceLayout(layoutProjectIdentity, { main: newSizesRound });
 
     // Salva preferencia dos paineis Splitter
     window.electronAPI.saveLastPositionSplitters(newSizesRound);
@@ -336,7 +407,7 @@ collisionSide: 'solid',
   // splitters. The left navigation reads the same cached project preferences.
   useEffect(() => {
     let cancelled = false;
-    void loadWorkspaceLayout(layoutProjectPath).then(saved => {
+    void loadWorkspaceLayout(layoutProjectIdentity).then(saved => {
       if (cancelled) return;
       const main = saved.main;
       const validMain = Array.isArray(main) && main.length === 3 && main.every(size => Number.isFinite(size) && size >= 0);
@@ -421,7 +492,7 @@ collisionSide: 'solid',
 
           if (!acc[type]) acc[type] = [];
 
-          acc[type].push({ ...objectJson, _saved: objectJson === rawObject });
+          acc[type].push({ ...objectJson, _saved: objectJson._saved !== false && objectJson === rawObject });
           
           return acc;
         }, {} as Record<string, any[]>);
@@ -467,7 +538,7 @@ collisionSide: 'solid',
             }));
             return { ...layer, autoTileMap, autoTileMapVersion: 1 as const };
           });
-          return migrated ? { ...scene, backgrounds, _saved: false } : scene;
+          return resolveScenePrefabInstances(migrated ? { ...scene, backgrounds, _saved: false } : scene, prefabsFromFile?.prefabs ?? []);
         });
         const availableActorIds = new Set(scenesFromFile.flatMap(scene =>
           (scene.actors ?? []).map((actor, index) => String(actor.id ?? actor.actorId ?? index)),
@@ -508,7 +579,7 @@ collisionSide: 'solid',
           hdCatalog,
           tilesets: tilesetCatalog,
           autoTiles: autoTileCatalog,
-          sprites: spriteCatalog,
+          sprites: spriteCatalog.map(file => ({ ...file, id: spritesFromFile.find(sprite => (sprite.sourceFolder ?? 'sprites') === 'sprites' && sprite.filename === file.name)?.id ?? file.id })),
           palettes: palettesFromFile.length ? palettesFromFile : loadPaletteLibrary(),
         });
 
@@ -542,6 +613,7 @@ collisionSide: 'solid',
 
         if (projectFromFile) {
           setProject(projectFromFile);
+          setSettingUtils(previous => ({ ...previous, projectId: projectFromFile.id }));
         }
 
         if (projectSettingsWithBlobOrder) {
@@ -556,13 +628,13 @@ collisionSide: 'solid',
           setVariables(variablesFromFile);
         }
         if (scriptsWithReferenceWarnings) setScripts(scriptsWithReferenceWarnings);
-        setPalettes(previous => ({ ...previous, palettes: palettesFromFile.length ? palettesFromFile : loadPaletteLibrary(), _saved: palettesFromFile.length > 0 }));
-        if (prefabsFromFile) setPrefabs({ ...normalizePrefabs(prefabsFromFile), _saved: true });
+        setPalettes(previous => ({ ...previous, palettes: palettesFromFile.length ? palettesFromFile : loadPaletteLibrary(), deletedPaletteIds: [], _saved: palettesFromFile.length > 0 }));
+        if (prefabsFromFile) setPrefabs({ ...normalizePrefabs(prefabsFromFile), _saved: prefabsFromFile._saved !== false });
 
         setSettingUtils(previous => ({
           ...previous,
-          images: normalCatalog?.status === 'success' ? normalCatalog.fileImages : [],
-          imagesHD: hdCatalog?.status === 'success' ? hdCatalog.fileImages : [],
+          images: normalCatalog?.status === 'success' ? normalCatalog.fileImages : previous.images,
+          imagesHD: hdCatalog?.status === 'success' ? hdCatalog.fileImages : previous.imagesHD,
           localImagePath: normalCatalog?.localPath ?? previous.localImagePath,
           localImagePathHD: hdCatalog?.localPath ?? previous.localImagePathHD,
         }));
@@ -589,6 +661,8 @@ collisionSide: 'solid',
         const projectDir = settingUtilsRef.current?.projectDirectory || '';
         const files: any[] = [];
         const assets: any[] = [];
+        const imageAssets = await window.electronAPI.getImageAssetCatalog?.() ?? [];
+        imageAssets.forEach((asset: any) => files.push({ path: `project/image-assets/${asset.id}.gbasres`, content: asset }));
 
         // Scenes
         const scenes = scenesRef.current || [];
@@ -672,11 +746,32 @@ collisionSide: 'solid',
         exportDialogInProgress = false;
       }
     };
+    const exportWeb = async () => {
+      if (exportDialogInProgress) return;
+      exportDialogInProgress = true;
+      try {
+        const result = await window.electronAPI.exportWeb({ settings: settingsRef.current, appearance: webAppearanceRef.current, webCartridgeIntro: projectRef.current?.webCartridgeIntro });
+        if (!result?.cancelled) {
+          const notify = result?.success ? notification.success : notification.error;
+          notify({ message: result?.filePath || result?.message, placement: 'topRight' });
+        }
+      } catch (error) {
+        notification.error({ message: String(error), placement: 'topRight' });
+      } finally { exportDialogInProgress = false; }
+    };
+    window.electronAPI.on('game-export-web', exportWeb);
     window.electronAPI.on('game-play-preview', playPreview);
     window.electronAPI.on('game-build', buildGame);
     window.electronAPI.on('game-export-butano', exportButano);
     window.electronAPI.on('game-export-executable', exportExecutable);
+    window.addEventListener('game-export-butano', exportButano);
+    window.addEventListener('game-export-executable', exportExecutable);
+    window.addEventListener('game-export-web', exportWeb);
     return () => {
+      window.removeEventListener('game-export-butano', exportButano);
+      window.removeEventListener('game-export-executable', exportExecutable);
+      window.removeEventListener('game-export-web', exportWeb);
+      window.electronAPI.removeListener('game-export-web', exportWeb);
       window.electronAPI.removeListener('game-play-preview', playPreview);
       window.electronAPI.removeListener('game-build', buildGame);
       window.electronAPI.removeListener('game-export-butano', exportButano);
@@ -704,7 +799,7 @@ collisionSide: 'solid',
       );
     };
 
-    const callback = async (requestToSave: string | { type?: string; markAsSaved?: boolean; persistToOriginal?: boolean }) => {
+    const callback = async (requestToSave: string | { type?: string; markAsSaved?: boolean; persistToOriginal?: boolean; requestId?: number }) => {
       const requestType = typeof requestToSave === 'string' ? requestToSave : requestToSave?.type;
       const saveOptions = typeof requestToSave === 'object' ? requestToSave : {};
 
@@ -743,7 +838,7 @@ collisionSide: 'solid',
       // Enviar dados para o Backend
       let saveSucceeded = false;
       try {
-        saveSucceeded = await window.electronAPI.responseProjectToSave(allToSave) === true;
+        saveSucceeded = await window.electronAPI.responseProjectToSave(allToSave, saveOptions.requestId) === true;
       } catch (error) {
         console.error('Save request failed before the main process confirmed the write:', error);
       }
@@ -952,7 +1047,7 @@ collisionSide: 'solid',
 
                   {/* CENTRO */}
                   <Splitter.Panel /*size={panelSizes[1]}*/>
-                    <div ref={centerWorkspaceRef} style={{ height: '100%', minHeight: 0 }}>
+                    <div ref={centerWorkspaceRef} data-event-preview-center-view style={{ height: '100%', minHeight: 0 }}>
                     <Splitter layout="vertical" style={{ height: '100%', minHeight: 0, overflow: 'hidden' }} onResizeStart={panelResize.start} onResize={handleCenterWorkspaceResize} onResizeEnd={sizes => { panelResize.end(); handleCenterWorkspaceResizeEnd(sizes); }}>
                       <Splitter.Panel size={centerWorkspaceSizes[0]} min={40} style={{ minHeight: 0, overflow: 'hidden', backgroundColor: token.colorBgContainer }}>
                         <GameWorld

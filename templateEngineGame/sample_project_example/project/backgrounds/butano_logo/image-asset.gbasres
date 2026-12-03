@@ -1,0 +1,19 @@
+{
+  "id": "0314a9ca-3f4a-4d3e-b8b0-95a5515d3692",
+  "_resourceType": "image-asset",
+  "folder": "backgrounds",
+  "filename": "butano_logo.bmp",
+  "sourceFilename": "butano_logo.bmp",
+  "aliases": [
+    "butano_logo.bmp",
+    "butano_logo"
+  ],
+  "fingerprint": "b50f7a8bbf3400be57abd8e9deb19ab1e81f1bc921d2475a7d265cce3bac7d2b",
+  "sourceSize": 66614,
+  "sourceModifiedAt": 1789602714818.2158,
+  "sourceFileId": "1090506678:15199648743174793",
+  "paletteTreatment": {
+    "equalize": true,
+    "limit": 0
+  }
+}

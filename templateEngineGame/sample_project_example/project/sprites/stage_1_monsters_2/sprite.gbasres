@@ -1,0 +1,22 @@
+{
+  "id": "97612599-eec9-4a14-b57f-93ad186a761a",
+  "name": "stage_1_monsters_2",
+  "filename": "stage_1_monsters_2.bmp",
+  "_resourceType": "sprite",
+  "_deleted": false,
+  "imageWidth": 0,
+  "imageHeight": 0,
+  "playerFrameWidth": 16,
+  "playerFrameHeight": 16,
+  "playerFramesPerDirection": 4,
+  "playerAnimSpeed": 6,
+  "playerIdleFrame": 0,
+  "playerCanvasOriginX": 0,
+  "playerCanvasOriginY": 8,
+  "playerCollisionX": 0,
+  "playerCollisionY": 0,
+  "playerCollisionWidth": 16,
+  "playerCollisionHeight": 8,
+  "playerAnimations": [],
+  "playerAnimationStates": []
+}

@@ -14,11 +14,11 @@ export default function InputGroupsTable({ value, onChange }: { value?: InputGro
     <div style={{ maxWidth: '100%', overflowX: 'auto' }}>
       <table aria-label={t('controls.groups.title')} style={{ width: '100%', minWidth: 440, borderCollapse: 'collapse', color: token.colorText }}>
         <thead style={{ background: token.colorFillAlter }}><tr>
-          <th scope="col" style={{ ...cell, textAlign: 'left' }}>{t('controls.groups.button')}</th>
+          <th scope="col" style={{ ...cell, textAlign: 'start' }}>{t('controls.groups.button')}</th>
           {groups.map(group => <th key={group} scope="col" style={cell}>{t(`controls.groups.${group}`)}</th>)}
         </tr></thead>
         <tbody>{INPUT_GROUP_PHYSICAL_BUTTONS.map(button => <tr key={button}>
-          <th scope="row" style={{ ...cell, textAlign: 'left', fontWeight: 400 }}>{button}</th>
+          <th scope="row" style={{ ...cell, textAlign: 'start', fontWeight: 400 }}>{button}</th>
           {groups.map(group => <td key={group} style={{ ...cell, textAlign: 'center' }}>
             <Checkbox checked={buttonsByGroup[group].includes(button)} disabled={group === 'all' || !onChange}
               onChange={event => onChange?.({ ...value, [group]: event.target.checked

@@ -10,7 +10,7 @@ export default function ResourceNameInput({ name, defaultName, label, onChange }
   const [hovered, setHovered] = useState(false);
   const cancelOnBlur = useRef(false);
   return <div style={{ width: '100%', minWidth: 0, height: 44, padding: '5px 10px', boxSizing: 'border-box' }}>
-    <Input aria-label={label} value={focused ? draft : name} placeholder={defaultName}
+    <Input dir="auto" aria-label={label} value={focused ? draft : name} placeholder={defaultName}
       onChange={event => setDraft(event.target.value)}
       onFocus={() => { setDraft(name); setFocused(true); }}
       onBlur={() => { setFocused(false); if (cancelOnBlur.current) { cancelOnBlur.current = false; setDraft(name); return; } const next = draft.trim() ? draft : defaultName; if (next !== name) onChange(next); }}

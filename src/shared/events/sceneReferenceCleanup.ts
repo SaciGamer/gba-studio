@@ -53,13 +53,13 @@ function appendReferenceWarnings(args: Record<string, unknown>, warnings: Record
   return { ...args, __referenceWarnings: { ...getEventReferenceWarnings(args), ...warnings } };
 }
 
-function clearReferences<T>(value: T, matches: (key: string, id: string) => boolean, label: string): { value: T; changed: boolean; eventCount: number } {
+function clearReferences<T>(value: T, matches: (key: string, id: string) => boolean, label: string, useRequiredWarning?: (command: string, field: string, id: string) => boolean): { value: T; changed: boolean; eventCount: number } {
   if (!value || typeof value !== 'object') return { value, changed: false, eventCount: 0 };
   if (Array.isArray(value)) {
     let changed = false;
     let eventCount = 0;
     const next = value.map(item => {
-      const result = clearReferences(item, matches, label);
+      const result = clearReferences(item, matches, label, useRequiredWarning);
       changed ||= result.changed;
       eventCount += result.eventCount;
       return result.value;
@@ -74,7 +74,7 @@ function clearReferences<T>(value: T, matches: (key: string, id: string) => bool
   let eventCount = 0;
   for (const [key, child] of Object.entries(source)) {
     if (isEvent && key === 'args') continue;
-    const result = clearReferences(child, matches, label);
+    const result = clearReferences(child, matches, label, useRequiredWarning);
     if (!result.changed) continue;
     next ??= { ...source };
     next[key] = result.value;
@@ -84,7 +84,7 @@ function clearReferences<T>(value: T, matches: (key: string, id: string) => bool
 
   if (isEvent) {
     const args = source.args as Record<string, unknown>;
-    const cleared = clearArgsReferences(args, matches, label);
+    const cleared = clearArgsReferences(args, matches, label, (field, id) => useRequiredWarning?.(String(source.command), field, id) === true);
     if (cleared.changed) {
       if (source.command === 'EVENT_CALL_SCRIPT' && Array.isArray(cleared.args.arguments)) {
         const warnings = { ...getEventReferenceWarnings(cleared.args) };
@@ -115,7 +115,7 @@ function clearReferences<T>(value: T, matches: (key: string, id: string) => bool
   return changed ? { value: next as T, changed, eventCount } : { value, changed: false, eventCount: 0 };
 }
 
-function clearArgsReferences(args: Record<string, unknown>, matches: (key: string, id: string) => boolean, label: string) {
+function clearArgsReferences(args: Record<string, unknown>, matches: (key: string, id: string) => boolean, label: string, useRequiredWarning: (field: string, id: string) => boolean) {
   const warnings: Record<string, string> = {};
   let changed = false;
   const visit = (value: unknown, path: string): unknown => {
@@ -145,7 +145,7 @@ function clearArgsReferences(args: Record<string, unknown>, matches: (key: strin
       if (typeof child === 'string' && matches(key, child)) {
         next ??= { ...record };
         delete next[key];
-        warnings[childPath] = `${label} reference was removed. Select a replacement.`;
+        if (!useRequiredWarning(childPath, child)) warnings[childPath] = `${label} reference was removed. Select a replacement.`;
         changed = true;
         continue;
       }
@@ -178,9 +178,9 @@ export function clearDeletedEventReferences<T>(value: T, field: string, id: stri
 }
 
 /** Reconcile event references after loading and after any resource removal. */
-export function clearMissingEventReferences<T>(value: T, available: { scenes: ReadonlySet<string>; actors: ReadonlySet<string>; triggers: ReadonlySet<string>; scripts: ReadonlySet<string>; variables: ReadonlySet<string>; music?: ReadonlySet<string>; backgrounds?: ReadonlySet<string>; sprites?: ReadonlySet<string>; parameterIds?: ReadonlySet<string>; selfAllowed?: boolean }): { value: T; changed: boolean } {
+export function clearMissingEventReferences<T>(value: T, available: { scenes: ReadonlySet<string>; actors: ReadonlySet<string>; triggers: ReadonlySet<string>; scripts: ReadonlySet<string>; variables: ReadonlySet<string>; music?: ReadonlySet<string>; incompatibleMusic?: ReadonlySet<string>; backgrounds?: ReadonlySet<string>; sprites?: ReadonlySet<string>; parameterIds?: ReadonlySet<string>; selfAllowed?: boolean; triggerSelfAllowed?: boolean }): { value: T; changed: boolean } {
   const fields: Record<string, ReadonlySet<string>> = {
-    sceneId: available.scenes, actorId: available.actors, targetActorId: available.actors, actor_id: available.actors,
+    sceneId: available.scenes, actorId: available.actors, sourceActorId: available.actors, targetActorId: available.actors, actor_id: available.actors,
     triggerId: available.triggers, scriptId: available.scripts, variableId: available.variables, variableIds: available.variables,
     ...(available.music ? { musicId: available.music } : {}),
     ...(available.backgrounds ? { backgroundId: available.backgrounds, regularBackgroundId: available.backgrounds, bitmapBackgroundId: available.backgrounds } : {}),
@@ -188,8 +188,10 @@ export function clearMissingEventReferences<T>(value: T, available: { scenes: Re
   };
   const result = clearReferences(value, (key, id) => Boolean(fields[key] && id.trim()
     && id !== '__PLAYER__'
-    && (id === '__SELF__' ? available.selfAllowed === false
-      : id.startsWith('__PARAM__:') ? available.parameterIds !== undefined && !available.parameterIds.has(id) : !fields[key].has(id))), 'Resource');
+    && (id === '__SELF__' ? (key === 'triggerId' ? available.triggerSelfAllowed : available.selfAllowed) === false
+      : id.startsWith('__PARAM__:') ? available.parameterIds !== undefined && !available.parameterIds.has(id) : !fields[key].has(id))), 'Resource',
+    (command, field, id) => field === 'musicId' && ['EVENT_PLAY_MUSIC', 'EVENT_MUSIC_PLAY_JINGLE'].includes(command)
+      && available.incompatibleMusic?.has(id) === true);
   return { value: result.value, changed: result.changed };
 }
 
@@ -224,6 +226,17 @@ export function hasAssetReferenceWarning(value: unknown, field: string): boolean
   return Boolean(value && typeof value === 'object' && getEventReferenceWarnings(value as Record<string, unknown>)[field]);
 }
 
+export function clearAssetReferenceWarning<T extends object>(value: T, field: string): T {
+  const source = value as T & { __referenceWarnings?: EventReferenceWarnings };
+  if (!source.__referenceWarnings || !Object.hasOwn(source.__referenceWarnings, field)) return value;
+  const next = { ...source };
+  const warnings = { ...source.__referenceWarnings };
+  delete warnings[field];
+  if (Object.keys(warnings).length) next.__referenceWarnings = warnings;
+  else delete next.__referenceWarnings;
+  return next;
+}
+
 export function countAssetReferenceAttention(value: unknown): number {
   if (!value || typeof value !== 'object') return 0;
   if (Array.isArray(value)) return value.reduce((total, child) => total + countAssetReferenceAttention(child), 0);
@@ -233,8 +246,8 @@ export function countAssetReferenceAttention(value: unknown): number {
     + ['backgrounds', 'actors', 'triggers', 'actor', 'trigger', 'shooterConfig'].reduce((total, key) => total + countAssetReferenceAttention(node[key]), 0);
 }
 
-/** Copied calls must obey the receiving component's domain, not the source's. */
-export function repairCallScriptArguments<T>(value: T, definitions: ReadonlyMap<string, readonly ScriptParameter[]>, domain: ScriptArgumentDomain): { value: T; changed: boolean } {
+/** Reconcile calls with the current signature and validate bindings when their scope is known. */
+export function repairCallScriptArguments<T>(value: T, definitions: ReadonlyMap<string, readonly ScriptParameter[]>, domain?: ScriptArgumentDomain): { value: T; changed: boolean } {
   let changed = false;
   const walk = (node: any): any => {
     if (!node || typeof node !== 'object') return node;
@@ -253,7 +266,7 @@ export function repairCallScriptArguments<T>(value: T, definitions: ReadonlyMap<
     if (!parameters) return result;
     const argumentsList = Array.isArray(node.args.arguments) ? node.args.arguments : [];
     const warnings = { ...getEventReferenceWarnings(node.args) };
-    const next = [...argumentsList];
+    const next = argumentsList.filter(argument => parameters.some(parameter => parameter.id === argument?.parameterId));
     for (const field of Object.keys(warnings)) {
       if (field.startsWith('arguments.') && !parameters.some(parameter => field === `arguments.${parameter.id}`)) delete warnings[field];
     }
@@ -262,7 +275,7 @@ export function repairCallScriptArguments<T>(value: T, definitions: ReadonlyMap<
       const argument = next[index];
       try {
         validateScriptArgument(parameter, argument);
-        validateScriptArgumentDomain(argument.value, domain, parameter);
+        if (domain) validateScriptArgumentDomain(argument.value, domain, parameter);
         delete warnings[`arguments.${parameter.id}`];
       } catch {
         const blank = { parameterId: parameter.id, value: { kind: 'variable', variableId: '', ...(parameter.type === 'string' ? { type: 'string' } : {}) } };
@@ -281,10 +294,10 @@ export function repairCallScriptArguments<T>(value: T, definitions: ReadonlyMap<
 
 /** Remove references to a deleted actor without disabling its event. */
 export function disableDeletedActorReferences<T>(value: T, actorId: string, _actorName: string): { value: T; changed: boolean; eventCount: number } {
-  return clearReferences(value, (key, id) => (key === 'actorId' || key === 'targetActorId') && id === actorId, 'Actor');
+  return clearReferences(value, (key, id) => (key === 'actorId' || key === 'sourceActorId' || key === 'targetActorId') && id === actorId, 'Actor');
 }
 
 /** Clear legacy actor ids that no longer exist when the project is opened. */
 export function disableMissingActorReferences<T>(value: T, availableActorIds: ReadonlySet<string>): { value: T; changed: boolean; eventCount: number } {
-  return clearReferences(value, (key, id) => (key === 'actorId' || key === 'targetActorId') && Boolean(id.trim()) && id !== '__PLAYER__' && id !== '__SELF__' && !availableActorIds.has(id), 'Actor');
+  return clearReferences(value, (key, id) => (key === 'actorId' || key === 'sourceActorId' || key === 'targetActorId') && Boolean(id.trim()) && id !== '__PLAYER__' && id !== '__SELF__' && !availableActorIds.has(id), 'Actor');
 }

@@ -29,7 +29,7 @@ export async function composeAnimationCanvas(sources: string[], frameWidth: numb
     const canvas = document.createElement('canvas');
     canvas.width = frameWidth * (orientation === 'horizontal' ? sources.length : 1);
     canvas.height = frameHeight * (orientation === 'vertical' ? sources.length : 1);
-    const context = canvas.getContext('2d');
+    const context = canvas.getContext('2d', { willReadFrequently: true });
     if (!context)
         return null;
     context.imageSmoothingEnabled = false;

@@ -1,27 +1,37 @@
+import { createSpriteResource } from '../../../../shared/spriteIdentity';
+import { mapImageAssetReferences } from '../../../../shared/imageAssetIdentity';
+import { LinkOutlined } from '@/components/common/EditorIcons';
+import { resolvePrefabInstance, unlinkPrefabInstance, updatePrefabEventOverrides, applyPrefabEventOverrides } from '../../../../shared/prefabInstances';
+import { resizeSceneTileMaps } from '@/utils/resizeSceneTileMaps';
 import NameInput, { useNameHoverStyle } from './NameHover';
 import useSceneObjectSnapSize from '@/utils/useSceneObjectSnapSize';
 import { sceneObjectAxisBounds, sceneObjectAxisPosition } from '@/utils/sceneObjectPosition';
 import ActorOffscreenControl from './ActorOffscreenControl';
 import { AttentionLabel, WarningField } from './WarningIndicator';
 import AdditionalEventWarnings from './events/AdditionalEventWarnings';
+import SceneColorWarning from './SceneColorWarning';
+import SceneColorizeUsage from './SceneColorizeUsage';
+import { useSceneColorBudget } from '@/utils/sceneColorBudgets';
+import { usesIndexedBackgroundColorBudget } from '@/utils/sceneColorBudgetEligibility';
 import { hasAssetReferenceWarning } from '../../../../shared/events/sceneReferenceCleanup';
 import { trackerInstrumentOptions, trackerInstrumentHierarchyColor, trackerInstrumentHierarchyNumber } from '@/utils/trackerInstrumentOptions';
+import PlayerSpriteSheetField from './PlayerSpriteSheetField';
 import DirectionRadioGroup from './DirectionRadioGroup';
 import ResourceNameInput from './ResourceNameInput';
 import useAppContexts from '@/providers/contexts/AppContexts';
 import { sceneSearchAfterSelection } from '@/utils/sceneSearch';
-import { EImageType, ETypeScene, IBackgroundElement, ISceneActor, IScriptsElement } from '@/providers/contexts/interfaces/ISceneElement';
+import { EImageType, ETypeScene, IBackgroundElement, ISceneActor, ISceneTrigger, IScriptsElement } from '@/providers/contexts/interfaces/ISceneElement';
 import { EVariableType, IVariableDefinition, VariableValue } from '@/providers/contexts/interfaces/IVariablesElement';
 import { IScriptDefinition } from '@/providers/contexts/interfaces/IScriptElement';
 import { exposeScriptInputs, scriptUsesParameter } from '../../../../shared/scriptParameters';
 import { ScriptParameterContext } from './events/ScriptParameterContext';
 import ScriptInputs from './events/ScriptInputs';
-import { AudioMutedOutlined, SoundOutlined, ArrowRightOutlined, AudioOutlined, BgColorsOutlined, CaretDownFilled, CaretLeftFilled, CaretRightFilled, CaretUpFilled, CopyOutlined, DeleteOutlined, PictureOutlined, SettingOutlined } from '@ant-design/icons';
+import { AudioMutedOutlined, SoundOutlined, ArrowRightOutlined, AudioOutlined, BgColorsOutlined, CaretDownFilled, CaretLeftFilled, CaretRightFilled, CaretUpFilled, CopyOutlined, DeleteOutlined, PictureOutlined, SettingOutlined } from '@/components/common/EditorIcons';
 import { Alert, App, Button, Checkbox, ColorPicker, Descriptions, Divider, Dropdown, Flex, Form, Input, Layout, Modal, Radio, Segmented, Select, Slider, Space, Tabs, Tag, theme, Tooltip, Typography } from 'antd';
 import { countEventAttention, countObjectAttention } from '../../../../shared/events/eventAttention';
 import StepInputNumber, { InputNumber } from './StepInputNumber';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { v4 as uuidv4 } from 'uuid';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { v4 as uuidv4, validate as isUuid } from 'uuid';
 import { BackgroundSelector } from './BackgroundSelector';
 import CollapseEventManager from './events/CollapseEventManager';
 import SelectNewEvent from './events/SelectNewEvent';
@@ -38,6 +48,7 @@ import TileAnimationEditor from './TileAnimationEditor';
 import { useI18n } from '@/i18n/I18n';
 import TilesetAutoTileView, { AutoTileSlot, AutoTileTilesetImage } from './TilesetAutoTileView';
 import { loadTilesetAssets } from '@/utils/tilesetAssets';
+import { renamedAssetPath, type ImageRename } from '@/utils/imageAssetRename';
 import { AUTO_TILE_VIEW_KEY, loadAutoTileAssets, toAutoTileSourceKey } from '@/utils/autoTileAssets';
 import { BLOB47_MASK_INDEX, BLOB47_MASKS, getBlob47Mask } from '@/utils/blobAutoTile';
 import { getEventDepthColor } from './events/EventColors';
@@ -54,22 +65,22 @@ const { useToken } = theme;
 const { Content } = Layout;
 
 const actorMoveSpeedOptions = [
-  { value: 0.25, label: 'Speed ¼ (Slower)', ppf: '0.25 PPF' },
-  { value: 0.5, label: 'Speed ½', ppf: '0.5 PPF' },
-  { value: 1, label: 'Speed 1', ppf: '1 PPF' },
-  { value: 2, label: 'Speed 2', ppf: '2 PPF' },
-  { value: 3, label: 'Speed 3', ppf: '3 PPF' },
-  { value: 4, label: 'Speed 4 (Faster)', ppf: '4 PPF' },
+  { value: 0.25, label: "Speed ¼ (Slower)", labelKey: "world.properties.speedSlower", ppf: '0.25 PPF' },
+  { value: 0.5, label: "Speed ½", labelKey: "world.properties.speed", ppf: '0.5 PPF' },
+  { value: 1, label: "Speed 1", labelKey: "world.properties.speed1", ppf: '1 PPF' },
+  { value: 2, label: "Speed 2", labelKey: "world.properties.speed2", ppf: '2 PPF' },
+  { value: 3, label: "Speed 3", labelKey: "world.properties.speed3", ppf: '3 PPF' },
+  { value: 4, label: "Speed 4 (Faster)", labelKey: "world.properties.speed4Faster", ppf: '4 PPF' },
 ];
 const actorAnimationSpeedOptions = [
-  { value: 0, label: 'None', fps: '0' },
-  { value: 1, label: 'Speed 1 (Slower)', fps: '0.47 FPS' },
-  { value: 2, label: 'Speed 2', fps: '0.94 FPS' },
-  { value: 3, label: 'Speed 3', fps: '1.88 FPS' },
-  { value: 4, label: 'Speed 4', fps: '3.75 FPS' },
-  { value: 5, label: 'Speed 5', fps: '7.5 FPS' },
-  { value: 6, label: 'Speed 6', fps: '15 FPS' },
-  { value: 7, label: 'Speed 7', fps: '30 FPS' },
+  { value: 0, label: "None", labelKey: "events.motion.none", fps: '0' },
+  { value: 1, label: "Speed 1 (Slower)", labelKey: "world.properties.speed1Slower", fps: '0.47 FPS' },
+  { value: 2, label: "Speed 2", labelKey: "world.properties.speed2", fps: '0.94 FPS' },
+  { value: 3, label: "Speed 3", labelKey: "world.properties.speed3", fps: '1.88 FPS' },
+  { value: 4, label: "Speed 4", labelKey: "world.properties.speed4", fps: '3.75 FPS' },
+  { value: 5, label: "Speed 5", labelKey: "world.properties.speed5", fps: '7.5 FPS' },
+  { value: 6, label: "Speed 6", labelKey: "world.properties.speed6", fps: '15 FPS' },
+  { value: 7, label: "Speed 7", labelKey: "world.properties.speed7", fps: '30 FPS' },
 ];
 
 const PlayerSpriteOption: React.FC<{ name: string; path: string }> = ({ name, path }) => (
@@ -101,17 +112,20 @@ const getVariableDefaultName = (symbol: string): string => {
   return `Variable ${readableName}`;
 };
 
-const ReferenceList: React.FC<{ locations: ReferenceLocation[]; onSelect: (location: ReferenceLocation) => void; sceneNameOnly?: boolean }> = ({ locations, onSelect, sceneNameOnly }) => (
+const ReferenceList: React.FC<{ locations: ReferenceLocation[]; onSelect: (location: ReferenceLocation) => void; sceneNameOnly?: boolean }> = ({ locations, onSelect, sceneNameOnly }) => {
+  const { t } = useI18n();
+  return (
   <div style={{ width: '100%', padding: sceneNameOnly ? '2px 10px' : '8px 10px', boxSizing: 'border-box', lineHeight: '22px' }}>
-    <Typography.Text type="secondary" style={{ display: 'block' }}>Usado em:</Typography.Text>
-    {locations.length === 0 ? <Typography.Text type="secondary">Nenhuma referência encontrada.</Typography.Text> : locations.map((location, index) => (
+    <Typography.Text type="secondary" style={{ display: 'block' }}>{t('world.properties.usedIn')}</Typography.Text>
+    {locations.length === 0 ? <Typography.Text type="secondary">{t('world.properties.noReferencesFound')}</Typography.Text> : locations.map((location, index) => (
       <span key={`${location.scene ?? ''}-${location.script ?? ''}-${location.event ?? ''}-${index}`} style={{ display: sceneNameOnly ? 'inline' : 'block' }}><Typography.Link onClick={() => onSelect(location)}>
-        {sceneNameOnly ? location.scene || location.script : [location.scene && `cena: ${location.scene}`, location.script && `script: ${location.script}`, location.event && `evento: ${location.event}`].filter(Boolean).join(', ')}
+        {sceneNameOnly ? location.scene || location.script : [location.scene && t('world.references.scene', { name: location.scene }), location.script && t('world.references.script', { name: location.script }), location.event && t('world.references.event', { name: location.event })].filter(Boolean).join(', ')}
         {sceneNameOnly && index < locations.length - 1 ? ';' : ''}
       </Typography.Link>{sceneNameOnly && index < locations.length - 1 ? ' ' : ''}</span>
     ))}
   </div>
-);
+  );
+};
 
 const useReferenceNavigation = () => {
   const { scenes, scripts, setSettingUtils, setElementSelected } = useAppContexts();
@@ -139,6 +153,7 @@ const useReferenceNavigation = () => {
 };
 
 const VariableSettingsForm: React.FC<{ variable: IVariableDefinition }> = ({ variable }) => {
+  const { t } = useI18n();
   const { variables, scripts, scenes, setVariables, setElementSelected, setSettingUtils } = useAppContexts();
   const defaultName = getVariableDefaultName(variable.symbol);
 
@@ -162,47 +177,53 @@ const VariableSettingsForm: React.FC<{ variable: IVariableDefinition }> = ({ var
 
   return (
     <Space direction="vertical" style={{ width: '100%', minWidth: 0, alignItems: 'stretch' }}>
-      <ResourceNameInput name={variable.name || ''} defaultName={defaultName} label="Variable name" onChange={name => updateVariable({ name })} />
+      <ResourceNameInput name={variable.name || ''} defaultName={defaultName} label={t("world.properties.variableName")} onChange={name => updateVariable({ name })} />
       <Divider style={{ margin: 0 }} />
       <ReferenceList locations={locations} onSelect={selectReference} />
       <Space direction="vertical" style={{ width: '100%', padding: 10 }}>
-        <Typography.Text strong>Variable settings</Typography.Text>
+        <Typography.Text strong>{t("world.properties.variableSettings")}</Typography.Text>
       <Select<EVariableType>
-        aria-label="Variable type"
+        aria-label={t("world.properties.variableType")}
         style={{ width: '100%' }}
         value={variable.type}
         options={[
-          { value: 'number', label: 'Number' },
-          { value: 'boolean', label: 'Boolean' },
-          { value: 'string', label: 'String' },
+          { value: 'number', label: t("scripts.type.number") },
+          { value: 'boolean', label: t("scripts.type.boolean") },
+          { value: 'string', label: t("world.properties.string") },
         ]}
         onChange={changeType}
       />
       {variable.type === 'number' && (
         <StepInputNumber
-          aria-label="Variable initial value"
-          addonBefore="Initial value"
+          aria-label={t("world.properties.variableInitialValue")}
+          addonBefore={t("world.properties.initialValue")}
           style={{ width: '100%' }}
           value={variable.initialValue as number}
           onChange={(value) => updateVariable({ initialValue: value ?? 0 })}
         />
       )}
       {variable.type === 'boolean' && (
-        <Select<string>
-          aria-label="Variable initial value"
-          style={{ width: '100%' }}
-          value={String(variable.initialValue as boolean)}
-          options={[{ value: 'true', label: 'True' }, { value: 'false', label: 'False' }]}
-          onChange={(value) => updateVariable({ initialValue: value === 'true' })}
-        />
+        <Space.Compact style={{ width: '100%' }}>
+          <Space.Addon>{t("world.properties.initialValue")}</Space.Addon>
+          <Select<string>
+            aria-label={t("world.properties.variableInitialValue")}
+            style={{ flex: 1, minWidth: 0 }}
+            value={String(variable.initialValue as boolean)}
+            options={[{ value: 'true', label: t("events.switch.true") }, { value: 'false', label: t("events.switch.false") }]}
+            onChange={(value) => updateVariable({ initialValue: value === 'true' })}
+          />
+        </Space.Compact>
       )}
       {variable.type === 'string' && (
-        <Input
-          aria-label="Variable initial value"
-          addonBefore="Initial value"
-          value={variable.initialValue as string}
-          onChange={(event) => updateVariable({ initialValue: event.target.value })}
-        />
+        <Space.Compact style={{ width: '100%' }}>
+          <Space.Addon>{t("world.properties.initialValue")}</Space.Addon>
+          <Input
+            aria-label={t("world.properties.variableInitialValue")}
+            style={{ flex: 1, minWidth: 0 }}
+            value={variable.initialValue as string}
+            onChange={(event) => updateVariable({ initialValue: event.target.value })}
+          />
+        </Space.Compact>
       )}
       </Space>
     </Space>
@@ -225,8 +246,8 @@ const ScriptSettingsForm: React.FC<{ script: IScriptDefinition }> = ({ script })
   return <Content><ScriptParameterContext.Provider value={script.parameters ?? []}><Space direction="vertical" size={0} style={{ width: '100%', minWidth: 0, alignItems: 'stretch' }}><ResourceNameInput name={script.name || ''} defaultName={defaultName} label={defaultName} onChange={name => updateScript({ name })} /><Divider style={{ margin: 0 }} /><Space direction="vertical" size={4} style={{ width: '100%', padding: '8px 10px', boxSizing: 'border-box' }}>
     <Typography.Text type="secondary">{t('scripts.description')}</Typography.Text>
     <Input.TextArea aria-label={t('scripts.description')} placeholder={t('scripts.descriptionPlaceholder')} value={script.description ?? ''} autoSize={{ minRows: 2, maxRows: 6 }} onChange={event => updateScript({ description: event.target.value })} />
-    <ScriptInputs parameters={script.parameters ?? []} onChange={parameters => updateScript({ parameters })} canRemove={id => !scriptUsesParameter([script.events, ...Object.values(script.eventGraphs ?? {}).map(graph => graph.nodes)], id)} />
-  </Space><AdditionalEventWarnings visibleFields={['events']} value={script} onChange={updateScript} /><ReferenceList sceneNameOnly locations={locations} onSelect={selectReference} /><Tabs style={{ padding: '0 10px 10px' }} items={[{ key: 'script', label: 'Script', children: <Space direction="vertical" style={{ width: '100%' }}><CollapseEventManager scripts={script.events} onScriptsChange={events => updateScript({ events })} /><SelectNewEvent tabIndex="1" onEventCreated={event => updateScript({ events: [...script.events, event] })} /></Space> }]} /></Space></ScriptParameterContext.Provider></Content>;
+    <ScriptInputs key={script.id} parameters={script.parameters ?? []} onChange={parameters => updateScript({ parameters })} canRemove={id => !scriptUsesParameter([script.events, ...Object.values(script.eventGraphs ?? {}).map(graph => graph.nodes)], id)} />
+  </Space><AdditionalEventWarnings visibleFields={['events']} value={script} onChange={updateScript} /><ReferenceList sceneNameOnly locations={locations} onSelect={selectReference} /><Tabs style={{ paddingBottom: 10 }} tabBarStyle={{ paddingInline: 8 }} items={[{ key: 'script', label: t("events.attentionLocation.script"), children: <Space direction="vertical" style={{ width: '100%', minWidth: 0, alignItems: 'stretch' }}><CollapseEventManager scripts={script.events} onScriptsChange={events => updateScript({ events })} /><SelectNewEvent tabIndex="1" onEventCreated={event => updateScript({ events: [...script.events, event] })} /></Space> }]} /></Space></ScriptParameterContext.Provider></Content>;
 };
 
 const ActorSpriteSheetPicker: React.FC<{ tilesets: any[]; spriteFiles: any[]; spriteId?: string; warning?: boolean; onSpriteSelected: (spriteId?: string) => void }> = ({ tilesets, spriteFiles, spriteId, warning, onSpriteSelected }) => {
@@ -383,10 +404,10 @@ const ActorSpriteSheetPicker: React.FC<{ tilesets: any[]; spriteFiles: any[]; sp
       const frameId = uuidv4();
       const pieceId = uuidv4();
       const animation = {
-        id: 'idle', name: 'Idle', type: 'idle', frames: [],
+        id: uuidv4(), key: 'idle', name: 'Idle', type: 'idle', frames: [],
         canvasFrames: [{ id: frameId, width: canvasWidth, height: canvasHeight, pieces: [{ id: pieceId, sourceX: 0, sourceY: 0, width: canvasWidth, height: canvasHeight, x: 0, y: 0 }] }],
       };
-      const spriteId = filename.replace(/\.[^/.]+$/, '');
+      const spriteId = uuidv4();
       const resource: ISpriteSettings = {
         id: spriteId, name: `${tileset.name.replace(/\.[^/.]+$/, '')} ${tileSize}x${tileSize}`, filename,
         _resourceType: 'sprite', _saved: false, _deleted: false, _pendingAssetRefresh: true,
@@ -396,7 +417,7 @@ const ActorSpriteSheetPicker: React.FC<{ tilesets: any[]; spriteFiles: any[]; sp
         playerCanvasOriginX: Math.floor(canvasWidth / 2), playerCanvasOriginY: Math.floor(canvasHeight / 2),
         playerCollisionX: 0, playerCollisionY: 0, playerCollisionWidth: 16, playerCollisionHeight: 8,
         playerAnimations: [animation],
-        playerAnimationStates: [{ id: 'idle', name: 'Idle', type: 'fixed-direction', flipRightToCreateLeftFacingFrames: false, animations: [animation] }],
+        playerAnimationStates: [{ id: uuidv4(), name: 'Default', type: 'fixed-direction', flipRightToCreateLeftFacingFrames: false, animations: [animation] }],
       };
       setSpriteResources(previous => [...previous.filter(sprite => sprite.id !== spriteId), resource]);
       onSpriteSelected(spriteId);
@@ -412,10 +433,10 @@ const ActorSpriteSheetPicker: React.FC<{ tilesets: any[]; spriteFiles: any[]; sp
 
   return <>
     <Space direction="vertical" size={6} style={{ width: '100%' }}>
-      <Typography.Text>Sprite Sheet</Typography.Text>
+      <Typography.Text>{t("world.properties.spriteSheet")}</Typography.Text>
       <WarningField warning={!!warning} message={t('events.missingReference')}>
       <Select
-        aria-label="Sprite Sheet"
+        aria-label={t("world.properties.spriteSheet")}
         status={warning ? 'warning' : undefined}
         style={{ width: '100%' }}
         value={spriteId}
@@ -434,7 +455,7 @@ const ActorSpriteSheetPicker: React.FC<{ tilesets: any[]; spriteFiles: any[]; sp
         <Select.Option key="create-from-tileset" value="__CREATE_SPRITE_FROM_TILESET__" label={t('actor.sprite.chooseTileset')}>
           <span style={{ color: token.colorPrimary }}>{t('actor.sprite.chooseTileset')}</span>
         </Select.Option>
-        {spriteResources.filter(sprite => !sprite._deleted && spriteFiles.some(file => file.id.toLowerCase() === sprite.id.toLowerCase() || file.name.toLowerCase() === String(sprite.filename ?? '').toLowerCase())).map(sprite => {
+        {spriteResources.filter(sprite => !sprite._deleted && spriteFiles.some(file => file.id === sprite.id)).map(sprite => {
           const file = spriteFiles.find(item => item.id === sprite.id);
           const filename = sprite.filename ?? file?.name;
           const searchable = `${sprite.name} ${sprite.id} ${filename ?? ''}`;
@@ -480,6 +501,7 @@ const { scenes, setScenes, prefabs, setPrefabs, setElementSelected, settingUtils
   const { t } = useI18n();
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
+  const [groupSearch, setGroupSearch] = useState('');
   const cancelNameOnBlur = useRef(false);
   const positionGrid = useSceneObjectSnapSize();
   const scene = scenes.find(item => item.id === sceneId);
@@ -489,21 +511,33 @@ const { scenes, setScenes, prefabs, setPrefabs, setElementSelected, settingUtils
   const linkedPrefab = object.prefabId ? prefabs.prefabs.find(item => item.id === object.prefabId && item.type === type) : undefined;
   const prefabData: any = linkedPrefab ? type === 'actor' ? linkedPrefab.actor : linkedPrefab.trigger : {};
   const eventKeys = type === 'actor' ? ['onInteractScript', 'onInitScript', 'onUpdateScript'] : ['onEnterScript', 'onLeaveScript', 'onInteractScript', 'onInitScript', 'onUpdateScript'];
-  const effectiveObject: any = linkedPrefab ? { ...object, ...(type === 'actor' && !object.prefabEventsDetached ? { spriteId: prefabData.spriteId, keepRunningWhileOffscreen: prefabData.keepRunningWhileOffscreen === true } : {}), ...(!object.prefabEventsDetached ? Object.fromEntries(eventKeys.map(key => [key, prefabData[key] ?? []])) : {}) } : object;
-  const prefabEventsLocked = !!linkedPrefab && object.prefabEditable !== true && object.prefabEventsDetached !== true;
+  const effectiveObject: any = linkedPrefab ? resolvePrefabInstance(object, linkedPrefab) : object;
+  const prefabParametersOnly = !!linkedPrefab && object.prefabParametersEnabled === true && object.prefabEditable !== true && !object.prefabEventsDetached;
+  const prefabEventsLocked = !!linkedPrefab && !prefabParametersOnly && object.prefabEditable !== true && object.prefabEventsDetached !== true;
   const scriptTabLabel = (label: string, events: IScriptsElement[] | undefined) => attentionLabel(label, countEventAttention(events ?? []));
   const update = (changes: Record<string, unknown>) => {
     const key = type === 'actor' ? 'actors' : 'triggers';
     const sharedKeys = type === 'actor' ? ['spriteId', 'keepRunningWhileOffscreen', ...eventKeys] : eventKeys;
+    if (prefabParametersOnly) {
+      let overrides = object.prefabEventOverrides ?? {};
+      const eventChanges = Object.entries(changes).filter(([field]) => eventKeys.includes(field));
+      for (const [field, events] of eventChanges) overrides = updatePrefabEventOverrides(prefabData[field] ?? [], effectiveObject[field] ?? [], Array.isArray(events) ? events : [], overrides);
+      if (eventChanges.length) changes = { ...changes, prefabEventOverrides: overrides, ...Object.fromEntries(eventChanges.map(([field]) => [field, applyPrefabEventOverrides(prefabData[field] ?? [], overrides)])) };
+    }
     if (linkedPrefab && object.prefabEditable !== true) {
       changes = Object.fromEntries(Object.entries(changes).filter(([field]) =>
-        !sharedKeys.includes(field) || (object.prefabEventsDetached === true && (field.endsWith('Script') || field === 'keepRunningWhileOffscreen'))));
+        !sharedKeys.includes(field) || (prefabParametersOnly && eventKeys.includes(field)) || (object.prefabEventsDetached === true && (field.endsWith('Script') || field === 'keepRunningWhileOffscreen'))));
       if (!Object.keys(changes).length) return;
     }
     const sharedChanges = Object.fromEntries(Object.entries(changes).filter(([field]) => sharedKeys.includes(field)));
     const prefabChanges = Object.fromEntries(Object.entries(sharedChanges).filter(([field]) => !(object.prefabEventsDetached && field.endsWith('Script'))));
     const canEditPrefab = !!linkedPrefab && object.prefabEditable === true && Object.keys(prefabChanges).length > 0;
     if (canEditPrefab) {
+      let overrides = object.prefabEventOverrides ?? {};
+      for (const [field, events] of Object.entries(prefabChanges)) {
+        if (eventKeys.includes(field) && Array.isArray(events)) overrides = updatePrefabEventOverrides(events, effectiveObject[field] ?? [], events, overrides);
+      }
+      changes = { ...changes, prefabEventOverrides: overrides };
       const prefabField = type === 'actor' ? 'actor' : 'trigger';
       setPrefabs(previous => ({ ...previous, prefabs: previous.prefabs.map(item => item.id === linkedPrefab!.id ? { ...item, [prefabField]: { ...item[prefabField], ...prefabChanges } } : item), _saved: false }));
     }
@@ -514,7 +548,8 @@ const { scenes, setScenes, prefabs, setPrefabs, setElementSelected, settingUtils
         const isCurrent = currentScene.id === sceneId && item.id === objectId;
         const isLinkedInstance = canEditPrefab && item.prefabId === linkedPrefab!.id && item.type !== 'other';
         if (!isCurrent && !isLinkedInstance) return item;
-        const next = { ...item, ...(isCurrent ? changes : {}), ...(isLinkedInstance ? Object.fromEntries(Object.entries(prefabChanges).filter(([field]) => field === 'spriteId' || !field.endsWith('Script') || !item.prefabEventsDetached)) : {}) };
+        let next = { ...item, ...(isCurrent ? changes : {}) };
+        if (isLinkedInstance) next = resolvePrefabInstance(next, { ...linkedPrefab!, [type]: { ...prefabData, ...prefabChanges } });
         if (isCurrent) updated = { ...currentScene, [key]: (currentScene as any)[key].map((entry: any) => entry.id === objectId ? next : entry), _saved: false };
         return next;
       });
@@ -527,10 +562,11 @@ const { scenes, setScenes, prefabs, setPrefabs, setElementSelected, settingUtils
   };
   const getEventList = (value: unknown): any[] => Array.isArray(value) ? value : [];
   const cloneEventList = (events: any[]): any[] => events.map(event => ({ ...event, id: uuidv4(), args: event.args ? { ...event.args } : event.args, ...(event.children ? { children: { ...event.children, then: cloneEventList(event.children.then ?? []), ...(event.children.else ? { else: cloneEventList(event.children.else) } : {}) } } : {}) }));
-  const unlinkPrefabEvents = () => {
+  const unlinkPrefab = () => {
+    if (!linkedPrefab) return;
     const key = type === 'actor' ? 'actors' : 'triggers';
-    const changes = { prefabEventsDetached: true, ...Object.fromEntries(eventKeys.map(field => [field, cloneEventList(effectiveObject[field] ?? [])])) };
-    const updated = { ...scene, [key]: (scene[key] ?? []).map((item: any) => item.id === objectId ? { ...item, ...changes } : item), _saved: false };
+    const detached = unlinkPrefabInstance(object, linkedPrefab);
+    const updated = { ...scene, [key]: (scene[key] ?? []).map((item: any) => item.id === objectId ? detached : item), _saved: false };
     setScenes(previous => previous.map(item => item.id === sceneId ? updated : item));
     setElementSelected(updated);
   };
@@ -565,7 +601,8 @@ const { scenes, setScenes, prefabs, setPrefabs, setElementSelected, settingUtils
     setElementSelected(updated);
   } });
   const componentMenu = { items: [
-    linkedPrefab ? { key: 'editable', label: <Checkbox checked={object.prefabEditable === true} onClick={event => event.stopPropagation()} onChange={event => update({ prefabEditable: event.target.checked })}>{t('prefabs.editableFromScene')}</Checkbox> } : { key: 'convert', label: t('prefabs.convertToPrefab') },
+    linkedPrefab ? { key: 'editable', label: <Checkbox checked={object.prefabEditable === true} onClick={event => event.stopPropagation()} onChange={event => update({ prefabEditable: event.target.checked, ...(event.target.checked ? { prefabParametersEnabled: false } : {}) })}>{t('prefabs.editableFromScene')}</Checkbox> } : { key: 'convert', label: t('prefabs.convertToPrefab') },
+    ...(linkedPrefab ? [{ key: 'parameters', label: <Checkbox checked={object.prefabParametersEnabled === true} onClick={event => event.stopPropagation()} onChange={event => update({ prefabParametersEnabled: event.target.checked, ...(event.target.checked ? { prefabEditable: false } : {}) })}>{t('prefabs.enableParameters')}</Checkbox> }] : []),
     { key: 'copy', icon: <CopyOutlined />, label: t('prefabs.copyComponent') },
     { key: 'delete', danger: true, icon: <DeleteOutlined />, label: t('prefabs.deleteComponent') },
   ], onClick: ({ key }: { key: string }) => { if (key === 'convert') convertToPrefab(); else if (key === 'copy') copyComponent(); else if (key === 'delete') deleteComponent(); } };
@@ -580,6 +617,15 @@ const { scenes, setScenes, prefabs, setPrefabs, setElementSelected, settingUtils
   const dimension = (value: number | null, minimum: number, maximum: number) => Math.min(maximum, Math.max(minimum, snap(Math.max(minimum, typeof value === 'number' ? value : minimum), 8)));
   const triggerMaxWidth = Math.max(8, Math.floor(Math.max(0, scene.width - object.x) / 8) * 8);
   const triggerMaxHeight = Math.max(8, Math.floor(Math.max(0, scene.height - object.y) / 8) * 8);
+  const trigger = type === 'trigger' ? object as ISceneTrigger : undefined;
+  const groupName = groupSearch.trim();
+  const sceneGroups = [...new Set((scene.triggers ?? []).flatMap(trigger => trigger.exclusivityGroup?.trim() || []))];
+  const groupOptions = sceneGroups
+    .filter(group => group.toLowerCase().includes(groupName.toLowerCase()))
+    .map(group => ({ value: group, label: group }));
+  if (groupName && !sceneGroups.some(group => group.toLowerCase() === groupName.toLowerCase())) {
+    groupOptions.push({ value: groupName, label: t('scripts.trigger.createGroup', { name: groupName }) });
+  }
   const actorMoveSpeed = Number((object as any).moveSpeed ?? 2);
   const actorMoveSpeedIsCustom = !actorMoveSpeedOptions.some(option => option.value === actorMoveSpeed);
   const defaultName = `${label} ${(scene[type === 'actor' ? 'actors' : 'triggers']?.findIndex((item: any) => item.id === objectId) ?? 0) + 1}`;
@@ -592,15 +638,15 @@ const { scenes, setScenes, prefabs, setPrefabs, setElementSelected, settingUtils
   return <Content style={{ padding: 10 }}>
     {isEditingName ? <Input autoFocus variant="borderless" value={nameDraft} placeholder={defaultName} onChange={event => setNameDraft(event.target.value)} onBlur={restoreDefaultName} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelNameOnBlur.current = true; event.currentTarget.blur(); } }} onPressEnter={event => event.currentTarget.blur()} /> : <Flex align="center" justify="space-between" gap={8}><Typography.Title className="editable-name-title" level={5} onClick={() => { setNameDraft(object.name ?? ''); setIsEditingName(true); }} style={{ ...nameHoverStyle, marginTop: 0, marginBottom: 0, cursor: 'text', flex: 1 }}>{object.name || defaultName}</Typography.Title><Dropdown menu={componentMenu} trigger={['click']}><Button type="text" aria-label={t('prefabs.componentActions')} icon={<SettingOutlined />} onClick={event => event.stopPropagation()} /></Dropdown></Flex>}
     <Divider style={{ margin: '8px 0' }} />
-    <Space direction="vertical" style={{ width: '100%' }}>
-      <Typography.Paragraph style={{ marginBottom: 8 }}>{type === 'actor' ? 'Start Position' : 'Position'}</Typography.Paragraph>
+    <Space direction="vertical" style={{ width: '100%', alignItems: 'stretch' }}>
+      <Typography.Paragraph style={{ marginBottom: 8 }}>{type === 'actor' ? t("world.defaults.startPosition") : t("music.inspector.position")}</Typography.Paragraph>
       <Flex gap={8}>
         <InputNumber addonBefore="X" min={xBounds.min} max={xBounds.max} step={positionGrid} value={object.x} onChange={value => update({ x: positionX(typeof value === 'number' ? value : null) })} style={{ flex: 1, minWidth: 0 }} />
         <InputNumber addonBefore="Y" min={yBounds.min} max={yBounds.max} step={positionGrid} value={object.y} onChange={value => update({ y: positionY(typeof value === 'number' ? value : null) })} style={{ flex: 1, minWidth: 0 }} />
       </Flex>
       {type === 'actor' && <>
         <Space direction="vertical" size={6} style={{ width: '100%' }}>
-          <Typography.Text>Direction</Typography.Text>
+          <Typography.Text>{t("prefabs.direction")}</Typography.Text>
               <DirectionRadioGroup buttonStyle="solid" style={{ width: '100%', display: 'flex' }} value={(object as any).direction ?? 'right'} onChange={event => update({ direction: event.target.value })}>
             <Radio.Button value="left" style={{ flex: 1, textAlign: 'center' }}><CaretLeftFilled /></Radio.Button>
             <Radio.Button value="up" style={{ flex: 1, textAlign: 'center' }}><CaretUpFilled /></Radio.Button>
@@ -608,16 +654,16 @@ const { scenes, setScenes, prefabs, setPrefabs, setElementSelected, settingUtils
             <Radio.Button value="right" style={{ flex: 1, textAlign: 'center' }}><CaretRightFilled /></Radio.Button>
           </DirectionRadioGroup>
         </Space>
-        {linkedPrefab && <Flex align="center" gap={6} wrap="wrap"><Tag color="purple">{t('prefabs.linkedTo', { name: linkedPrefab.name })}</Tag>{!object.prefabEventsDetached && <Tooltip title={t('prefabs.unlinkEvents')}><Button size="small" type="text" icon={<ArrowRightOutlined />} aria-label={t('prefabs.unlinkEvents')} onClick={unlinkPrefabEvents} /></Tooltip>}</Flex>}
+        {linkedPrefab && <Flex align="center" gap={6} wrap="wrap"><Tag color="purple">{t('prefabs.linkedTo', { name: linkedPrefab.name })}</Tag><Tooltip title={t('prefabs.unlink')}><Button size="small" type="text" icon={<ArrowRightOutlined />} aria-label={t('prefabs.unlink')} onClick={unlinkPrefab} /></Tooltip></Flex>}
         <Divider style={{ margin: '12px 0' }} />
         <Flex gap={8} style={{ width: '100%' }}>
           <Space direction="vertical" size={2} style={{ flex: 1, minWidth: 0 }}>
-            <Typography.Text>Movement Speed</Typography.Text>
-            {actorMoveSpeedIsCustom ? <InputNumber min={0.01} max={10} step={0.0625} value={actorMoveSpeed} onChange={value => update({ moveSpeed: value ?? 1 })} style={{ width: '100%' }} /> : <Select showSearch optionFilterProp="label" value={actorMoveSpeed} onChange={value => update({ moveSpeed: value === -1 ? 1 : value })} style={{ width: '100%' }}>{actorMoveSpeedOptions.map(option => <Select.Option key={option.value} value={option.value} label={`${option.label} ${option.ppf}`}><span style={{ display: 'flex', justifyContent: 'space-between' }}>{option.label}<span style={{ opacity: 0.6, marginLeft: 8 }}>{option.ppf}</span></span></Select.Option>)}<Select.Option value={-1} label="Custom Speed">Custom Speed</Select.Option></Select>}
+            <Typography.Text>{t("world.defaults.movementSpeed")}</Typography.Text>
+            {actorMoveSpeedIsCustom ? <InputNumber min={0.01} max={10} step={0.0625} value={actorMoveSpeed} onChange={value => update({ moveSpeed: value ?? 1 })} style={{ width: '100%' }} /> : <Select showSearch optionFilterProp="label" value={actorMoveSpeed} onChange={value => update({ moveSpeed: value === -1 ? 1 : value })} style={{ width: '100%' }}>{actorMoveSpeedOptions.map(option => <Select.Option key={option.value} value={option.value} label={`${t(option.labelKey)} ${option.ppf}`}><span style={{ display: 'flex', justifyContent: 'space-between' }}>{t(option.labelKey)}<span style={{ opacity: 0.6, marginLeft: 8 }}>{option.ppf}</span></span></Select.Option>)}<Select.Option value={-1} label={t("world.defaults.customSpeed")}>{t("world.defaults.customSpeed")}</Select.Option></Select>}
           </Space>
           <Space direction="vertical" size={2} style={{ flex: 1, minWidth: 0 }}>
-            <Typography.Text>Animation Speed</Typography.Text>
-            <Select showSearch optionFilterProp="label" value={(object as any).animationSpeed ?? 6} onChange={animationSpeed => update({ animationSpeed })} style={{ width: '100%' }}>{actorAnimationSpeedOptions.map(option => <Select.Option key={option.value} value={option.value} label={`${option.label} ${option.fps}`}><span style={{ display: 'flex', justifyContent: 'space-between' }}>{option.label}<span style={{ opacity: 0.6, marginLeft: 8 }}>{option.fps}</span></span></Select.Option>)}</Select>
+            <Typography.Text>{t("world.defaults.animationSpeed")}</Typography.Text>
+            <Select showSearch optionFilterProp="label" value={(object as any).animationSpeed ?? 6} onChange={animationSpeed => update({ animationSpeed })} style={{ width: '100%' }}>{actorAnimationSpeedOptions.map(option => <Select.Option key={option.value} value={option.value} label={`${t(option.labelKey)} ${option.fps}`}><span style={{ display: 'flex', justifyContent: 'space-between' }}>{t(option.labelKey)}<span style={{ opacity: 0.6, marginLeft: 8 }}>{option.fps}</span></span></Select.Option>)}</Select>
           </Space>
         </Flex>
         <Content>
@@ -625,26 +671,68 @@ const { scenes, setScenes, prefabs, setPrefabs, setElementSelected, settingUtils
         </Content>
       </>}
       {type === 'actor' ? (
-        <Checkbox checked={(object as ISceneActor).showCollider === true} onChange={event => update({ showCollider: event.target.checked })}>{t('events.actor.showColliders')}</Checkbox>
+        <Flex gap={12} wrap="wrap">
+          <Checkbox checked={(object as ISceneActor).showCollider === true} onChange={event => update({ showCollider: event.target.checked })}>{t('events.actor.showColliders')}</Checkbox>
+          <Checkbox checked={(object as ISceneActor).collideActors !== false} onChange={event => update({ collideActors: event.target.checked })}>{t('events.actor.collideActors')}</Checkbox>
+        </Flex>
       ) : (
         <>
-          <Typography.Paragraph style={{ margin: '8px 0' }}>Size</Typography.Paragraph>
+          <Typography.Paragraph style={{ margin: '8px 0' }}>{t("prefabs.size")}</Typography.Paragraph>
           <Flex gap={8}>
             <InputNumber addonBefore="W" min={8} max={triggerMaxWidth} step={8} value={object.width} onChange={value => update({ width: dimension(typeof value === 'number' ? value : null, 8, triggerMaxWidth) })} style={{ flex: 1, minWidth: 0 }} />
             <InputNumber addonBefore="H" min={8} max={triggerMaxHeight} step={8} value={object.height} onChange={value => update({ height: dimension(typeof value === 'number' ? value : null, 8, triggerMaxHeight) })} style={{ flex: 1, minWidth: 0 }} />
           </Flex>
+          <Typography.Text>{t('scripts.trigger.exclusivityGroup')}</Typography.Text>
+          <Select
+            aria-label={t('scripts.trigger.exclusivityGroup')}
+            showSearch
+            filterOption={false}
+            searchValue={groupSearch}
+            onSearch={setGroupSearch}
+            onOpenChange={open => { if (!open) setGroupSearch(''); }}
+            value={trigger?.exclusivityGroup?.trim() || ''}
+            options={groupName ? groupOptions : [{ value: '', label: t('scripts.trigger.noGroup') }, ...groupOptions]}
+            onChange={value => { setGroupSearch(''); update({ exclusivityGroup: value || undefined }); }}
+            style={{ width: '100%' }}
+          />
+          <Typography.Text>{t('scripts.trigger.activatedBy')}</Typography.Text>
+          <Select
+            aria-label={t('scripts.trigger.activatedBy')}
+            value={trigger?.activatedBy ?? 'player'}
+            options={[
+              { value: 'player', label: t('scripts.trigger.playerOnly') },
+              { value: 'any', label: t('scripts.trigger.anyActor') },
+              { value: 'selected', label: t('scripts.trigger.selectedActors') },
+            ]}
+            onChange={activatedBy => update({ activatedBy })}
+            style={{ width: '100%' }}
+          />
+          {trigger?.activatedBy === 'selected' && <Select
+            aria-label={t('scripts.trigger.selectedActors')}
+            placeholder={t('scripts.trigger.selectedActors')}
+            mode="multiple"
+            optionFilterProp="label"
+            value={trigger.activatorIds ?? []}
+            options={[
+              { value: '__PLAYER__', label: t('values.player') },
+              ...(scene.actors ?? []).map(actor => ({ value: actor.id, label: actor.name || actor.id })),
+            ]}
+            onChange={activatorIds => update({ activatorIds })}
+            style={{ width: '100%' }}
+          />}
         </>
       )}
-      {type === 'actor' && <fieldset {...{ inert: prefabEventsLocked ? '' : undefined }} aria-disabled={prefabEventsLocked} disabled={prefabEventsLocked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}><Tabs key={settingUtils.referenceTarget?.requestId ?? objectId} defaultActiveKey={settingUtils.referenceTarget?.tab ?? 'interact'} size="small" items={[
-        { key: 'interact', label: scriptTabLabel('On Interact', getEventList(effectiveObject.onInteractScript)), children: <><CollapseEventManager storageKey="onInteractScript" scripts={getEventList(effectiveObject.onInteractScript)} onScriptsChange={events => update({ onInteractScript: events })} /><SelectNewEvent compact showFlowButton={false} onEventCreated={event => update({ onInteractScript: [...getEventList(effectiveObject.onInteractScript), event] })} /></> },
-        { key: 'init', label: scriptTabLabel('On Init', getEventList(effectiveObject.onInitScript)), children: <><CollapseEventManager storageKey="onInitScript" scripts={getEventList(effectiveObject.onInitScript)} onScriptsChange={events => update({ onInitScript: events })} /><SelectNewEvent compact showFlowButton={false} onEventCreated={event => update({ onInitScript: [...getEventList(effectiveObject.onInitScript), event] })} /></> },
-        { key: 'update', label: scriptTabLabel('On Update', getEventList(effectiveObject.onUpdateScript)), children: <><ActorOffscreenControl value={effectiveObject.keepRunningWhileOffscreen} onChange={keepRunningWhileOffscreen => update({ keepRunningWhileOffscreen })} /><CollapseEventManager storageKey="onUpdateScript" scripts={getEventList(effectiveObject.onUpdateScript)} onScriptsChange={events => update({ onUpdateScript: events })} /><SelectNewEvent compact showFlowButton={false} onEventCreated={event => update({ onUpdateScript: [...getEventList(effectiveObject.onUpdateScript), event] })} /></> },
-      ]} /></fieldset>}
-      {type === 'trigger' && <><Checkbox checked={object.enabled !== false} onChange={event => update({ enabled: event.target.checked })}>{t('prefabs.enabled')}</Checkbox>{linkedPrefab && <Flex align="center" gap={6}><Tag color="purple">{t('prefabs.linkedTo', { name: linkedPrefab.name })}</Tag>{!object.prefabEventsDetached && <Button size="small" type="text" icon={<ArrowRightOutlined />} aria-label={t('prefabs.unlinkEvents')} title={t('prefabs.unlinkEvents')} onClick={unlinkPrefabEvents} />}</Flex>}<fieldset {...{ inert: prefabEventsLocked ? '' : undefined }} aria-disabled={prefabEventsLocked} disabled={prefabEventsLocked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}><Tabs key={settingUtils.referenceTarget?.requestId ?? objectId} defaultActiveKey={settingUtils.referenceTarget?.tab ?? 'enter'} size="small" items={[
-        { key: 'enter', label: scriptTabLabel('On Enter', getEventList(effectiveObject.onEnterScript)), children: <Space direction="vertical" size="small" style={{ width: '100%' }}><CollapseEventManager storageKey="onEnterScript" scripts={getEventList(effectiveObject.onEnterScript)} onScriptsChange={events => update({ onEnterScript: events })} /><div style={{ paddingTop: 8 }}><SelectNewEvent compact showFlowButton={false} onEventCreated={event => update({ onEnterScript: [...getEventList(effectiveObject.onEnterScript), event] })} /></div></Space> },
-        { key: 'leave', label: scriptTabLabel('On Leave', getEventList(effectiveObject.onLeaveScript)), children: <Space direction="vertical" size="small" style={{ width: '100%' }}><CollapseEventManager storageKey="onLeaveScript" scripts={getEventList(effectiveObject.onLeaveScript)} onScriptsChange={events => update({ onLeaveScript: events })} /><div style={{ paddingTop: 8 }}><SelectNewEvent compact showFlowButton={false} onEventCreated={event => update({ onLeaveScript: [...getEventList(effectiveObject.onLeaveScript), event] })} /></div></Space> },
-      ]} /></fieldset></>}
-      <AdditionalEventWarnings visibleFields={type === 'actor' ? ['onInteractScript', 'onInitScript', 'onUpdateScript'] : ['onEnterScript', 'onLeaveScript']} value={effectiveObject} onChange={update} />
+      {prefabParametersOnly && <Typography.Text type="secondary">{t('prefabs.parametersHint')}</Typography.Text>}
+      {type === 'actor' && <div style={{ border: 0, padding: 0, margin: '0 -10px', width: 'calc(100% + 20px)', minWidth: 0 }}><Tabs tabBarStyle={{ paddingInline: 8 }} key={JSON.stringify([settingUtils.referenceTarget?.requestId ?? objectId, linkedPrefab?.id])} defaultActiveKey={settingUtils.referenceTarget?.tab ?? 'interact'} size="small" items={[
+        { key: 'interact', label: scriptTabLabel(t('events.attentionLocation.interact'), getEventList(effectiveObject.onInteractScript)), children: <><CollapseEventManager disabled={prefabEventsLocked} parametersOnly={prefabParametersOnly} storageKey="onInteractScript" scripts={getEventList(effectiveObject.onInteractScript)} onScriptsChange={events => update({ onInteractScript: events })} /><SelectNewEvent disabled={prefabEventsLocked || prefabParametersOnly} compact showFlowButton={false} onEventCreated={event => update({ onInteractScript: [...getEventList(effectiveObject.onInteractScript), event] })} /></> },
+        { key: 'init', label: scriptTabLabel(t('events.attentionLocation.init'), getEventList(effectiveObject.onInitScript)), children: <><CollapseEventManager disabled={prefabEventsLocked} parametersOnly={prefabParametersOnly} storageKey="onInitScript" scripts={getEventList(effectiveObject.onInitScript)} onScriptsChange={events => update({ onInitScript: events })} /><SelectNewEvent disabled={prefabEventsLocked || prefabParametersOnly} compact showFlowButton={false} onEventCreated={event => update({ onInitScript: [...getEventList(effectiveObject.onInitScript), event] })} /></> },
+        { key: 'update', label: scriptTabLabel(t('events.attentionLocation.update'), getEventList(effectiveObject.onUpdateScript)), children: <><ActorOffscreenControl disabled={prefabEventsLocked || prefabParametersOnly} value={effectiveObject.keepRunningWhileOffscreen} onChange={keepRunningWhileOffscreen => update({ keepRunningWhileOffscreen })} /><CollapseEventManager disabled={prefabEventsLocked} parametersOnly={prefabParametersOnly} storageKey="onUpdateScript" scripts={getEventList(effectiveObject.onUpdateScript)} onScriptsChange={events => update({ onUpdateScript: events })} /><SelectNewEvent disabled={prefabEventsLocked || prefabParametersOnly} compact showFlowButton={false} onEventCreated={event => update({ onUpdateScript: [...getEventList(effectiveObject.onUpdateScript), event] })} /></> },
+      ]} /></div>}
+      {type === 'trigger' && <><Checkbox checked={object.enabled !== false} onChange={event => update({ enabled: event.target.checked })}>{t('prefabs.enabled')}</Checkbox>{linkedPrefab && <Flex align="center" gap={6}><Tag color="purple">{t('prefabs.linkedTo', { name: linkedPrefab.name })}</Tag><Button size="small" type="text" icon={<ArrowRightOutlined />} aria-label={t('prefabs.unlink')} title={t('prefabs.unlink')} onClick={unlinkPrefab} /></Flex>}<div style={{ border: 0, padding: 0, margin: '0 -10px', width: 'calc(100% + 20px)', minWidth: 0 }}><Tabs tabBarStyle={{ paddingInline: 8 }} key={JSON.stringify([settingUtils.referenceTarget?.requestId ?? objectId, linkedPrefab?.id])} defaultActiveKey={settingUtils.referenceTarget?.tab ?? 'enter'} size="small" items={[
+        { key: 'enter', label: scriptTabLabel(t('events.attentionLocation.enter'), getEventList(effectiveObject.onEnterScript)), children: <Space direction="vertical" size="small" style={{ width: '100%', alignItems: 'stretch' }}><CollapseEventManager disabled={prefabEventsLocked} parametersOnly={prefabParametersOnly} storageKey="onEnterScript" scripts={getEventList(effectiveObject.onEnterScript)} onScriptsChange={events => update({ onEnterScript: events })} /><div style={{ paddingTop: 8 }}><SelectNewEvent disabled={prefabEventsLocked || prefabParametersOnly} compact showFlowButton={false} onEventCreated={event => update({ onEnterScript: [...getEventList(effectiveObject.onEnterScript), event] })} /></div></Space> },
+        { key: 'leave', label: scriptTabLabel(t('events.attentionLocation.leave'), getEventList(effectiveObject.onLeaveScript)), children: <Space direction="vertical" size="small" style={{ width: '100%', alignItems: 'stretch' }}><CollapseEventManager disabled={prefabEventsLocked} parametersOnly={prefabParametersOnly} storageKey="onLeaveScript" scripts={getEventList(effectiveObject.onLeaveScript)} onScriptsChange={events => update({ onLeaveScript: events })} /><div style={{ paddingTop: 8 }}><SelectNewEvent disabled={prefabEventsLocked || prefabParametersOnly} compact showFlowButton={false} onEventCreated={event => update({ onLeaveScript: [...getEventList(effectiveObject.onLeaveScript), event] })} /></div></Space> },
+      ]} /></div></>}
+      <AdditionalEventWarnings disabled={prefabEventsLocked} parametersOnly={prefabParametersOnly} visibleFields={type === 'actor' ? ['onInteractScript', 'onInitScript', 'onUpdateScript'] : ['onEnterScript', 'onLeaveScript']} value={effectiveObject} onChange={update} />
     </Space>
   </Content>;
 };
@@ -652,7 +740,7 @@ const { scenes, setScenes, prefabs, setPrefabs, setElementSelected, settingUtils
 const PrefabSettingsForm: React.FC<{ prefab: IPrefabDefinition; availableSprites: any[]; availableTilesets: any[] }> = ({ prefab, availableSprites, availableTilesets }) => {
   const [prefabNameDraft, setPrefabNameDraft] = useState<string | null>(null);
   const cancelPrefabNameOnBlur = useRef(false);
-  const { prefabs, setPrefabs, scenes, setScenes, setElementSelected } = useAppContexts();
+  const { prefabs, setPrefabs, scenes, setScenes, setElementSelected, setSettingUtils } = useAppContexts();
   const { t } = useI18n();
   const { modal } = App.useApp();
   const data: any = (prefab.type === 'actor' ? prefab.actor : prefab.trigger) ?? {};
@@ -673,10 +761,10 @@ const PrefabSettingsForm: React.FC<{ prefab: IPrefabDefinition; availableSprites
         let sceneChanged = false;
         const values = instances.map((instance: any) => {
           if (instance.prefabId !== prefab.id) return instance;
-          const instanceChanges = Object.fromEntries(Object.entries(sharedChanges).filter(([key]) => !key.endsWith('Script') || !instance.prefabEventsDetached));
-          if (!Object.keys(instanceChanges).some(key => !Object.is(instance[key], instanceChanges[key]))) return instance;
+          const nextInstance = resolvePrefabInstance(instance, next);
+          if (JSON.stringify(instance) === JSON.stringify(nextInstance)) return instance;
           sceneChanged = true;
-          return { ...instance, ...instanceChanges };
+          return nextInstance;
         });
         if (!sceneChanged) return scene;
         changed = true;
@@ -686,21 +774,38 @@ const PrefabSettingsForm: React.FC<{ prefab: IPrefabDefinition; availableSprites
     });
     setElementSelected({ ...next, _resourceType: 'prefab' });
   };
-  const deletePrefab = () => modal.confirm({ title: t('prefabs.deleteTitle'), content: t('prefabs.deleteConfirm', { name: prefab.name }), okText: t('common.delete'), okButtonProps: { danger: true }, onOk: () => {
-    const sharedKeys = prefab.type === 'actor' ? ['spriteId', 'keepRunningWhileOffscreen', 'onInteractScript', 'onInitScript', 'onUpdateScript'] : ['onEnterScript', 'onLeaveScript', 'onInteractScript', 'onInitScript', 'onUpdateScript'];
-    setScenes(previous => previous.map(scene => {
-      const collection = prefab.type === 'actor' ? 'actors' : 'triggers';
-      const values = ((scene as any)[collection] ?? []).map((instance: any) => {
-        if (instance.prefabId !== prefab.id) return instance;
-        const detached = { ...instance, ...Object.fromEntries(sharedKeys.filter(key => key === 'spriteId' || !instance.prefabEventsDetached).filter(key => (data as any)[key] !== undefined).map(key => [key, (data as any)[key]])) };
-        delete detached.prefabId; delete detached.prefabEditable; delete detached.prefabEventsDetached;
-        return detached;
+  const deletePrefab = () => {
+    let instanceAction = 'unlink';
+    const collection = prefab.type === 'actor' ? 'actors' : 'triggers';
+    const instanceCount = scenes.reduce((count, scene) => count + ((scene as any)[collection] ?? []).filter((instance: any) => instance.prefabId === prefab.id).length, 0);
+    modal.confirm({ title: t('prefabs.deleteTitle'), content: <Space direction="vertical" style={{ width: '100%' }}>
+      <Typography.Text>{t('prefabs.deleteLinkedConfirm', { name: prefab.name, count: instanceCount })}</Typography.Text>
+      {instanceCount > 0 && <Radio.Group defaultValue="unlink" onChange={event => { instanceAction = event.target.value; }}>
+        <Space direction="vertical"><Radio value="unlink">{t('prefabs.unlinkInstances')}</Radio><Radio value="delete">{t('prefabs.deleteInstances')}</Radio></Space>
+      </Radio.Group>}
+    </Space>, okText: t('common.delete'), okButtonProps: { danger: true }, onOk: () => {
+      setScenes(previous => previous.map(scene => {
+        const instances = ((scene as any)[collection] ?? []);
+        if (!instances.some((instance: any) => instance.prefabId === prefab.id)) return scene;
+        const values = instanceAction === 'delete'
+          ? instances.filter((instance: any) => instance.prefabId !== prefab.id)
+          : instances.map((instance: any) => instance.prefabId === prefab.id ? unlinkPrefabInstance(instance, prefab) : instance);
+        return { ...scene, [collection]: values, _saved: false };
+      }));
+      setSettingUtils(previous => {
+        const selected = previous.activeSceneObject;
+        const selectedInstance = selected?.type === prefab.type
+          ? ((scenes.find(scene => scene.id === selected.sceneId) as any)?.[collection] ?? []).find((instance: any) => instance.id === selected.id)
+          : undefined;
+        return { ...previous,
+          ...(instanceAction === 'delete' && selectedInstance?.prefabId === prefab.id ? { activeSceneObject: null, activeTriggerId: null } : {}),
+          ...(previous.pendingPrefabPlacement === prefab.id ? { pendingPrefabPlacement: null, activeButton: 'select', activeSubButton: '' } : {}),
+        };
       });
-      return { ...scene, [collection]: values, _saved: false };
-    }));
-    setPrefabs(previous => ({ ...previous, prefabs: previous.prefabs.filter(item => item.id !== prefab.id), _saved: false }));
-    setElementSelected(null);
-  } });
+      setPrefabs(previous => ({ ...previous, prefabs: previous.prefabs.filter(item => item.id !== prefab.id), _saved: false }));
+      setElementSelected(null);
+    } });
+  };
   const events = (key: string) => Array.isArray((data as any)[key]) ? (data as any)[key] as IScriptsElement[] : [];
   const eventTab = (key: string, label: string) => ({ key, label: attentionLabel(label, countEventAttention(events(key))), children: <>{prefab.type === 'actor' && key === 'onUpdateScript' && <ActorOffscreenControl value={data.keepRunningWhileOffscreen} onChange={keepRunningWhileOffscreen => update({ keepRunningWhileOffscreen })} />}<CollapseEventManager storageKey={key} scripts={events(key)} onScriptsChange={items => update({ [key]: items })} /><div style={{ paddingTop: 8 }}><SelectNewEvent compact showFlowButton={false} onEventCreated={item => update({ [key]: [...events(key), item] })} /></div></> });
   return <Content style={{ padding: 10 }}>
@@ -710,14 +815,14 @@ const PrefabSettingsForm: React.FC<{ prefab: IPrefabDefinition; availableSprites
     {prefab.type === 'actor' ? <>
       <Typography.Text>{t('prefabs.sprite')}</Typography.Text>
       <ActorSpriteSheetPicker tilesets={availableTilesets} spriteFiles={availableSprites} warning={hasAssetReferenceWarning(data, 'spriteId')} spriteId={data.spriteId} onSpriteSelected={spriteId => update({ spriteId })} />
-      <Tabs size="small" items={[eventTab('onInteractScript', 'On Interact'), eventTab('onInitScript', 'On Init'), eventTab('onUpdateScript', 'On Update')]} />
+      <Tabs size="small" style={{ marginInline: -10, width: 'calc(100% + 20px)' }} tabBarStyle={{ paddingInline: 8 }} items={[eventTab('onInteractScript', t('events.attentionLocation.interact')), eventTab('onInitScript', t('events.attentionLocation.init')), eventTab('onUpdateScript', t('events.attentionLocation.update'))]} />
     </> : <>
       <Checkbox checked={data.enabled !== false} onChange={event => update({ enabled: event.target.checked })}>{t('prefabs.enabled')}</Checkbox>
       <Typography.Text>{t('prefabs.size')}</Typography.Text>
       <Flex gap={8}><InputNumber addonBefore="W" min={8} step={8} value={data.width ?? 32} onChange={width => update({ width: width ?? 32 })} /><InputNumber addonBefore="H" min={8} step={8} value={data.height ?? 32} onChange={height => update({ height: height ?? 32 })} /></Flex>
-      <Tabs size="small" items={[eventTab('onEnterScript', 'On Enter'), eventTab('onLeaveScript', 'On Leave'), eventTab('onInteractScript', 'On Interact')]} />
+      <Tabs size="small" style={{ marginInline: -10, width: 'calc(100% + 20px)' }} tabBarStyle={{ paddingInline: 8 }} items={[eventTab('onEnterScript', t('events.attentionLocation.enter')), eventTab('onLeaveScript', t('events.attentionLocation.leave'))]} />
     </>}
-    <AdditionalEventWarnings visibleFields={prefab.type === 'actor' ? ['onInteractScript', 'onInitScript', 'onUpdateScript'] : ['onEnterScript', 'onLeaveScript', 'onInteractScript']} value={data} onChange={update} />
+    <AdditionalEventWarnings visibleFields={prefab.type === 'actor' ? ['onInteractScript', 'onInitScript', 'onUpdateScript'] : ['onEnterScript', 'onLeaveScript']} value={data} onChange={update} />
   </Content>;
 };
 
@@ -728,19 +833,28 @@ interface IRightPanelProps {
 const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
   const { t } = useI18n();
   const { token } = useToken();
-  const { scenes, setScenes, elementSelected, setElementSelected, settings, setSettings, settingUtils, setSettingUtils, palettes, backgrounds, userSettings, setUserSettings } = useAppContexts();
+  const { spriteResources, setSpriteResources, scenes, setScenes, elementSelected, setElementSelected, settings, setSettings, settingUtils, setSettingUtils, palettes, backgrounds, userSettings, setUserSettings } = useAppContexts();
   const isEditingTiles = Boolean(settingUtils.tileEditSceneId);
 
   const [availableTilesets, setAvailableTilesets] = useState<any[]>([]);
   const [availableAutoTiles, setAvailableAutoTiles] = useState<any[]>([]);
   const [availablePlayerSprites, setAvailablePlayerSprites] = useState<any[]>([]);
+  const resolvedPlayerSprites = availablePlayerSprites.flatMap(file => {
+    const resource = spriteResources.find(sprite => !sprite._deleted && sprite.filename === file.name);
+    return resource ? [{ ...file, id: resource.id, name: resource.name }] : [];
+  });
   const [selectedTiles, setSelectedTiles] = useState<number[]>(elementSelected?.selectedTiles || []);
-  const [isSelecting, setIsSelecting] = useState(false);
+  const isSelectingRef = useRef(false);
   const [isPanningTileset, setIsPanningTileset] = useState(false);
-  const [selectionStart, setSelectionStart] = useState({ x: 0, y: 0 });
-  const [selectionEnd, setSelectionEnd] = useState({ x: 0, y: 0 });
+  const tilesetSelectionOverlayRef = useRef<HTMLDivElement | null>(null);
   const tilesetSelectionRef = useRef({ start: { x: 0, y: 0 }, end: { x: 0, y: 0 }, extend: false });
-  const tilesetViewportRef = useRef<HTMLDivElement>(null);
+  const tilesetViewportRef = useRef<HTMLDivElement | null>(null);
+  const tilesetScrollByLayerRef = useRef(new Map<string, { left: number; top: number }>());
+  const [tilesetViewport, setTilesetViewport] = useState<HTMLDivElement | null>(null);
+  const bindTilesetViewport = useCallback((node: HTMLDivElement | null) => {
+    tilesetViewportRef.current = node;
+    setTilesetViewport(node);
+  }, []);
   const tilesetPanStartRef = useRef<{ x: number; y: number; scrollLeft: number; scrollTop: number } | null>(null);
   const [tilesetViewMode, setTilesetViewMode] = useState<'tileset' | 'autoTiles'>('tileset');
   const [autoTileConfigSignal, setAutoTileConfigSignal] = useState(0);
@@ -768,6 +882,8 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
   }, [hoveredAutoTileSceneId, editingTilesetLayerId]);
   const activeTilesetLayer = elementSelected?.backgrounds?.find(layer => layer.layerId === editingTilesetLayerId);
   const activeTilesetId = activeTilesetLayer?.selectedTilesetId ?? elementSelected?.selectedTilesetId ?? '';
+  const syncTileSelection = userSettings.syncTileSelectionAcrossLayers ?? false;
+  const activeLayerViewKey = `${elementSelected?.id ?? ''}:${syncTileSelection ? 'synced' : editingTilesetLayerId}:${tilesetViewMode}`;
   const activeLayerTileMap = activeTilesetLayer?.tileMap ?? (editingTilesetLayerId === 0 ? elementSelected?.tileMap : undefined);
   const usedTilesetIds = Array.from(new Set((activeLayerTileMap ?? []).flatMap((row: number[], rowIndex: number) => row.flatMap((tile: number, colIndex: number) => {
     if (tile < 0) return [];
@@ -775,7 +891,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
     return tilesetId && !tilesetId.startsWith('auto-tile:') ? [tilesetId] : [];
   }))));
   const tilesetViewById = userSettings.tilesetViews ?? {};
-  const activePickerViewId = tilesetViewMode === 'autoTiles' ? AUTO_TILE_VIEW_KEY : activeTilesetId;
+  const activePickerViewId = tilesetViewMode === 'autoTiles' ? AUTO_TILE_VIEW_KEY : syncTileSelection ? `scene:${elementSelected?.id}:synced` : `${elementSelected?.id ?? ''}:${editingTilesetLayerId}:${activeTilesetId}`;
   const activeTilesetView = tilesetViewById[activePickerViewId] ?? { cellSize: tilesetViewMode === 'autoTiles' ? 16 as const : 8 as const, zoom: 100, showGrid: true };
   const tilesetZoom = activeTilesetView.zoom;
   const tilesetCellSize = activeTilesetView.cellSize;
@@ -813,7 +929,19 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
   const tilesetDisplayRows = Math.ceil(tileset.rows / tilesPerCell);
   const tilesetCanvasWidth = tileset.columns * TILE_SIZE;
   const tilesetCanvasHeight = tileset.rows * TILE_SIZE;
-  const selectedTileIndexes = (elementSelected?.selectedTiles ?? []).filter((tileIndex: number) => tileIndex >= 0 && tileIndex < tileset.columns * tileset.rows);
+  const selectedTileIndexes = useMemo(() => (activeTilesetLayer?.selectedTiles ?? elementSelected?.selectedTiles ?? []).filter((tileIndex: number) => tileIndex >= 0 && tileIndex < tileset.columns * tileset.rows), [activeTilesetLayer?.selectedTiles, elementSelected?.selectedTiles, tileset.columns, tileset.rows]);
+  const selectedTilesPath = useMemo(() => {
+    const sorted = [...new Set(selectedTileIndexes)].sort((a, b) => a - b);
+    const spans: string[] = [];
+    for (let index = 0; index < sorted.length;) {
+      const start = sorted[index];
+      let end = start;
+      while (index + 1 < sorted.length && sorted[index + 1] === end + 1 && Math.floor(sorted[index + 1] / tileset.columns) === Math.floor(start / tileset.columns)) end = sorted[++index];
+      spans.push(`M${start % tileset.columns * TILE_SIZE} ${Math.floor(start / tileset.columns) * TILE_SIZE}h${(end - start + 1) * TILE_SIZE}v${TILE_SIZE}h-${(end - start + 1) * TILE_SIZE}z`);
+      index++;
+    }
+    return spans.join('');
+  }, [selectedTileIndexes, tileset.columns]);
   const selectedTileBounds = selectedTileIndexes.length > 0 ? selectedTileIndexes.reduce((bounds: { minCol: number; minRow: number; maxCol: number; maxRow: number }, tileIndex: number) => {
     const col = tileIndex % tileset.columns;
     const row = Math.floor(tileIndex / tileset.columns);
@@ -829,8 +957,11 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
   const backgroundPanelLayerIds = [...new Set([...editableLayerIds, ...(elementSelected?.backgrounds ?? []).filter(layer => hasAssetReferenceWarning(layer, 'backgroundId')).map(layer => layer.layerId)])];
   const isEventsLayer = settingUtils.tileEditLayerId === EVENTS_LAYER_ID;
   const sceneForEventsLayer = scenes.find(scene => scene.id === elementSelected?.id) ?? elementSelected;
+  const usesIndexedBackgrounds = usesIndexedBackgroundColorBudget(elementSelected);
+  const calculatedSceneColorBudget = useSceneColorBudget(elementSelected?.id ?? '');
+  const sceneColorBudget = usesIndexedBackgrounds ? calculatedSceneColorBudget : undefined;
   const eventsLayerAttentionCount = [...(sceneForEventsLayer?.actors ?? []), ...(sceneForEventsLayer?.triggers ?? [])]
-    .reduce((total, object) => total + countObjectAttention(object), 0);
+    .reduce((total, object) => total + countObjectAttention(object), 0) + ((sceneColorBudget?.total ?? 0) > 255 ? 1 : 0);
   const selectedSceneIds = settingUtils.selectedSceneIds ?? (elementSelected?.id ? [elementSelected.id] : []);
   const selectedScenes = scenes.filter(scene => selectedSceneIds.includes(scene.id) && !scene._deleted);
   const moveSelectedScenes = (deltaX: number, deltaY: number) => {
@@ -871,19 +1002,34 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
   const groupEvents = [
     {
       key: 'playerHit1Script',
-      label: 'Group 1'
+      label: t("world.properties.group1")
     },
     {
       key: 'playerHit2Script',
-      label: 'Group 2'
+      label: t("world.properties.group2")
     },
     {
       key: 'playerHit3Script',
-      label: 'Group 3'
+      label: t("world.properties.group3")
     },
   ];
   const [activeLayerKey, setActiveLayerKey] = useState("2");
   const [assetReloadVersion, setAssetReloadVersion] = useState(0);
+
+  useEffect(() => {
+    const rename = (event: Event) => {
+      const detail = (event as CustomEvent<ImageRename>).detail;
+      const update = (items: any[]) => items.map(item => item.id === detail.asset.id ? {
+        ...item, name: detail.asset.sourceFilename ?? detail.asset.filename,
+        path: renamedAssetPath(item.path, detail),
+      } : item);
+      if (detail.asset.folder === 'tilesets') setAvailableTilesets(update);
+      if (detail.asset.folder === 'auto-tiles') setAvailableAutoTiles(update);
+      if (detail.asset.folder === 'sprites') setAvailablePlayerSprites(update);
+    };
+    window.addEventListener('gba-studio:image-renamed', rename);
+    return () => window.removeEventListener('gba-studio:image-renamed', rename);
+  }, []);
 
   useEffect(() => {
     const reload = () => setAssetReloadVersion(version => version + 1);
@@ -915,23 +1061,39 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
-    const viewport = tilesetViewportRef.current;
+    const viewport = tilesetViewport;
+    if (!viewport || tilesetViewMode !== 'tileset') return;
+    const saved = tilesetScrollByLayerRef.current.get(activeLayerViewKey);
+    viewport.scrollLeft = saved?.left ?? 0;
+    viewport.scrollTop = saved?.top ?? 0;
+  }, [activeLayerViewKey, tilesetViewport, tilesetViewMode]);
+
+  useEffect(() => {
+    const viewport = tilesetViewport;
+    if (!viewport) return;
+    const saveScroll = () => tilesetScrollByLayerRef.current.set(activeLayerViewKey, { left: viewport.scrollLeft, top: viewport.scrollTop });
+    viewport.addEventListener('scroll', saveScroll, { passive: true });
+    return () => viewport.removeEventListener('scroll', saveScroll);
+  }, [activeLayerViewKey, tilesetViewport]);
+
+  useEffect(() => {
+    const viewport = tilesetViewport;
     if (!viewport || tilesetViewMode !== 'tileset') return;
 
     const handleTilesetWheel = (event: WheelEvent) => {
-      if (!event.ctrlKey || !viewport.contains(event.target as Node) || !activeTilesetId) return;
+      if (!event.ctrlKey || !viewport.contains(event.target as Node) || !activePickerViewId) return;
       event.preventDefault();
       event.stopPropagation();
       setUserSettings(previous => {
-        const currentView = previous.tilesetViews?.[activeTilesetId] ?? { cellSize: 8 as const, zoom: 100, showGrid: true };
+        const currentView = previous.tilesetViews?.[activePickerViewId] ?? { cellSize: 8 as const, zoom: 100, showGrid: true };
         const zoom = Math.max(50, Math.min(400, currentView.zoom + (event.deltaY < 0 ? 25 : -25)));
-        return { ...previous, _saved: false, tilesetViews: { ...previous.tilesetViews, [activeTilesetId]: { ...currentView, zoom } } };
+        return { ...previous, _saved: false, tilesetViews: { ...previous.tilesetViews, [activePickerViewId]: { ...currentView, zoom } } };
       });
     };
 
     viewport.addEventListener('wheel', handleTilesetWheel, { capture: true, passive: false });
     return () => viewport.removeEventListener('wheel', handleTilesetWheel, true);
-  }, [activeTilesetId, setUserSettings, tilesetViewMode]);
+  }, [activePickerViewId, setUserSettings, tilesetViewMode, tilesetViewport]);
 
   // Load available tilesets
   useEffect(() => {
@@ -966,8 +1128,11 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
 
         const spritesData = await window.electronAPI.fetchImages('sprites');
         if (spritesData.status === 'success') {
+          setSpriteResources(previous => {
+            const missing = (spritesData.fileImages ?? []).filter((filename: string) => /\.(png|jpg|jpeg|gif|bmp)$/i.test(filename) && !previous.some(resource => !resource._deleted && (resource.sourceFolder ?? 'sprites') === 'sprites' && resource.filename === filename));
+            return missing.length ? [...previous, ...missing.map(createSpriteResource)] : previous;
+          });
           const sprites = spritesData.fileImages?.filter((filename: string) => /\.(png|jpg|jpeg|gif|bmp)$/i.test(filename)).map((filename: string) => ({
-            id: filename.replace(/\.[^/.]+$/, ''),
             name: filename,
             path: joinLocalAssetPath(spritesData.localPath, filename),
           })) || [];
@@ -992,10 +1157,9 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
       setMapHeight((elementSelected.height) / tileset.tileHeight);
     } 
 
-    if (elementSelected?.selectedTiles) {
-      setSelectedTiles(elementSelected.selectedTiles);
-    }
-  }, [elementSelected, tileset.tileWidth, tileset.tileHeight, elementSelected?.width, elementSelected?.height, elementSelected?.selectedTiles]);
+    const layerSelection = elementSelected?.backgrounds?.find(layer => layer.layerId === editingTilesetLayerId)?.selectedTiles;
+    setSelectedTiles(layerSelection ?? elementSelected?.selectedTiles ?? []);
+  }, [elementSelected, tileset.tileWidth, tileset.tileHeight, elementSelected?.width, elementSelected?.height, editingTilesetLayerId]);
 
   // const handleBackgroundChange = (backgroundData: { preview: string, file: File }) => {
   //   if (elementSelected) {
@@ -1055,22 +1219,22 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
     if (!latestScene) return;
     if (dimension === 'width') {
       setMapWidth(clampedValue);
-      const updatedElement = { ...latestScene, width: pixelValue };
+      const updatedElement = resizeSceneTileMaps(latestScene, pixelValue, latestScene.height);
       setElementSelected(updatedElement);
       setScenes(prevScenes => prevScenes.map(scene => {
         if (scene.id === elementId) {
-          return { ...scene, width: pixelValue, _saved: false };
+          return resizeSceneTileMaps(scene, pixelValue, scene.height);
         }
           return scene;
         })
       );
     } else {
       setMapHeight(clampedValue);
-      const updatedElement = { ...latestScene, height: pixelValue };
+      const updatedElement = resizeSceneTileMaps(latestScene, latestScene.width, pixelValue);
       setElementSelected(updatedElement);
       setScenes(prevScenes => prevScenes.map(scene => {
         if (scene.id === elementId) {
-          return { ...scene, height: pixelValue, _saved: false };
+          return resizeSceneTileMaps(scene, scene.width, pixelValue);
         }
           return scene;
         })
@@ -1080,34 +1244,30 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
   };
 
   const sceneTypes = [
-    { label: 'Top Down', value: ETypeScene.TOPDOWN },
-    { label: 'Platformer', value: ETypeScene.PLATFORM },
-    { label: 'Adventure', value: ETypeScene.ADVENTURE },
+    { label: t("world.properties.topDown"), value: ETypeScene.TOPDOWN },
+    { label: t("world.properties.platformer"), value: ETypeScene.PLATFORM },
+    { label: t("world.properties.adventure"), value: ETypeScene.ADVENTURE },
     // TODO(restore-shooter-game): uncomment to let users create/edit Shooter scenes.
     // { label: 'Shooter', value: ETypeScene.SHOOTER },
-    { label: 'Point Click', value: ETypeScene.POINTNCLICK },
-    { label: 'Logo', value: ETypeScene.LOGO }
+    { label: t("world.properties.pointClick"), value: ETypeScene.POINTNCLICK },
+    { label: t("world.properties.logo"), value: ETypeScene.LOGO }
   ];
 
   const imageTypes = [
-    { icon: <BgColorsOutlined />, label: 'Palette Bitmap BG', value: EImageType.PALETTE_BITMAP_BG },
-    { icon: <PictureOutlined />, label: 'DP Direct Bitmap BG', value: EImageType.DP_DIRECT_BITMAP_BG }
+    { icon: <BgColorsOutlined />, label: t("world.properties.paletteBitmapBg"), value: EImageType.PALETTE_BITMAP_BG },
+    { icon: <PictureOutlined />, label: t("world.properties.dpDirectBitmapBg"), value: EImageType.DP_DIRECT_BITMAP_BG }
   ];
 
   const tilesets = availableTilesets;
   const paletteLibrary = palettes.palettes.length ? palettes.palettes : loadPaletteLibrary();
   const paletteOptions = getPreviewPalettes(paletteLibrary, settings?.colorPaletteIds);
   const selectablePaletteSlots = getPaletteSlotOptions(paletteLibrary, settings?.colorPaletteIds);
-  const fallbackColorizePaletteIds = [...new Set(
+  const colorizePaletteIds = [...new Set(
     (elementSelected?.backgrounds ?? [])
       .flatMap(layer => layer.tilePaletteIds ?? [])
       .flat()
       .filter((paletteId): paletteId is string => Boolean(paletteId) && paletteId !== '__original__'),
-  )].slice(0, 16);
-  const colorizeUsage = settingUtils.colorizePaletteUsage?.sceneId === elementSelected?.id ? settingUtils.colorizePaletteUsage : undefined;
-  const colorizePaletteIds = colorizeUsage?.colorizePaletteIds ?? fallbackColorizePaletteIds;
-  const originalColorizeSlots = Math.min(16, colorizeUsage?.originalSlots ?? 0);
-  const colorizeUsedSlots = Math.min(16, colorizeUsage?.usedSlots ?? colorizePaletteIds.length);
+  )];
 
   const handleImageTypeChange = (value: EImageType) => {
     if (elementSelected) {
@@ -1119,20 +1279,6 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
           : scene
       ));
     }
-  };
-
-  const handleRenderModeChange = (value: 'regular_tilemap' | 'palette_bitmap' | 'direct_bitmap') => {
-    if (!elementSelected) return;
-    const requiredMode = isSingleLayerScene ? 'direct_bitmap' : 'regular_tilemap';
-    const renderMode = requiredMode;
-    const imageType = renderMode === 'direct_bitmap'
-      ? EImageType.DP_DIRECT_BITMAP_BG
-      : renderMode === 'palette_bitmap'
-        ? EImageType.PALETTE_BITMAP_BG
-        : undefined;
-    const updatedElement = { ...elementSelected, renderMode, imageType, _saved: false };
-    setElementSelected(updatedElement);
-    setScenes(prevScenes => prevScenes.map(scene => scene.id === updatedElement.id ? updatedElement : scene));
   };
 
   const handleTilesetChange = (value: string) => {
@@ -1147,12 +1293,15 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
         selectedTiles: [],
         ...(currentMap ? { tileMap: currentMap, tileMapTilesetIds: currentTilesetIds } : {}),
       };
-      const backgrounds = isEditingTiles
-        ? (elementSelected.backgrounds?.some(layer => layer.layerId === editingLayerId)
-          ? elementSelected.backgrounds.map(layer => layer.layerId === editingLayerId ? { ...layer, ...layerChanges } : layer)
-          : [...(elementSelected.backgrounds ?? []), { layerId: editingLayerId, ...layerChanges }])
+      const synchronizedLayers = syncTileSelection
+        ? (elementSelected.backgrounds ?? []).map(layer => ({ ...layer, selectedTilesetId: value, selectedTiles: [] }))
         : elementSelected.backgrounds;
-      const updatedElement = { ...elementSelected, selectedTilesetId: value, selectedTiles: [], ...(isEditingTiles && currentMap ? { tileMap: undefined } : {}), backgrounds };
+      const backgrounds = isEditingTiles
+        ? ((synchronizedLayers ?? []).some(layer => layer.layerId === editingLayerId)
+          ? (synchronizedLayers ?? []).map(layer => layer.layerId === editingLayerId || syncTileSelection ? { ...layer, ...(syncTileSelection ? { selectedTilesetId: value, selectedTiles: [] } : {}), ...(layer.layerId === editingLayerId ? layerChanges : {}) } : layer)
+          : [...(synchronizedLayers ?? []), { layerId: editingLayerId, ...layerChanges }])
+        : elementSelected.backgrounds;
+      const updatedElement = { ...elementSelected, ...(editingLayerId === 0 || syncTileSelection ? { selectedTilesetId: value, selectedTiles: [] } : {}), ...(isEditingTiles && editingLayerId === 0 && currentMap ? { tileMap: undefined } : {}), backgrounds };
       setSelectedTiles([]);
       setElementSelected(updatedElement);
       setScenes(prevScenes => prevScenes.map(scene => 
@@ -1201,6 +1350,15 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
     setElementSelected(updatedElement);
     setScenes(previous => previous.map(scene => scene.id === updatedElement.id ? updatedElement : scene));
     setSettingUtils(previous => previous.tileSourceHover?.tilesetId === tilesetId ? { ...previous, tileSourceHover: null } : previous);
+  };
+
+  const handleRelinkTileset = (missingId: string, replacementId: string) => {
+    const replacement = availableTilesets.find(asset => asset.id === replacementId && isUuid(asset.id));
+    if (!elementSelected || !replacement) return;
+    const updated = { ...mapImageAssetReferences(elementSelected, [{ id: replacement.id, folder: 'tilesets', filename: replacement.name, aliases: [missingId] }]), _saved: false };
+    setElementSelected(updated);
+    setScenes(previous => previous.map(scene => scene.id === updated.id ? updated : scene));
+    setSettingUtils(previous => ({ ...previous, tileSourceHover: null }));
   };
 
   const handleAutoTileSlotsChange = (slots: AutoTileSlot[]) => {
@@ -1353,6 +1511,8 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
       selectedAutoTileSlot: { sceneId: elementSelected.id, slotIndex },
       activeButton: 'tiles',
       activeSubButton: 'pencil',
+      tileFlipHorizontal: false,
+      tileFlipVertical: false,
     }));
   };
 
@@ -1523,9 +1683,15 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
     const row = Math.max(0, Math.min(tilesetDisplayRows - 1, Math.floor(y / tilesetCellSize)));
 
     tilesetSelectionRef.current = { start: { x: col, y: row }, end: { x: col, y: row }, extend: e.shiftKey };
-    setSelectionStart({ x: col, y: row });
-    setSelectionEnd({ x: col, y: row });
-    setIsSelecting(true);
+    isSelectingRef.current = true;
+    const overlay = tilesetSelectionOverlayRef.current;
+    if (overlay) {
+      overlay.style.display = 'block';
+      overlay.style.left = `${col * tilesetCellSize * scale}px`;
+      overlay.style.top = `${row * tilesetCellSize * scale}px`;
+      overlay.style.width = `${Math.min(tilesetCellSize, (tileset.columns - col * tilesPerCell) * TILE_SIZE) * scale}px`;
+      overlay.style.height = `${Math.min(tilesetCellSize, (tileset.rows - row * tilesPerCell) * TILE_SIZE) * scale}px`;
+    }
   };
 
   const handleTilesetPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -1536,7 +1702,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
       viewport.scrollTop = tilesetPanStartRef.current.scrollTop - (e.clientY - tilesetPanStartRef.current.y);
       return;
     }
-    if (!isSelecting) return;
+    if (!isSelectingRef.current) return;
 
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
@@ -1547,8 +1713,19 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
     const col = Math.max(0, Math.min(tilesetDisplayColumns - 1, Math.floor(x / tilesetCellSize)));
     const row = Math.max(0, Math.min(tilesetDisplayRows - 1, Math.floor(y / tilesetCellSize)));
 
+    const previousEnd = tilesetSelectionRef.current.end;
+    if (previousEnd.x === col && previousEnd.y === row) return;
     tilesetSelectionRef.current.end = { x: col, y: row };
-    setSelectionEnd({ x: col, y: row });
+    const overlay = tilesetSelectionOverlayRef.current;
+    if (overlay) {
+      const left = Math.min(tilesetSelectionRef.current.start.x, col), top = Math.min(tilesetSelectionRef.current.start.y, row);
+      const right = Math.max(tilesetSelectionRef.current.start.x, col), bottom = Math.max(tilesetSelectionRef.current.start.y, row);
+      const scale = tilesetZoom / 100;
+      overlay.style.left = `${left * tilesetCellSize * scale}px`;
+      overlay.style.top = `${top * tilesetCellSize * scale}px`;
+      overlay.style.width = `${((right - left) * tilesetCellSize + Math.min(tilesetCellSize, (tileset.columns - right * tilesPerCell) * TILE_SIZE)) * scale}px`;
+      overlay.style.height = `${((bottom - top) * tilesetCellSize + Math.min(tilesetCellSize, (tileset.rows - bottom * tilesPerCell) * TILE_SIZE)) * scale}px`;
+    }
   };
 
   const handleTilesetPointerUp = (event: React.PointerEvent<HTMLCanvasElement>) => {
@@ -1558,9 +1735,10 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
       if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
       return;
     }
-    if (!isSelecting) return;
+    if (!isSelectingRef.current) return;
 
-    setIsSelecting(false);
+    isSelectingRef.current = false;
+    if (tilesetSelectionOverlayRef.current) tilesetSelectionOverlayRef.current.style.display = 'none';
 
     const layerId = editingTilesetLayerId;
     const layerSelectedTiles = elementSelected?.backgrounds?.find(layer => layer.layerId === layerId)?.selectedTiles ?? elementSelected?.selectedTiles ?? [];
@@ -1594,11 +1772,11 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
       ? Array.from(new Set([...layerSelectedTiles, ...newlySelectedTiles]))
       : newlySelectedTiles;
     setSelectedTiles(newSelectedTiles);
-    setSettingUtils(previous => ({ ...previous, selectedAutoTileSlot: null, activeButton: 'tiles', activeSubButton: 'pencil' }));
+    setSettingUtils(previous => ({ ...previous, selectedAutoTileSlot: null, activeButton: 'tiles', activeSubButton: 'pencil', tileFlipHorizontal: false, tileFlipVertical: false }));
 
     // Update elementSelected with selected tiles
     if (elementSelected) {
-      const updatedElement = { ...elementSelected, selectedTiles: newSelectedTiles, backgrounds: elementSelected.backgrounds?.some(layer => layer.layerId === layerId) ? elementSelected.backgrounds.map(layer => layer.layerId === layerId ? { ...layer, selectedTiles: newSelectedTiles } : layer) : [...(elementSelected.backgrounds ?? []), { layerId, selectedTiles: newSelectedTiles }] };
+      const updatedElement = { ...elementSelected, ...(layerId === 0 || syncTileSelection ? { selectedTiles: newSelectedTiles } : {}), backgrounds: elementSelected.backgrounds?.some(layer => layer.layerId === layerId) ? elementSelected.backgrounds.map(layer => layer.layerId === layerId || syncTileSelection ? { ...layer, selectedTiles: newSelectedTiles, ...(syncTileSelection ? { selectedTilesetId: activeTilesetId } : {}) } : layer) : [...(elementSelected.backgrounds ?? []), { layerId, selectedTiles: newSelectedTiles }] };
       setElementSelected(updatedElement);
       setScenes(prevScenes => prevScenes.map(scene => 
         scene.id === updatedElement.id 
@@ -1611,7 +1789,8 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
   const handleTilesetPointerCancel = () => {
     tilesetPanStartRef.current = null;
     setIsPanningTileset(false);
-    setIsSelecting(false);
+    isSelectingRef.current = false;
+    if (tilesetSelectionOverlayRef.current) tilesetSelectionOverlayRef.current.style.display = 'none';
   };
   
   useEffect(() => {
@@ -1630,12 +1809,12 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
     return (
       <Content style={{ padding: token.padding }}>
         <Space direction="vertical" style={{ width: '100%' }} size="middle">
-          <Typography.Text strong>Group movement</Typography.Text>
-          <Typography.Text type="secondary">{selectedScenes.length} scenes selected. The last selected scene ({elementSelected.name}) is active.</Typography.Text>
+          <Typography.Text strong>{t("world.properties.groupMovement")}</Typography.Text>
+          <Typography.Text type="secondary">{t('world.properties.selectedScenesSummary', { count: selectedScenes.length, name: elementSelected.name })}</Typography.Text>
           <Flex justify="center" gap={8}><Button onClick={() => moveSelectedScenes(0, -16)}>↑</Button></Flex>
           <Flex justify="center" gap={8}><Button onClick={() => moveSelectedScenes(-16, 0)}>←</Button><Button onClick={() => moveSelectedScenes(16, 0)}>→</Button></Flex>
           <Flex justify="center" gap={8}><Button onClick={() => moveSelectedScenes(0, 16)}>↓</Button></Flex>
-          <Typography.Text type="secondary">Each command moves the selected scenes 16 px.</Typography.Text>
+          <Typography.Text type="secondary">{t("world.properties.eachCommandMovesTheSelectedScenes16")}</Typography.Text>
         </Space>
       </Content>
     );
@@ -1655,15 +1834,16 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
   }
 
   if (elementSelected._resourceType === 'prefab') {
-    return <PrefabSettingsForm prefab={elementSelected as IPrefabDefinition} availableSprites={availablePlayerSprites} availableTilesets={availableTilesets} />;
+    return <PrefabSettingsForm prefab={elementSelected as IPrefabDefinition} availableSprites={resolvedPlayerSprites} availableTilesets={availableTilesets} />;
   }
 
   if (settingUtils.activeSceneObject) {
     return <SceneObjectSettingsForm
+      key={`${settingUtils.activeSceneObject.sceneId}:${settingUtils.activeSceneObject.type}:${settingUtils.activeSceneObject.id}`}
       sceneId={settingUtils.activeSceneObject.sceneId}
       type={settingUtils.activeSceneObject.type}
       objectId={settingUtils.activeSceneObject.id}
-      availableSprites={availablePlayerSprites}
+      availableSprites={resolvedPlayerSprites}
       availableTilesets={availableTilesets}
     />;
   }
@@ -1701,7 +1881,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
               size="small"
               animated={false}
               activeKey={String(settingUtils.tileEditLayerId ?? elementSelected.backgrounds?.[0]?.layerId ?? 0)}
-              items={[...editableLayerIds.map(layerId => ({ key: String(layerId), label: `Layer ${layerId}`, disabled: isSingleLayerScene })), { key: String(EVENTS_LAYER_ID), label: attentionLabel('Events', eventsLayerAttentionCount) }]}
+              items={[...editableLayerIds.map(layerId => ({ key: String(layerId), label: attentionLabel(t('dialogue.events.layer2', { value0: String(layerId) }), sceneColorBudget?.layers.some(layer => layer.layerId === layerId && layer.cumulative > 255 && layer.added > 0) ? 1 : 0), disabled: isSingleLayerScene })), { key: String(EVENTS_LAYER_ID), label: attentionLabel(t('world.properties.eventsTab'), eventsLayerAttentionCount) }]}
               onChange={layerId => setSettingUtils(previous => ({
                 ...previous,
                 tileEditLayerId: Number(layerId),
@@ -1710,23 +1890,13 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
                   : {}),
               }))}
             />
-            {isEventsLayer ? (
-              <Alert
-                type="info"
-                showIcon
-                message="Events layer"
-                description="Use this layer to create, select, or erase scene events. Erase removes collisions, actors, triggers, and spawn points here; it does not change tiles."
-              />
-            ) : <>
-            <Typography.Title level={5}>Tileset</Typography.Title>
             <Content style={{ width: '100%', height: '100%' }}>
               <Space direction="vertical" >
                 <Space>
-                  <span>{t('tiles.selectedCount', { count: selectedTiles.length })}</span>
-                  <span>Map size: {mapWidth * TILE_SIZE} x {mapHeight * TILE_SIZE} px</span>
+                  <span>{t("world.properties.mapSize")} {mapWidth * TILE_SIZE} x {mapHeight * TILE_SIZE} px</span>
                 </Space>
                 <Space direction="vertical" size="small">
-                  <span><strong>Map Size (in tiles):</strong></span>
+                  <span><strong>{t("world.properties.mapSizeInTiles")}</strong></span>
                   <Space>
                     <div>
                       <InputNumber
@@ -1750,14 +1920,26 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
                         parser={(value) => parseInt(value?.replace(' tiles', '') || '20')}
                       />
                     </div>
-                    <Checkbox checked={tilesetViewById[activeTilesetId]?.showGrid ?? true} onChange={event => updateTilesetViewForId(activeTilesetId, { showGrid: event.target.checked })}>{t('tiles.grid')}</Checkbox>
                   </Space>
                   <span style={{ fontSize: '12px', color: '#666' }}>
-                    Minimum: 240x160px (30x20 tiles) | Maximum: 1024x1024px (128x128 tiles)
+
+                    {t("world.properties.minimum240x160px30x20TilesMaximum1024x1024px128x128")}
                   </span>
                 </Space>
               </Space>
             </Content>
+            {isEventsLayer ? (
+              <>
+              <Alert
+                type="info"
+                showIcon
+                message={t('world.properties.eventsLayer')}
+                description={t("world.properties.useThisLayerToCreateSelectOr")}
+              />{usesIndexedBackgrounds && <SceneColorWarning sceneId={elementSelected.id} />}</>
+            ) : <>
+            <Divider style={{ margin: '8px 0' }} />
+            <Typography.Title level={5} style={{ margin: 0 }}>{t("actor.sprite.tileset")}</Typography.Title>
+            <span>{t('tiles.selectedCount', { count: selectedTiles.length })}</span>
             <div style={{ position: 'relative', width: '100%' }}>
               <Segmented
                 block
@@ -1778,7 +1960,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
                 />
               </Tooltip>}
             </div>
-            <Content ref={tilesetViewportRef} style={{
+            <Content ref={bindTilesetViewport} style={{
               width: '100%', 
               height: 280,
               minHeight: 280,
@@ -1799,13 +1981,13 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
                   onPointerUp={handleTilesetPointerUp}
                   onPointerCancel={handleTilesetPointerCancel}
                   onContextMenu={event => event.preventDefault()}
-                  title="Segure o botão do meio e arraste para mover a visualização"
+                  title={t("world.properties.holdTheMiddleMouseButtonAndDrag")}
                   style={{ cursor: isPanningTileset ? 'grabbing' : 'crosshair', display: 'block', imageRendering: 'pixelated', touchAction: 'none', width: `${tilesetCanvasWidth * tilesetZoom / 100}px`, height: `${tilesetCanvasHeight * tilesetZoom / 100}px` }}
                 /> : <div
                   role="img"
-                  aria-label="No Data"
+                  aria-label={t("world.properties.noData")}
                   style={{ minHeight: 160, minWidth: 240, display: 'grid', placeItems: 'center', color: '#999', fontSize: 16, userSelect: 'none' }}
-                ><img src={imgPlaceholder} alt="No Data" style={{ width: 96, height: 96, objectFit: 'contain', opacity: .7 }} /></div>}
+                ><img src={imgPlaceholder} alt={t("world.properties.noData")} style={{ width: 96, height: 96, objectFit: 'contain', opacity: .7 }} /></div>}
               {tileset.columns > 0 && tileset.rows > 0 && (
                 <svg
                   aria-hidden="true"
@@ -1820,11 +2002,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
                     const y = (index + 1) * tilesetCellSize;
                     return <line key={`h-${y}`} x1={0} y1={y} x2={tilesetCanvasWidth} y2={y} stroke={token.colorBgContainer} strokeWidth={1} vectorEffect="non-scaling-stroke" />;
                   })}
-                  {selectedTileIndexes.map(tileIndex => {
-                    const col = tileIndex % tileset.columns;
-                    const row = Math.floor(tileIndex / tileset.columns);
-                    return <rect key={`selected-${tileIndex}`} x={col * TILE_SIZE} y={row * TILE_SIZE} width={TILE_SIZE} height={TILE_SIZE} fill={token.colorPrimary} fillOpacity={0.2} />;
-                  })}
+                  <path d={selectedTilesPath} fill={token.colorPrimary} fillOpacity={0.2} />
                   {selectedTileBounds && <rect
                     x={selectedTileBounds.minCol * TILE_SIZE}
                     y={selectedTileBounds.minRow * TILE_SIZE}
@@ -1838,22 +2016,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
                 </svg>
               )}
               {/* Selection overlay */}
-              {isSelecting && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    // Selection coordinates refer to the configured tile groups.
-                    left: Math.min(selectionStart.x, selectionEnd.x) * tilesetCellSize * tilesetZoom / 100,
-                    top: Math.min(selectionStart.y, selectionEnd.y) * tilesetCellSize * tilesetZoom / 100,
-                    width: (Math.abs(selectionEnd.x - selectionStart.x) * tilesetCellSize + Math.min(tilesetCellSize, (tileset.columns - Math.max(selectionStart.x, selectionEnd.x) * tilesPerCell) * TILE_SIZE)) * tilesetZoom / 100,
-                    height: (Math.abs(selectionEnd.y - selectionStart.y) * tilesetCellSize + Math.min(tilesetCellSize, (tileset.rows - Math.max(selectionStart.y, selectionEnd.y) * tilesPerCell) * TILE_SIZE)) * tilesetZoom / 100,
-                    backgroundColor: `color-mix(in srgb, ${token.colorPrimary} 12%, transparent)`,
-                    border: `1px solid ${token.colorPrimary}`,
-                    boxSizing: 'border-box',
-                    pointerEvents: 'none'
-                  }}
-                />
-              )}
+              <div ref={tilesetSelectionOverlayRef} style={{ display: 'none', position: 'absolute', backgroundColor: `color-mix(in srgb, ${token.colorPrimary} 12%, transparent)`, border: `1px solid ${token.colorPrimary}`, boxSizing: 'border-box', pointerEvents: 'none' }} />
               </> : <TilesetAutoTileView
                 slots={autoTileSlots}
                 autoTiles={availableAutoTiles.map((asset: any) => ({ id: asset.id, name: asset.name }))}
@@ -1885,14 +2048,27 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
                 options={[8, 16, 32].map(size => ({ value: size, label: `${size}×${size}` }))}
                 onChange={value => handleTilesetCellSizeChange(value as 8 | 16 | 32)}
               />
+              <Checkbox checked={activeTilesetView.showGrid ?? true} onChange={event => updateTilesetView({ showGrid: event.target.checked })}>{t('tiles.grid')}</Checkbox>
+              <Checkbox checked={syncTileSelection} onChange={event => {
+                const enabled = event.target.checked;
+                setUserSettings(previous => ({ ...previous, _saved: false, syncTileSelectionAcrossLayers: enabled }));
+                if (!enabled || !elementSelected) return;
+                const selected = activeTilesetLayer?.selectedTiles ?? elementSelected.selectedTiles ?? selectedTiles;
+                const backgrounds = (elementSelected.backgrounds ?? []).map(layer => ({ ...layer, selectedTilesetId: activeTilesetId || layer.selectedTilesetId, selectedTiles: selected }));
+                const updated = { ...elementSelected, selectedTilesetId: activeTilesetId || elementSelected.selectedTilesetId, selectedTiles: selected, backgrounds, _saved: false };
+                setSelectedTiles(selected);
+                setElementSelected(updated);
+                setScenes(previous => previous.map(scene => scene.id === updated.id ? updated : scene));
+              }}>{t('tiles.syncSelection')}</Checkbox>
             </Space>
             {usedTilesetIds.length > 0 && <Flex gap={6} wrap="wrap" aria-label={t('tiles.tilesetsUsed')}>
               {usedTilesetIds.map((tilesetId, index) => {
                 const color = getEventDepthColor(index);
+                const missing = !availableTilesets.some(tileset => tileset.id === tilesetId);
                 return <Tag
                 key={tilesetId}
                 style={{ backgroundColor: `color-mix(in srgb, ${color} 22%, ${token.colorBgContainer})`, borderColor: color, color: token.colorText }}
-                closable
+                closable={!missing}
                 onClick={event => {
                   if ((event.target as HTMLElement).closest('.ant-tag-close-icon')) return;
                   handleTilesetChange(tilesetId);
@@ -1900,7 +2076,15 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
                 onClose={event => { event.preventDefault(); event.stopPropagation(); handleRemoveLayerTileset(tilesetId); }}
                 onMouseEnter={() => setSettingUtils(previous => ({ ...previous, tileSourceHover: { sceneId: elementSelected.id, layerId: editingTilesetLayerId, tilesetId, color } }))}
                 onMouseLeave={() => setSettingUtils(previous => previous.tileSourceHover?.tilesetId === tilesetId ? { ...previous, tileSourceHover: null } : previous)}
-              >{availableTilesets.find(tileset => tileset.id === tilesetId)?.name ?? tilesetId}</Tag>;
+              >{availableTilesets.find(tileset => tileset.id === tilesetId)?.name ?? tilesetId}
+                {missing && <span onClick={event => event.stopPropagation()}>
+                  <Dropdown trigger={['click']} menu={{ items: availableTilesets.filter(asset => isUuid(asset.id)).map(asset => ({ key: asset.id, label: asset.name })), onClick: ({ key, domEvent }) => { domEvent.stopPropagation(); handleRelinkTileset(tilesetId, key); } }}>
+                    <Tooltip title={t('tiles.relinkMissing')} color={token.colorBorder}>
+                      <Button type="text" size="small" aria-label={t('tiles.relinkMissing')} icon={<LinkOutlined />} style={{ height: 20, width: 24, minWidth: 24, padding: 0, marginInlineStart: 4 }} />
+                    </Tooltip>
+                  </Dropdown>
+                </span>}
+              </Tag>;
               })}
             </Flex>}
             <Select
@@ -1910,8 +2094,12 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
               style={{ width: '100%' }}
               options={tilesets.map(ts => ({ label: ts.name, value: ts.id }))}
             />
+            <Divider style={{ margin: '8px 0' }} />
+            <Typography.Title level={5} style={{ margin: 0 }}>{t("world.properties.colorize")}</Typography.Title>
             <Select
-              placeholder="Palette for tile painting"
+              aria-label={t('scene.colorize.palette')}
+              placeholder={t('scene.colorize.palette')}
+              style={{ width: '100%' }}
               value={(() => {
                 const id = elementSelected.backgrounds?.find(layer => layer.layerId === (settingUtils.tileEditLayerId ?? elementSelected.backgrounds?.[0]?.layerId ?? 0))?.paintPaletteId;
                 const slotId = id?.startsWith('__slot__:') ? id : selectablePaletteSlots.find(palette => settings?.colorPaletteIds?.[Number(palette.id.slice(9))] === id)?.id;
@@ -1926,45 +2114,19 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
                 setElementSelected(updated);
                 setScenes(previous => previous.map(scene => scene.id === updated.id ? updated : scene));
               }}
-              options={[{ value: '__default__', label: 'Default (Settings)' }, ...selectablePaletteSlots.map(palette => ({ value: palette.id, label: palette.name }))]}
+              options={[{ value: '__default__', label: t("world.properties.defaultSettings") }, ...selectablePaletteSlots.map(palette => ({ value: palette.id, label: palette.name }))]}
             />
-            <Space direction="vertical" size={4} style={{ width: '100%' }}>
-              <Typography.Text type="secondary">Scene Colorize palette slots ({colorizeUsedSlots}/16)</Typography.Text>
-              <Flex gap={6} wrap="wrap" aria-label="Colorize palette slots">
-                {Array.from({ length: 16 }, (_, index) => {
-                  const isOriginalReservation = index < originalColorizeSlots;
-                  const paletteId = isOriginalReservation ? undefined : colorizePaletteIds[index - originalColorizeSlots];
-                  const palette = paletteOptions.find(item => item.id === paletteId);
-                  return <Tooltip key={String(paletteId ?? `reserved-${index}`)} title={isOriginalReservation ? 'Reserved by original layer colors' : (palette?.name ?? 'Empty slot')} placement="left">
-                    <span aria-label={palette ? `Colorize slot ${index + 1}: ${palette.name}` : isOriginalReservation ? `Colorize slot ${index + 1}: reserved by original colors` : `Empty colorize slot ${index + 1}`} style={{ width: 26, height: 26, border: '1px solid #777', borderRadius: 2, display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gridTemplateRows: 'repeat(4, 1fr)', overflow: 'hidden', opacity: palette || isOriginalReservation ? 1 : .35, background: palette ? undefined : '#222' }}>
-                      {palette?.colors?.slice(0, 16).map((color, colorIndex) => <i key={colorIndex} style={{ background: color }} />) ?? (isOriginalReservation && Array.from({ length: 16 }, (_, colorIndex) => <i key={colorIndex} style={{ background: colorIndex % 2 ? '#555' : '#333' }} />))}
-                    </span>
-                  </Tooltip>;
-                })}
-              </Flex>
-            </Space>
-            <Select
-              placeholder="Select Render Mode"
-              value={isSingleLayerScene ? 'direct_bitmap' : 'regular_tilemap'}
-              onChange={handleRenderModeChange}
-              disabled
-              style={{ width: '100%' }}
-              options={isSingleLayerScene
-                ? [{ label: 'Direct Bitmap BG', value: 'direct_bitmap' }]
-                : [{ label: 'Native Tile Map (Regular BG)', value: 'regular_tilemap' }]}
-            >
-              
-            </Select>
+            {usesIndexedBackgrounds && <SceneColorizeUsage sceneId={elementSelected.id} palettes={paletteOptions.filter(palette => colorizePaletteIds.includes(palette.id))} />}
             </>}
           </Space>
         ) : (
           // Game World Mode - Basic scene properties + Tiles Editor button
           <Content>
             <Space direction="vertical" style={{ width: '100%', padding: 10 }}>
-              <Typography.Text>Scene type</Typography.Text>
+              <Typography.Text>{t("controls.sceneType")}</Typography.Text>
               <Select
-                title="Select scene type"
-                placeholder="Select scene type"
+                title={t("world.properties.selectSceneType")}
+                placeholder={t("world.properties.selectSceneType")}
                 value={elementSelected.sceneType || sceneTypes[0].value}
                 onChange={handleSceneTypeChange}
                 style={{ width: '100%' }}
@@ -1984,12 +2146,13 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
                 </>
               )}
               */}
-              <Typography.Text>Camera View</Typography.Text>
+              <Typography.Text>{t("world.properties.cameraView")}</Typography.Text>
               <Checkbox 
                 defaultChecked={elementSelected.showCamera} 
                 onChange={check => handleChangeCameraView(check.target.checked)}
               >
-                Show Camera on View
+
+                {t("world.properties.showCameraOnView")}
               </Checkbox>
               <Flex gap={8} style={{ width: '100%' }}>
                 <InputNumber
@@ -2008,7 +2171,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
                 />
               </Flex>
               <Divider style={{ margin: `${token.margin}px 0` }} />
-              <Typography.Text>Backgrounds</Typography.Text>
+              <Typography.Text>{t("world.properties.backgrounds")}</Typography.Text>
               <Tabs 
                 className="gba-background-tabs"
                 activeKey={activeLayerKey}
@@ -2033,7 +2196,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
                   }));
                   return {
                   key: String(key),
-                  label: attentionLabel(`Layer ${key}`, hasAssetReferenceWarning(layer, 'backgroundId') ? 1 : 0),
+                  label: attentionLabel(t('dialogue.events.layer2', { value0: String(key) }), (hasAssetReferenceWarning(layer, 'backgroundId') ? 1 : 0) + (sceneColorBudget?.layers.some(item => item.layerId === layerId && item.cumulative > 255 && item.added > 0) ? 1 : 0)),
                   children: (
                     <Space direction="vertical" style={{ width: '100%' }}>
                       <BackgroundSelector
@@ -2074,26 +2237,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
               />
               <Divider variant="solid" style={{ margin: `${token.margin}px 0` }} />
 
-              { (elementSelected.sceneType !== ETypeScene.LOGO || hasAssetReferenceWarning(settings, 'playerSpriteId')) && (
-                <Content>
-                <Typography.Text>Player Sprite Sheet</Typography.Text>
-                <WarningField warning={hasAssetReferenceWarning(settings, 'playerSpriteId')} message={t('events.missingReference')}>
-                <Select
-                  title="Select player sprite sheet"
-                  placeholder="Select player sprite"
-                  allowClear
-                  status={hasAssetReferenceWarning(settings, 'playerSpriteId') ? 'warning' : undefined}
-                  value={settings?.playerSpriteId ?? undefined}
-                  options={availablePlayerSprites.map(sprite => ({
-                    value: sprite.id,
-                    label: <PlayerSpriteOption name={sprite.id} path={sprite.path} />,
-                  }))}
-                  onChange={(value) => setSettings(prev => ({ ...prev, playerSpriteId: value ?? null, _saved: false }))}
-                  style={{ width: '100%' }}
-                />
-                </WarningField>
-                </Content>
-              )}
+              <PlayerSpriteSheetField scene={elementSelected} />
               
             </Space>
 
@@ -2113,7 +2257,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
                 [
                   {
                     key: '1',
-                    label: attentionLabel(<span style={{ paddingLeft: 8 }}>On Init</span>, countEventAttention(getSceneScripts ?? [])),
+                    label: attentionLabel(<span style={{ paddingLeft: 8 }}>{t("events.attentionLocation.init")}</span>, countEventAttention(getSceneScripts ?? [])),
                     children: (
                       <Content>
                         <CollapseEventManager scripts={getSceneScripts} />
@@ -2123,7 +2267,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
                   },
                   {
                     key: '2',
-                    label: attentionLabel('On Player Hit', groupEvents.reduce((total, group) => total + countEventAttention(getPlayerHitScripts(group.key) ?? []), 0)),
+                    label: attentionLabel(t('events.attentionLocation.playerHit'), groupEvents.reduce((total, group) => total + countEventAttention(getPlayerHitScripts(group.key) ?? []), 0)),
                     disabled: true,
                     children: (
                       <Tabs
@@ -2261,7 +2405,7 @@ function MusicEditorRightPanel() {
             <Flex vertical align="center" gap={6} style={{ flex: 1, minWidth: 0 }}>
               <Typography.Text>{t('music.inspector.tempo')}</Typography.Text>
               <Flex align="center" justify="center" style={{ height: 80 }}><MusicDial label={t('music.inspector.tempo')} min={32} max={255} step={1} value={tempoDraft} valueText={`${tempoDraft} BPM`} disabled={!editorInfo.capabilities.tempo} onChange={setTempoDraft} onChangeComplete={value => window.dispatchEvent(new CustomEvent('gba-studio:music-editor-set-tempo', { detail: { value } }))} /></Flex>
-              <Typography.Text type="secondary">{tempoDraft} BPM</Typography.Text>
+              <Typography.Text type="secondary">{tempoDraft}  {t("world.properties.bpm")}</Typography.Text>
             </Flex>
             <Flex vertical align="center" gap={6} style={{ flex: 1, minWidth: 0 }}>
               <Typography.Text>{t('music.inspector.ticksPerRow')}</Typography.Text>
@@ -2331,7 +2475,7 @@ function MusicEditorRightPanel() {
               <Typography.Text type="secondary">{noteVolumeDraft}%</Typography.Text>
             </Flex>
             <Flex vertical align="center" gap={8} style={{ flex: 1 }}>
-              <Typography.Text>Pan</Typography.Text>
+              <Typography.Text>{t("events.sound.pan")}</Typography.Text>
               <Tooltip title={noteSelection.panEditable === false ? t('music.inspector.panConflict') : t('music.inspector.panSnap')}>
                 <span><MusicDial panScale label={t('music.inspector.panAria')} min={-1} max={1} step={0.25} value={notePanDraft} disabled={noteSelection.panEditable === false} onChange={value => setNotePanDraft(quantizeTrackerNotePan(value))} onChangeComplete={value => editNote({ pan: quantizeTrackerNotePan(value) })} /></span>
               </Tooltip>
@@ -2345,18 +2489,18 @@ function MusicEditorRightPanel() {
           <label>{t('music.channels.name')}<Input aria-label={t('music.channels.name')} value={channelNameDraft} maxLength={64} placeholder={t('music.channels.defaultName', { number: editorInfo.selectedChannel + 1 })} onChange={event => setChannelNameDraft(event.target.value)} onBlur={() => window.dispatchEvent(new CustomEvent('gba-studio:music-editor-set-channel-settings', { detail: { channel: editorInfo.selectedChannel, name: channelNameDraft } }))} onPressEnter={event => event.currentTarget.blur()} /></label>
           <label>{t('music.channels.allowedType')}<Select aria-label={t('music.channels.allowedType')} value={editorInfo.channelSettings?.[String(editorInfo.selectedChannel)]?.instrumentType ?? 'Any'} options={['Any', 'Duty', 'Wave', 'Noise', 'Other'].map(value => ({ value, label: value === 'Any' ? t('music.channels.anyType') : value === 'Other' ? t('music.instruments.other') : value }))} onChange={instrumentType => window.dispatchEvent(new CustomEvent('gba-studio:music-editor-set-channel-settings', { detail: { channel: editorInfo.selectedChannel, instrumentType } }))} style={{ width: '100%' }} /></label>
         </Space>
-        <Typography.Text type="secondary">CHANNEL {editorInfo.selectedChannel + 1} MIXER</Typography.Text>
+        <Typography.Text type="secondary">{t("world.properties.channel")} {editorInfo.selectedChannel + 1}  {t("world.properties.mixer")}</Typography.Text>
         <Space direction="vertical" style={{ display: 'flex', marginTop: 8 }}>
           <Flex gap={12} align="center" justify="center">
             <Flex vertical align="center" gap={8} style={{ flex: 1 }}>
               <Typography.Text>{t('music.inspector.volume')}</Typography.Text>
-              <Flex align="center" justify="center" style={{ height: 80 }}><MusicDial label="Music channel volume dial" min={0} max={100} step={1} value={Math.round(editorInfo.channelVolume * 100)} valueText={`${Math.round(editorInfo.channelVolume * 100)}%`} onChange={value => window.dispatchEvent(new CustomEvent('gba-studio:music-editor-set-channel', { detail: { kind: 'volume', value: Number(value) / 100 } }))} /></Flex>
+              <Flex align="center" justify="center" style={{ height: 80 }}><MusicDial label={t("world.properties.musicChannelVolumeDial")} min={0} max={100} step={1} value={Math.round(editorInfo.channelVolume * 100)} valueText={`${Math.round(editorInfo.channelVolume * 100)}%`} onChange={value => window.dispatchEvent(new CustomEvent('gba-studio:music-editor-set-channel', { detail: { kind: 'volume', value: Number(value) / 100 } }))} /></Flex>
               <Typography.Text type="secondary">{Math.round(editorInfo.channelVolume * 100)}%</Typography.Text>
             </Flex>
             <Tooltip title={t(editorInfo.channelMuted ? 'music.channels.unmute' : 'music.channels.mute')}><Button type="default" danger={editorInfo.channelMuted} aria-label={t(editorInfo.channelMuted ? 'music.channels.unmute' : 'music.channels.mute')} aria-pressed={editorInfo.channelMuted} icon={editorInfo.channelMuted ? <AudioMutedOutlined /> : <SoundOutlined />} onClick={() => window.dispatchEvent(new CustomEvent('gba-studio:music-editor-set-channel', { detail: { kind: 'toggle-mute' } }))} /></Tooltip>
             <Flex vertical align="center" gap={8} style={{ flex: 1 }}>
-              <Typography.Text>Pan</Typography.Text>
-              <MusicDial panScale step={0.25} label="Music channel pan dial" value={editorInfo.channelPan} valueText={`${editorInfo.channelPan < 0 ? 'L' : editorInfo.channelPan > 0 ? 'R' : 'C'} ${Math.round(Math.abs(editorInfo.channelPan) * 100)}%`} onChange={value => window.dispatchEvent(new CustomEvent('gba-studio:music-editor-set-channel', { detail: { kind: 'pan', value: quantizeTrackerNotePan(value) } }))} />
+              <Typography.Text>{t("events.sound.pan")}</Typography.Text>
+              <MusicDial panScale step={0.25} label={t("world.properties.musicChannelPanDial")} value={editorInfo.channelPan} valueText={`${editorInfo.channelPan < 0 ? 'L' : editorInfo.channelPan > 0 ? 'R' : 'C'} ${Math.round(Math.abs(editorInfo.channelPan) * 100)}%`} onChange={value => window.dispatchEvent(new CustomEvent('gba-studio:music-editor-set-channel', { detail: { kind: 'pan', value: quantizeTrackerNotePan(value) } }))} />
               <Typography.Text type="secondary">{editorInfo.channelPan === 0 ? t('music.inspector.center') : `${editorInfo.channelPan < 0 ? 'L' : 'R'} ${Math.round(Math.abs(editorInfo.channelPan) * 100)}%`}</Typography.Text>
             </Flex>
           </Flex>
@@ -2373,7 +2517,7 @@ function MusicEditorRightPanel() {
           </Space.Compact>
           <Tabs key={editorInfo.format} size="small" activeKey={instrumentTab} onChange={setInstrumentTab} items={[
             { key: 'settings', label: t('music.instruments.settings'), children: <><Descriptions size="small" column={2}>
-          <Descriptions.Item label="Sample" span={2}>{editorInfo.instrumentSample.name || 'Unnamed sample'}</Descriptions.Item>
+          <Descriptions.Item label={t("music.instruments.sample")} span={2}>{editorInfo.instrumentSample.name || 'Unnamed sample'}</Descriptions.Item>
           <Descriptions.Item>
             <Tooltip title={!editorInfo.instrumentSampleEditable ? t('music.inspector.readOnlyFormat', { format: editorInfo.format }) : editorInfo.format === 'XM' ? t('music.inspector.xmSampleVolumeGbaPreview') : ''}>
               <Flex vertical align="center" gap={6} style={{ width: '100%' }}>
@@ -2438,7 +2582,7 @@ function MusicEditorRightPanel() {
               {editorInfo.capabilities.importWavSample && <Flex gap={6} wrap="wrap">
                 <Button size="small" onClick={() => sampleAudioInputRef.current?.click()}>{t('music.instruments.replaceSampleAudio')}</Button>
                 <Button size="small" icon={<AudioOutlined />} onClick={() => window.dispatchEvent(new CustomEvent('gba-studio:music-editor-action', { detail: { kind: 'record-microphone' } }))}>{t('music.instruments.recordMicrophone')}</Button>
-                <input ref={sampleAudioInputRef} type="file" accept="audio/*,.wav" aria-label="Music sample audio file" hidden onChange={event => {
+                <input ref={sampleAudioInputRef} type="file" accept="audio/*,.wav" aria-label={t("world.properties.musicSampleAudioFile")} hidden onChange={event => {
                   const file = event.currentTarget.files?.[0];
                   event.currentTarget.value = '';
                   if (file) window.dispatchEvent(new CustomEvent('gba-studio:music-editor-action', { detail: { kind: 'import-sample', file, replaceSelected: true } }));
@@ -2456,8 +2600,8 @@ function MusicEditorRightPanel() {
                 </Flex>
               </>}
               <Descriptions size="small" column={1}>
-              <Descriptions.Item label={t('music.instruments.sampleLength')}>{editorInfo.instrumentSample.length} bytes</Descriptions.Item>
-              <Descriptions.Item label={t('music.instruments.sampleFormat')}>{editorInfo.format}{editorInfo.format === 'MOD' ? ' · 8-bit signed PCM' : ''}</Descriptions.Item>
+              <Descriptions.Item label={t('music.instruments.sampleLength')}>{editorInfo.instrumentSample.length}  {t("world.properties.bytes")}</Descriptions.Item>
+              <Descriptions.Item label={t('music.instruments.sampleFormat')}>{editorInfo.format}{editorInfo.format === 'MOD' ? t("world.properties.8BitSignedPcm") : ''}</Descriptions.Item>
               <Descriptions.Item label={t('music.instruments.sampleLoop')}>{editorInfo.instrumentSample.loopEnd > editorInfo.instrumentSample.loopStart ? `${editorInfo.instrumentSample.loopStart}–${editorInfo.instrumentSample.loopEnd}` : t('music.inspector.noEffect')}</Descriptions.Item>
               </Descriptions>
             </Space> },
@@ -2477,7 +2621,7 @@ function MusicEditorRightPanel() {
             /> },
           ]} />
         </Space>}
-        {!editorInfo.instrumentSample && <Typography.Text type="secondary" style={{ display: 'block', marginTop: 6 }}>No sample data available.</Typography.Text>}
+        {!editorInfo.instrumentSample && <Typography.Text type="secondary" style={{ display: 'block', marginTop: 6 }}>{t("world.properties.noSampleDataAvailable")}</Typography.Text>}
         {editorInfo.instrumentSample?.zones.map(zone => <Typography.Text key={zone} type="secondary" style={{ display: 'block', fontSize: 11 }}>{zone}</Typography.Text>)}
       </section>}
     </div> : selectedAsset ? <Space direction="vertical" style={{ width: '100%' }}>

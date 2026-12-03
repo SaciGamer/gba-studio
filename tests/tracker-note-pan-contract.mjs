@@ -12,8 +12,7 @@ assert.match(beatEditor, /<Slider className="gba-music-fader" aria-label=\{t\('m
 assert.match(beatEditor, /marks=\{\{ "-100": "L", "-75": "-75%", "-50": "-50%", "-25": "-25%", 0: "C", 25: "25%", 50: "50%", 75: "75%", 100: "R" \}\}/);
 assert.match(beatEditor, /MusicDial label=\{t\('music\.inspector\.panAria'\)\} min=\{-100\} max=\{100\} step=\{25\} disabled=\{!notePanEditable\} value=\{Math\.round\(selectedPan \* 4\) \* 25\}/);
 assert.match(beatEditor, /onChange=\{value => props\.onNotePanChange\(selectedNote\.row, selectedChannel, quantizeTrackerNotePan\(value \/ 100\)\)\}/);
-assert.match(panel, /ariaLabelForHandle=\{t\('music\.inspector\.panAria'\)\} min=\{-1\} max=\{1\} step=\{0\.25\} value=\{quantizeTrackerNotePan\(noteSelection\.pan\)\}/);
-assert.match(panel, /onChange=\{value => editNote\(\{ pan: quantizeTrackerNotePan\(Number\(value\)\) \}\)\}/);
+assert.match(panel, /<MusicDial panScale label=\{t\('music\.inspector\.panAria'\)\} min=\{-1\} max=\{1\} step=\{0\.25\} value=\{notePanDraft\} disabled=\{noteSelection\.panEditable === false\} onChange=\{value => setNotePanDraft\(quantizeTrackerNotePan\(value\)\)\} onChangeComplete=\{value => editNote\(\{ pan: quantizeTrackerNotePan\(value\) \}\)\} \/>/);
 assert.match(workspace, /pan: number;/);
 assert.match(viewer, /encodeTrackerNotePan\(info\.format, pan\)/);
 assert.match(pan, /format === 'MOD'[\s\S]*effect: 14/);

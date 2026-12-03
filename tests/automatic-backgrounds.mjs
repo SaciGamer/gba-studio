@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { prepareAutomaticBackgrounds, restoreAutomaticBackgrounds, emitAutomaticBackgrounds, configureBackgroundTileUploads } from '../dist/main/utils/builders/automaticBackgrounds.js';
+import { encodeSpriteBmp } from '../dist/main/utils/builders/spriteCanvasPixels.js';
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gba-auto-bg-'));
+try {
+  fs.mkdirSync(path.join(root, 'graphics')); fs.mkdirSync(path.join(root, 'build'));
+  const sceneId = '7ec937cb-096c-4b60-9c45-54d7b2a28a97', backgroundId = 'dc68c232-9bd4-451a-9752-7b85436f6606';
+  const rgba = new Uint8Array(256*256*4);
+  for(let y=0;y<8;y++)for(let x=0;x<8;x++)rgba.set([255,0,0,255],(y*256+x)*4);
+  fs.writeFileSync(path.join(root,'Makefile'),'USERFLAGS := -fno-rtti\r\n');
+  const object=path.join(root,'build/bn_bg_blocks_manager.o');
+  configureBackgroundTileUploads(root,32);fs.writeFileSync(object,'cached');
+  configureBackgroundTileUploads(root,32);assert.ok(fs.existsSync(object),'An unchanged capacity keeps the compiled queue');
+  configureBackgroundTileUploads(root,704);assert.equal(fs.existsSync(object),false,'Changed capacity must rebuild the Butano queue');
+  assert.equal((fs.readFileSync(path.join(root,'Makefile'),'utf8').match(/MAX_OVERWRITE_TILES/g)||[]).length,1);
+  const original = encodeSpriteBmp(rgba,256,256), json = JSON.stringify({type:'regular_bg',bpp_mode:'bpp_8'});
+  const bmpPath = path.join(root,'graphics/room.bmp'), jsonPath=path.join(root,'graphics/room.json');
+  const reset=()=>{fs.writeFileSync(bmpPath,original);fs.writeFileSync(jsonPath,json);}; reset();
+  const resource=jsonContent=>({jsonContent,resourceType:'gbasres',resourceName:'',headerContent:Buffer.alloc(0)});
+  const resources=()=>[resource({_resourceType:'background',id:backgroundId,name:'room',filename:'room.bmp',imageWidth:256,imageHeight:256}),resource({_resourceType:'scene',id:sceneId,name:'Room',sceneType:'Adventure',backgrounds:[{layerId:0,backgroundId}]})];
+  const prepared=prepareAutomaticBackgrounds(resources(),root,[]);
+  assert.equal(prepared.scenes[0].plan.bpp,4);assert.equal(prepared.scenes[0].plan.backgroundBytes,4096);
+  emitAutomaticBackgrounds(prepared,path.join(root,'build'));
+  assert.match(fs.readFileSync(path.join(root,'src',`auto_bg_${sceneId.replaceAll('-', '_')}_items.cpp`),'utf8'),/BPP_4/);
+  assert.match(fs.readFileSync(path.join(root,'build/bn_regular_bg_items_room.h'),'utf8'),/extern const regular_bg_item room/);
+  const header = path.join(root, 'build/bn_regular_bg_items_room.h');
+  const headerTime = fs.statSync(header).mtimeMs, placeholderTime = fs.statSync(bmpPath).mtimeMs;
+  const graphicsObject = path.join(root, 'build/room_bn_gfx.o'); fs.writeFileSync(graphicsObject, 'existing object');
+  restoreAutomaticBackgrounds(root);assert.deepEqual(fs.readFileSync(bmpPath),original);assert.equal(fs.readFileSync(jsonPath,'utf8'),json);
+  emitAutomaticBackgrounds(prepareAutomaticBackgrounds(resources(),root,[]),path.join(root,'build'));
+  assert.equal(fs.statSync(header).mtimeMs, headerTime, 'Unchanged packed headers must not force native recompilation');
+  assert.equal(fs.statSync(bmpPath).mtimeMs, placeholderTime, 'Restoring packing inputs must not invalidate unchanged Grit inputs');
+  assert.ok(fs.existsSync(graphicsObject), 'Unchanged automatic graphics must retain their object');
+  restoreAutomaticBackgrounds(root);
+  const external=resources();external.push(resource({_resourceType:'scripts',scripts:[{id:'ef2b23b2-2e13-481b-8d0c-bc9d83730e62',events:[{id:'c3b252ed-225b-4a72-969b-d6e4efed09bd',version:1,command:'EVENT_CHANGE_LAYER',args:{backgroundId}}]}]}));
+  const shared=prepareAutomaticBackgrounds(external,root,[]);assert.match(shared.scenes[0].names[0],/^autobg_/,'An asset referenced by another script needs a scene-owned representation');
+  assert.deepEqual(fs.readFileSync(bmpPath),original,'Shared source remains available with its original palette contract');restoreAutomaticBackgrounds(root);
+  const write=fs.writeFileSync;
+  try {
+    fs.writeFileSync=(file,...args)=>{if(file===bmpPath)throw new Error('Injected interruption');return write(file,...args);};
+    assert.throws(()=>prepareAutomaticBackgrounds(resources(),root,[]),/Injected interruption/);
+  } finally {fs.writeFileSync=write;}
+  assert.ok(fs.existsSync(path.join(root,'.automatic-background-inputs.json')),'Recovery data must precede placeholder writes');
+  restoreAutomaticBackgrounds(root);assert.deepEqual(fs.readFileSync(bmpPath),original);
+  const replacing=resources();replacing[1].jsonContent.script=[{id:'a8659c6a-ed97-4de7-8b0e-b2495d8c8081',version:1,command:'EVENT_CHANGE_LAYER',args:{layerId:0,backgroundId}}];
+  assert.equal(prepareAutomaticBackgrounds(replacing,root,[]).scenes.length,0,'Whole-background replacement retains the established palette contract');
+  assert.deepEqual(fs.readFileSync(bmpPath),original);
+  console.log('Automatic BG preparation passed: real indexed pixels, native 4bpp headers, build-only inputs, interruption recovery and replacement compatibility.');
+} finally {assert.equal(path.dirname(path.resolve(root)),path.resolve(os.tmpdir()));assert.ok(path.basename(root).startsWith('gba-auto-bg-'));fs.rmSync(root,{recursive:true,force:true});}

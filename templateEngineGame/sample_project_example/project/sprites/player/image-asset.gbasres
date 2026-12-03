@@ -1,0 +1,15 @@
+{
+  "id": "00629d16-f1d7-47a4-8006-d28702e02d0e",
+  "_resourceType": "image-asset",
+  "folder": "sprites",
+  "filename": "player.bmp",
+  "sourceFilename": "player.bmp",
+  "aliases": [
+    "player.bmp",
+    "player"
+  ],
+  "fingerprint": "692045a8963799f4468fa74ec1c2e0f8e8934e33bfc3bfa5a4ecdcdd1855230c",
+  "sourceSize": 5174,
+  "sourceModifiedAt": 1762801208012.4146,
+  "sourceFileId": "1090506678:16044073673306789"
+}

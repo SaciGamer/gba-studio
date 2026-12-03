@@ -1,0 +1,15 @@
+{
+  "id": "6ed06d14-23f9-49aa-856e-406788d5f472",
+  "_resourceType": "image-asset",
+  "folder": "sprites",
+  "filename": "door.bmp",
+  "sourceFilename": "door.bmp",
+  "aliases": [
+    "door.bmp",
+    "door"
+  ],
+  "fingerprint": "0c53fdab9be0d0172657f4ee5cfc63e467793803d682259db99b9f9ad0860b76",
+  "sourceSize": 1846,
+  "sourceModifiedAt": 1791558248102.4407,
+  "sourceFileId": "1090506678:75153818781798153"
+}

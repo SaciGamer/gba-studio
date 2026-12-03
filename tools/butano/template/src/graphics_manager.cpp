@@ -1,3 +1,6 @@
+#include "actor_copy.h"
+#include "sprite_animation_timing.h"
+#include "bn_affine_mat_attributes.h"
 #include "bn_sprite_affine_mat_ptr.h"
 #include "bn_math.h"
 /**
@@ -17,9 +20,19 @@
 #include "bn_bg_palette_item.h"
 #include "bn_bg_palette_ptr.h"
 #include "bn_sprite_palette_ptr.h"
+#include "bn_sprite_palette_item.h"
+#include "bn_sprite_tiles_ptr.h"
 #include "bn_array.h"
 
 #include "graphics_manager.h"
+#if GBA_STUDIO_FEATURE_TRANSITION_MASK
+#include "event_fade.h"
+#endif
+#if GBA_STUDIO_FEATURE_HBE
+#include "hbe_manager.h"
+#endif
+#include "execution_pause.h"
+#include "graphics_registry.h"
 #include "gba_studio_features.h"
 #if GBA_STUDIO_FEATURE_BACKGROUND_ANIMATION
 #include "background_animation_clock.h"
@@ -27,8 +40,15 @@
 #endif
 #if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
 #include "actor_visual_colors.h"
-#include "bn_blending.h"
+#if __has_include("generated_composed_scale_assets.h")
+#include "generated_composed_scale_assets.h"
+#include "bn_core.h"
+#include "bn_memory.h"
+#include "bn_sprite_shape_size.h"
 #endif
+#endif
+#include "bn_blending.h"
+#include "bn_backdrop.h"
 #if GBA_STUDIO_FEATURE_MOTION
 #include "actor_motion_manager.h"
 #endif
@@ -99,13 +119,12 @@ namespace
         int color = 0;
         bool active = false;
     };
-    struct SpriteEffectState { SpriteEffectTween channels[3]; };
+    struct SpriteEffectState { SpriteEffectTween channels[4]; };
     // Actor indices move together with their effect state. The last slot is
     // reserved for the player, independently of the current actor count.
     BN_DATA_EWRAM_BSS SpriteEffectState sprite_effect_states[GBA_STUDIO_MAX_ACTORS + 1];
     void apply_sprite_effect(bn::sprite_ptr& sprite, int operation, int value, int color) {
         if(operation == 0) sprite.set_rotation_angle_safe(bn::fixed(value));
-        else if(operation == 1) sprite.set_scale(bn::fixed(value) / 100);
         else {
             bn::sprite_palette_ptr palette(sprite.palette());
             palette.set_fade(bn::color(((color >> 16) & 255) * 31 / 255,
@@ -121,49 +140,6 @@ namespace
     bool actor_opacity_control = false;
     int actor_opacity_percent = 100;
 #endif
-}
-
-bn::optional<bn::regular_bg_item> get_bg_item_from_name(const bn::string<64>& name)
-{
-    BN_LOG("..: get_bg_item_from_name, name: ", name.data(), " :..");
-
-    {{BACKGROUND_CONDITIONALS_FROM_NAME}}
-    /* Example if
-    if(name == bn::string<64>("castle_novo"))
-        return bn::regular_bg_items::castle_novo;
-    */
-    return bn::nullopt;
-}
-
-#if GBA_STUDIO_FEATURE_BACKGROUND_TRANSFORM
-bn::optional<bn::affine_bg_item> get_affine_bg_item_from_name(const bn::string<64>& name)
-{
-    (void) name;
-    {{AFFINE_BACKGROUND_CONDITIONALS_FROM_NAME}}
-    return bn::nullopt;
-}
-#endif
-
-bn::optional<bn::direct_bitmap_item> get_bitmap_bg_item_from_name(const bn::string<64>& name)
-{
-    BN_LOG("..: get_bitmap_bg_item_from_name, name: ", name.data(), " :..");
-
-    {{BITMAP_BACKGROUND_CONDITIONALS_FROM_NAME}}
-    /* Exemplo:
-    if(name == bn::string<64>("logo_bg"))
-        return bn::direct_bitmap_items::logo_bg;
-    */
-
-    return bn::nullopt;
-}
-
-bn::optional<bn::sprite_item> get_sprite_item_from_name(const bn::string<64>& name)
-{
-    (void) name;
-    (void) name;
-    (void) name;
-    {{SPRITE_CONDITIONALS_FROM_NAME}}
-    return bn::nullopt;
 }
 
 // ----------------- ImplementaÃƒÆ’Ã‚Â§ÃƒÆ’Ã‚Â£o da classe -----------------
@@ -190,15 +166,17 @@ void GraphicsManager::set_sprite_group_position(int root_slot, int world_x, int 
     const int columns = bn::max(1, resource.composite_columns);
     const int rows = bn::max(1, resource.composite_rows);
     const int parts_count = columns * rows;
-    const int root_x = world_x - camera_x - 120 + resource.frame_width / 2 - resource.canvas_origin_x;
-    const int root_y = world_y - camera_y - 80 + resource.frame_height / 2 - resource.canvas_origin_y;
+    const int root_x = world_x - camera_x - 120;
+    const int root_y = world_y - camera_y - 80;
     for(int part = 0; part < parts_count && root_slot + part < sprite_count; ++part)
     {
         const int slot = root_slot + part;
         if(!sprites[slot]) continue;
-        const int column = part % columns;
-        const int row = part / columns;
-        sprites[slot]->set_position(root_x + column * resource.frame_width, root_y + row * resource.frame_height);
+        const int column = sprite_flip_states[root_slot].effective_x() ? columns - 1 - part % columns : part % columns;
+        const int row = sprite_flip_states[root_slot].effective_y() ? rows - 1 - part / columns : part / columns;
+        const int part_x = column * resource.frame_width + resource.frame_width / 2 - resource.canvas_origin_x;
+        const int part_y = row * resource.frame_height + resource.frame_height / 2 - resource.canvas_origin_y;
+        sprites[slot]->set_position(root_x + part_x, root_y + part_y);
     }
 }
 
@@ -231,15 +209,16 @@ void GraphicsManager::spawn_player(const Scenes& scene, int tile_x, int tile_y, 
 {
     BN_LOG("Player init: begin");
     const Settings* settings = get_settings();
-    if(!settings || !settings->player_sprite_id || settings->player_sprite_id[0] == '\0')
+    const char* initial_sprite_id = scene.player_sprite_id && scene.player_sprite_id[0] ? scene.player_sprite_id : settings ? settings->player_sprite_id : nullptr;
+    if(!initial_sprite_id || !initial_sprite_id[0])
     {
         return;
     }
 
-    const Sprites* player = get_sprite_by_id(bn::string<64>(settings->player_sprite_id));
+    const Sprites* player = get_sprite_by_id(bn::string<64>(initial_sprite_id));
     if(!player)
     {
-        BN_LOG("Player sprite resource not found: ", settings->player_sprite_id);
+        BN_LOG("Player sprite resource not found: ", initial_sprite_id);
         return;
     }
 
@@ -271,6 +250,7 @@ void GraphicsManager::spawn_player(const Scenes& scene, int tile_x, int tile_y, 
     const int x = player_world_x - camera_x - SCREEN_CENTER_X + (player->frame_width / 2) - player->canvas_origin_x;
     const int y = player_world_y - camera_y - SCREEN_CENTER_Y + (player->frame_height / 2) - player->canvas_origin_y;
     player_direction = direction ? direction : "right";
+    player_diagonal_direction = nullptr;
     BN_LOG("Player init: create sprite at frame dimensions ", player->frame_width, "x", player->frame_height);
     const auto player_sprite = create_sprite(*player, item.value(), x, y, player_direction.data());
     if(!player_sprite.has_value())
@@ -289,15 +269,31 @@ void GraphicsManager::set_player_animation(bool moving, const char* requested_ty
     if(player_slot < 0 || player_slot >= sprite_count || !sprites[player_slot].has_value()) return;
     const Sprites* player = sprite_resources[player_slot];
     if(!player || !player->animations) return;
+    // Cursor clips are selected by script, independent of player movement.
+    if(const auto* active = sprite_animations[player_slot]) {
+        if(actor_motion::same_text(active->animation_type, "static") ||
+           actor_motion::same_text(active->animation_type, "hover")) return;
+    }
     const int graphics_count = sprite_tiles_items[player_slot].has_value()
         ? sprite_tiles_items[player_slot]->graphics_count() : 0;
 
     const char* family = moving ? "moving-" : "idle-";
     bn::string<32> directional_id(family);
     directional_id += player_direction;
+    bn::string<32> diagonal_id(family);
+    if(player_diagonal_direction) diagonal_id += player_diagonal_direction;
+    bn::string<32> mirrored_diagonal_id(family);
+    if(player_diagonal_direction) mirrored_diagonal_id += player_diagonal_direction[0] == 'u' ? "up-right" : "down-right";
+    const bool diagonal_left = player_diagonal_direction && player_direction == "left";
+    int selected_priority = -1;
     const SpriteAnimationDefinition* selected = nullptr;
     const SpriteAnimationDefinition* fallback = nullptr;
-    for(int index = 0; index < player->animations_count; ++index)
+    const actor_animation::LookupKey lookup_key{player, player->animations, nullptr, sprite_main_states[player_slot], player->animations_count, graphics_count, sprite_group_parts(player_slot), player_diagonal_direction ? 1 : 0};
+    const char* request = player_diagonal_direction ? diagonal_id.c_str() : directional_id.c_str();
+    const char* type = requested_type ? requested_type : moving ? "movement" : "idle";
+    const auto* cached = player_animation_lookup.find(lookup_key, request, type);
+    if(cached) selected = static_cast<const SpriteAnimationDefinition*>(cached->result);
+    for(int index = 0; !cached && index < player->animations_count; ++index)
     {
         const SpriteAnimationDefinition& animation = player->animations[index];
         if(sprite_main_states[player_slot] && !actor_motion::same_text(animation.state_id ? animation.state_id : "", sprite_main_states[player_slot])) continue;
@@ -305,17 +301,22 @@ void GraphicsManager::set_player_animation(bool moving, const char* requested_ty
         {
             // Reject unrelated clips before walking their immutable frame lists.
             if(!animation_frames_fit_composite(animation, graphics_count, sprite_group_parts(player_slot))) continue;
-            const bn::string<32> animation_id(animation.animation_id ? animation.animation_id : "");
+            const bn::string<32> animation_id(animation.key() ? animation.key() : "");
             if(!fallback) fallback = &animation;
-            if(animation_id == directional_id || animation_id == (moving ? "moving" : "idle"))
+            const int priority = player_diagonal_direction && animation_id == diagonal_id ? 4 :
+                diagonal_left && animation.flip_right_to_create_left_frames && animation_id == mirrored_diagonal_id ? 3 :
+                animation_id == directional_id ? 2 : animation_id == (moving ? "moving" : "idle") ? 1 : -1;
+            if(priority > selected_priority)
             {
                 selected = &animation;
-                if(animation_id == directional_id) break;
+                selected_priority = priority;
+                if(priority == 4) break;
             }
         }
     }
     selected = selected ? selected : fallback;
-    if (!selected && requested_type) { set_player_animation(false); return; }
+    if(!cached) player_animation_lookup.remember(lookup_key, selected, false, request, type);
+    if (!selected && (requested_type || moving)) { set_player_animation(false); return; }
     if (!selected && sprite_animations[player_slot] && sprite_animations[player_slot]->animation_type &&
         bn::string<16>(sprite_animations[player_slot]->animation_type) == "climb") sprite_animations[player_slot] = nullptr;
     if(selected && sprite_animations[player_slot] != selected)
@@ -334,14 +335,13 @@ void GraphicsManager::set_player_animation(bool moving, const char* requested_ty
     }
     if(selected)
     {
-        const int parts_count = sprite_group_parts(player_slot);
-        const bn::string<32> animation_id(selected->animation_id ? selected->animation_id : "");
+        const bn::string<32> animation_id(selected->key() ? selected->key() : "");
         const bool flip = player_direction == "left" &&
             (animation_id == "moving-right" || animation_id == "idle-right" ||
              animation_id == "running" || animation_id == "moving" || animation_id == "idle") &&
             selected->flip_right_to_create_left_frames;
-        for(int part = 0; part < parts_count && player_slot + part < sprite_count; ++part)
-            sprites[player_slot + part]->set_horizontal_flip(flip);
+        const bool diagonal_flip = diagonal_left && animation_id == mirrored_diagonal_id && selected->flip_right_to_create_left_frames;
+        set_sprite_group_animation_flip(player_slot, flip || diagonal_flip);
     }
 }
 
@@ -368,10 +368,45 @@ bool GraphicsManager::player_overlaps_trigger(const ScriptTrigger& trigger, int 
            top < trigger.y + trigger.height && top + bn::max(1, body->collision_height) > trigger.y;
 }
 
+int GraphicsManager::trigger_actor_count() const
+{
+    return actor_residences.size();
+}
+
+TriggerActorBody GraphicsManager::trigger_actor_body(int index) const
+{
+    const auto& residence = actor_residences[index];
+    TriggerActorBody result;
+    result.id = residence.definition->id;
+    if(!residence.enabled) return result;
+    const auto* body = residence.sprite_override;
+    int x = residence.x, y = residence.y;
+#if GBA_STUDIO_FEATURE_ACTORS
+    if(residence.active) {
+        for(int i = 0; i < actor_count; ++i) {
+            if(actor_definitions[i] != residence.definition) continue;
+            x = actor_world_x[i];
+            y = actor_world_y[i];
+            const int slot = actor_slots[i];
+            if(slot >= 0 && slot < sprite_count) body = sprite_resources[slot];
+            break;
+        }
+    }
+#endif
+    if(!body) body = get_sprite_by_id(bn::string<64>(residence.definition->sprite_id));
+    if(body) {
+        result.x = x + body->collision_x;
+        result.y = y + body->collision_y;
+        result.width = bn::max(1, body->collision_width);
+        result.height = bn::max(1, body->collision_height);
+    }
+    return result;
+}
+
 bool GraphicsManager::update_actor_interaction(bool interact_pressed)
 {
 #if GBA_STUDIO_FEATURE_SCRIPTS
-    if(!currentScene || !currentScene->actors) return false;
+    if(ExecutionPause::paused.actors || !currentScene || !currentScene->actors) return false;
     if(interact_pressed && !actor_interaction_script)
     {
         // Interaction uses contact between the authored colliders, with no
@@ -427,7 +462,8 @@ bool GraphicsManager::update_actor_interaction(bool interact_pressed)
 
 void GraphicsManager::update_actor_initialization(bool allow_scene_actors)
 {
-    update_actor_residency();
+    if(ExecutionPause::paused.actors) return;
+    if(!ExecutionPause::paused.world) update_actor_residency();
     (void) allow_scene_actors;
 #if GBA_STUDIO_FEATURE_SCRIPTS
     if(!currentScene || !currentScene->actors) return;
@@ -437,7 +473,6 @@ void GraphicsManager::update_actor_initialization(bool allow_scene_actors)
         if(actor_initialization[index] == 2 || !actor_definitions[index]) continue;
         const SceneActor& actor = *actor_definitions[index];
         if(!actor.keep_running_while_offscreen && !actor_on_screen(actor, actor_world_x[index], actor_world_y[index], index)) continue;
-        if(!allow_scene_actors && !actor.spawn_prefab_id) continue;
         if(actor_initialization[index] == 0) {
             ScriptCommand::instance().restart(currentScene->id, actor.on_init, actor.id);
             ScriptCommand::instance().restart(currentScene->id, actor.on_update, actor.id);
@@ -454,8 +489,9 @@ void GraphicsManager::update_actor_initialization(bool allow_scene_actors)
 #endif
 }
 
-bool GraphicsManager::show_emote(const char* actor_id, const char* emote_id, int distance)
+bool GraphicsManager::show_emote(const char* actor_id, const ShowEmoteEventData& data)
 {
+    const char* emote_id = data.emote_id;
     if(!actor_id || !actor_id[0] || !emote_id || !emote_id[0]) return false;
     const bn::string<64> actor_name(actor_id);
     int world_x = 0;
@@ -481,8 +517,11 @@ bool GraphicsManager::show_emote(const char* actor_id, const char* emote_id, int
     }
     if(!actor_found) return false;
 
-    auto item = get_sprite_item_from_name(bn::string<64>(emote_id));
+    const auto* resource = get_animated_image_sprite(emote_id, false);
+    auto item = get_sprite_item_from_name(bn::string<64>(resource ? resource->graphics_name : emote_id));
     if(!item) return false;
+    const auto shape = item->shape_size();
+    if(data.size && (shape.width() != data.size || shape.height() != data.size)) return false;
     EmoteAnimationState* state = nullptr;
     for(EmoteAnimationState& candidate : emote_animations)
         if(candidate.occupied && candidate.actor_id == actor_name) { state = &candidate; break; }
@@ -490,19 +529,58 @@ bool GraphicsManager::show_emote(const char* actor_id, const char* emote_id, int
         for(EmoteAnimationState& candidate : emote_animations)
             if(!candidate.occupied) { state = &candidate; break; }
     if(!state) return false;
-    if(state->sprite) remove_sprite(state->sprite.value());
-
     const int screen_x = world_x - camera_x - 120;
-    const int screen_y = world_y - camera_y - 80 - std::clamp(distance, 0, 256);
-    auto sprite = create_sprite(item.value(), screen_x, screen_y);
+    const int screen_y = world_y - camera_y - 80 - std::clamp(data.distance, 0, 256);
+    sprite_animation::ImagePlayback playback;
+    playback.reset(resource, data.direction ? data.direction : actor_facing(actor_id));
+    if(data.initial_animation && !playback.command(*data.initial_animation)) return false;
+    if(state->sprite) remove_sprite(state->sprite.value());
+    state->playback = playback;
+    const int frame = state->playback.frame();
+    auto sprite = create_sprite(item.value(), screen_x, screen_y, frame);
     if(!sprite) { *state = EmoteAnimationState(); return false; }
     sprite->set_z_order(-1);
+    sprite->set_horizontal_flip(state->playback.mirrored);
     state->actor_id = actor_name;
     state->sprite = sprite.value();
     state->elapsed_frames = 0;
-    state->distance = std::clamp(distance, 0, 256);
+    state->distance = std::clamp(data.distance, 0, 256);
+    state->duration_frames = std::clamp(data.duration_frames, 1, 3600);
+    state->move = data.move;
+    state->fade_in = data.fade_in;
+    state->fade_out = data.fade_out;
+    state->displayed_frame = frame;
     state->occupied = true;
+    apply_scene_blend();
     return true;
+}
+
+void GraphicsManager::sync_emote_frame(EmoteAnimationState& state)
+{
+    const int frame = state.playback.frame();
+    if(!state.playback.sprite || !state.sprite) return;
+    state.sprite->set_horizontal_flip(state.playback.mirrored);
+    if(state.displayed_frame == frame) return;
+    const auto item = get_sprite_item_from_name(bn::string<64>(state.playback.sprite->graphics_name));
+    if(!item || frame < 0 || frame >= item->tiles_item().graphics_count()) return;
+    const auto tiles = bn::sprite_tiles_ptr::create_optional(item->tiles_item(), frame);
+    if(!tiles) return;
+    state.sprite->set_tiles(*tiles);
+    state.displayed_frame = frame;
+}
+
+bool GraphicsManager::animate_emote(const char* actor_id, const UiImageAnimationEventData& data)
+{
+    if(!actor_id) return false;
+    for(auto& emote : emote_animations) {
+        if(emote.occupied && emote.actor_id == actor_id &&
+           emote.playback.sprite && runtime_name_equal(emote.playback.sprite->image_asset, data.ui_id)) {
+            if(!emote.playback.command(data)) return false;
+            sync_emote_frame(emote);
+            return true;
+        }
+    }
+    return false;
 }
 
 GraphicsManager::ActorResidence* GraphicsManager::actor_residence(const char* id)
@@ -529,6 +607,7 @@ bool GraphicsManager::actor_on_screen(const SceneActor& actor, int x, int y, int
     }
 #endif
     (void) active_index;
+    if(!resource) { const auto* residence = actor_residence(actor.id); if(residence) resource = residence->sprite_override; }
     if(!resource) resource = actor.sprite_id ? get_sprite_by_id(bn::string<64>(actor.sprite_id)) : nullptr;
     if(!resource) return false;
 #if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
@@ -536,6 +615,19 @@ bool GraphicsManager::actor_on_screen(const SceneActor& actor, int x, int y, int
     // conservative radius keeps every rotated/scaled part until it leaves.
     for(int index = active_index >= 0 ? active_index : 0; index < actor_count; ++index) if(actor_definitions[index] == &actor) {
         const int root = actor_slots[index];
+#if __has_include("generated_composed_scale_assets.h")
+        if(root >= 0 && root < sprite_count && sprites[root] && sprite_group_scale_percent[root] &&
+           sprites[root]->rotation_angle() == 0 && sprites[root]->horizontal_shear() == 0 && sprites[root]->vertical_shear() == 0) {
+            const int scale_x = sprite_group_scale_percent[root];
+            const int scale_y = sprite_group_scale_y_percent[root] ? sprite_group_scale_y_percent[root] : scale_x;
+            const int left = x - resource->canvas_origin_x * scale_x / 100;
+            const int top = y - resource->canvas_origin_y * scale_y / 100;
+            const int width = resource->frame_width * bn::max(1, resource->composite_columns) * scale_x / 100;
+            const int height = resource->frame_height * bn::max(1, resource->composite_rows) * scale_y / 100;
+            return left < camera_x + 240 && left + width + 1 > camera_x &&
+                   top < camera_y + 160 && top + height + 1 > camera_y;
+        }
+#endif
         bool affine = false;
         for(int part = 0; root >= 0 && part < sprite_group_parts(root); ++part)
             affine = affine || (sprites[root + part] && sprites[root + part]->affine_mat().has_value());
@@ -615,7 +707,7 @@ bool GraphicsManager::spawn_actor(const char* actor_id, int x, int y, bool from_
     if(!game_save_restoring)
 #endif
     if(!definition->keep_running_while_offscreen && !actor_on_screen(*definition, x, y)) return true;
-    const Sprites* resource = get_sprite_by_id(bn::string<64>(definition->sprite_id));
+    const Sprites* resource = residence->sprite_override ? residence->sprite_override : get_sprite_by_id(bn::string<64>(definition->sprite_id));
     auto item = resource ? get_sprite_item_from_name(bn::string<64>(resource->graphics_name)) : bn::optional<bn::sprite_item>();
     if(!resource || !item.has_value() || actor_count >= GBA_STUDIO_MAX_ACTORS) return false;
     // x/y are the canvas anchor used by the editor. Butano sprites are
@@ -646,6 +738,9 @@ bool GraphicsManager::spawn_actor(const char* actor_id, int x, int y, bool from_
     actor_world_y[actor_count] = y;
     ++actor_count;
     residence->active = true;
+    sprite_flip_states[root_slot].horizontal = residence->flip_horizontal;
+    sprite_flip_states[root_slot].vertical = residence->flip_vertical;
+    apply_sprite_group_flip(root_slot);
     for(int part = 0; part < sprite_group_parts(root_slot); ++part) sprites[root_slot + part]->set_visible(residence->visible);
     ActorManager::instance().set_visible_by_id(bn::string<64>(actor_id), residence->visible);
     const int animation_speed = bn::clamp(definition->animation_speed, 0, 7);
@@ -696,6 +791,18 @@ bool GraphicsManager::script_actor_blocked(const char* actor_id, const Sprites& 
 
 int GraphicsManager::script_actor_minimum_distance(const char* actor_id, const Sprites& body, int x, int y) const
 {
+    const auto allows_actor_collision = [&](const char* id) {
+        if(!id || actor_motion::same_text(id, "__PLAYER__")) return true;
+        for(int index = 0; index < actor_count; ++index)
+            if(actor_motion::same_text(id, actor_ids[index].data()))
+                return !actor_definitions[index] || actor_definitions[index]->collide_actors;
+        if(const ActorResidence* residence = actor_residence(id))
+            return !residence->definition || residence->definition->collide_actors;
+        if(currentScene) for(int index = 0; currentScene->actors && index < currentScene->actors_count; ++index)
+            if(actor_motion::same_text(id, currentScene->actors[index].id)) return currentScene->actors[index].collide_actors;
+        return true;
+    };
+    if(!allows_actor_collision(actor_id)) return 0;
     const auto intersects = [&](int slot, int other_x, int other_y) {
         if(slot < 0 || slot >= sprite_count || !sprites[slot] || !sprites[slot]->visible() || !sprite_resources[slot]) return 0;
         const auto& other = *sprite_resources[slot];
@@ -708,7 +815,8 @@ int GraphicsManager::script_actor_minimum_distance(const char* actor_id, const S
     };
     int distance = !actor_motion::same_text(actor_id, "__PLAYER__") ? intersects(player_slot, player_world_x, player_world_y) : 0;
     for(int index = 0; index < actor_count; ++index)
-        if(!actor_motion::same_text(actor_id, actor_ids[index].data())) distance = std::max(distance, intersects(actor_slots[index], actor_world_x[index], actor_world_y[index]));
+        if(!actor_motion::same_text(actor_id, actor_ids[index].data()) && actor_definitions[index] && actor_definitions[index]->collide_actors)
+            distance = std::max(distance, intersects(actor_slots[index], actor_world_x[index], actor_world_y[index]));
     return distance;
 }
 
@@ -723,6 +831,7 @@ bool GraphicsManager::apply_script_actor_state(const char* actor_id, const actor
         player_vertical_velocity_q8 = state.velocity_q8; player_vertical_remainder_q8 = state.remainder_q8;
         player_grounded = state.grounded; player_climbing = state.climbing;
         player_direction = state.direction == 3 ? "left" : state.direction == 0 ? "up" : state.direction == 2 ? "down" : "right";
+        player_diagonal_direction = nullptr;
     } else {
         for(int i = 0; actor_id && i < actor_count; ++i) if(actor_ids[i] == actor_id) {
             slot = actor_slots[i]; old_x = actor_world_x[i]; old_y = actor_world_y[i];
@@ -749,7 +858,7 @@ bool GraphicsManager::apply_script_actor_state(const char* actor_id, const actor
             if(sprite_main_states[slot] && !actor_motion::same_text(clip.state_id, sprite_main_states[slot])) continue;
             if(!clip.animation_type || bn::string<16>(clip.animation_type) != requested || !animation_frames_fit_composite(clip, sprite_tiles_items[slot]->graphics_count(), sprite_group_parts(slot))) continue;
             if(!selected) selected = &clip;
-            if(clip.animation_id && bn::string<32>(clip.animation_id) == directional) { selected = &clip; break; }
+            if(clip.key() && bn::string<32>(clip.key()) == directional) { selected = &clip; break; }
         }
         if(selected) {
             for(int part = 0; part < sprite_group_parts(slot) && slot + part < sprite_count; ++part) {
@@ -758,8 +867,9 @@ bool GraphicsManager::apply_script_actor_state(const char* actor_id, const actor
                     sprite_animations[part_slot] = selected; sprite_animation_frames[part_slot] = sprite_animation_updates[part_slot] = 0; sprite_animation_modes[part_slot] = 0; sprite_animation_reverse[part_slot] = false;
                     sprites[part_slot]->set_tiles(*sprite_tiles_items[part_slot], selected->frames[0] + part);
                 }
-                sprites[part_slot]->set_horizontal_flip(state.direction == 3 && selected->flip_right_to_create_left_frames);
+
             }
+            set_sprite_group_animation_flip(slot, state.direction == 3 && selected->flip_right_to_create_left_frames);
         }
     }
     for(int part = 0; part < sprite_group_parts(slot) && slot + part < sprite_count; ++part) {
@@ -799,6 +909,42 @@ void GraphicsManager::stop_script_actor_motion(const char* actor_id)
             sprite_script_motion[part_slot] = slot != player_slot && sprite_animations[part_slot] && sprite_animations[part_slot]->animation_type && bn::string<16>(sprite_animations[part_slot]->animation_type) == "climb";
         }
     }
+}
+
+bool GraphicsManager::set_actor_position(const char* actor_id, int x, int y)
+{
+    if(!actor_id || !currentScene) return false;
+    if(actor_motion::same_text(actor_id, "__PLAYER__")) {
+        if(player_slot < 0 || player_slot >= sprite_count || !sprites[player_slot] || !sprite_resources[player_slot] ||
+           !actor_motion::clamp_destination(*currentScene, *sprite_resources[player_slot], x, y)) return false;
+        if(player_world_x == x && player_world_y == y) return true;
+        player_world_x = x; player_world_y = y;
+        player_grounded = false; player_ignored_platform_index = -1; player_drop_through_active = false;
+        set_sprite_group_position(player_slot, x, y);
+        return true;
+    }
+    for(int index = 0; index < actor_count; ++index) if(actor_ids[index] == actor_id) {
+        const int root = actor_slots[index];
+        if(root < 0 || root >= sprite_count || !sprites[root] || !sprite_resources[root] ||
+           !actor_motion::clamp_destination(*currentScene, *sprite_resources[root], x, y)) return false;
+        if(actor_world_x[index] == x && actor_world_y[index] == y) return true;
+        actor_world_x[index] = x; actor_world_y[index] = y;
+        actor_physics_state[index].x = x; actor_physics_state[index].y = y;
+        if(auto* residence = actor_residence(actor_id)) { residence->x = x; residence->y = y; }
+#if GBA_STUDIO_FEATURE_ACTORS
+        ActorManager::instance().set_position_by_id(actor_ids[index], x, y);
+#endif
+        set_sprite_group_position(root, x, y);
+        return true;
+    }
+    if(auto* residence = actor_residence(actor_id)) {
+        if(!residence->enabled) return false;
+        const auto* resource = get_sprite_by_id(bn::string<64>(residence->definition->sprite_id));
+        if(!resource || !actor_motion::clamp_destination(*currentScene, *resource, x, y)) return false;
+        residence->x = x; residence->y = y;
+        return true;
+    }
+    return false;
 }
 
 bool GraphicsManager::move_actor(const char* actor_id, int x, int y)
@@ -890,6 +1036,9 @@ bool GraphicsManager::remove_prefab_actors(const char* prefab_id)
 bool GraphicsManager::remove_actor(const char* actor_id, bool offscreen)
 {
     if(!actor_id) return false;
+#if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
+    if(actor_fade_owner && actor_motion::same_text(actor_fade_owner->actor_id, actor_id)) cancel_actor_fade();
+#endif
     auto* residence = actor_residence(actor_id);
     if(residence && !offscreen) residence->enabled = false;
 #if GBA_STUDIO_FEATURE_VARIABLES
@@ -957,14 +1106,14 @@ bool GraphicsManager::set_actor_visible(const char* actor_id, bool visible)
     if(!actor_id) return false;
     auto* residence = actor_residence(actor_id);
     if(residence) residence->visible = visible;
-    if(bn::string<64>(actor_id) == "__PLAYER__")
+    if(actor_motion::same_text(actor_id, "__PLAYER__"))
     {
         if(player_slot < 0 || player_slot >= sprite_count || !sprites[player_slot].has_value()) return false;
         for(int part = 0; part < sprite_group_parts(player_slot) && player_slot + part < sprite_count; ++part) sprites[player_slot + part]->set_visible(visible);
         return true;
     }
     for(int i = 0; i < actor_count; ++i)
-        if(bn::string<64>(actor_ids[i]) == actor_id && actor_slots[i] >= 0 && actor_slots[i] < sprite_count && sprites[actor_slots[i]].has_value())
+        if(actor_ids[i] == actor_id && actor_slots[i] >= 0 && actor_slots[i] < sprite_count && sprites[actor_slots[i]].has_value())
         { const int root = actor_slots[i]; for(int part = 0; part < sprite_group_parts(root) && root + part < sprite_count; ++part) sprites[root + part]->set_visible(visible); return true; }
     return residence && residence->enabled;
 }
@@ -980,6 +1129,111 @@ bool GraphicsManager::set_all_actors_visible(bool visible)
     return true;
 }
 
+bool GraphicsManager::change_actor_palette(const char* actor_id, const char* palette_id)
+{
+    if(!actor_id || !palette_id || !*palette_id) return false;
+    const auto* definition = get_background_palette_by_id(bn::string<64>(palette_id));
+    if(!definition || definition->colors_count != 16) return false;
+
+    int root = -1;
+    if(actor_motion::same_text(actor_id, "__PLAYER__")) {
+        root = player_slot;
+    } else {
+        for(int index = 0; index < actor_count; ++index) {
+            if(actor_ids[index] == actor_id) {
+                root = actor_slots[index];
+                break;
+            }
+        }
+    }
+    if(root < 0 || root >= sprite_count) return false;
+    const int parts = sprite_group_parts(root);
+    if(parts <= 0 || root + parts > sprite_count) return false;
+    for(int part = 0; part < parts; ++part) {
+        const auto& sprite = sprites[root + part];
+        if(!sprite || sprite->palette().bpp() != bn::bpp_mode::BPP_4) return false;
+    }
+    const bn::sprite_palette_item item(
+        bn::span<const bn::color>(definition->colors, definition->colors_count), bn::bpp_mode::BPP_4);
+    const auto palette = bn::sprite_palette_ptr::create_new_optional(item);
+    if(!palette) return false;
+    for(int part = 0; part < parts; ++part) sprites[root + part]->set_palette(*palette);
+    return true;
+}
+
+bool GraphicsManager::change_actor_sprite(const char* actor_id, const char* sprite_id)
+{
+    if(!actor_id || !sprite_id || !*sprite_id) return false;
+    const Sprites* resource = get_sprite_by_id(bn::string<64>(sprite_id));
+    auto item = resource ? get_sprite_item_from_name(bn::string<64>(resource->graphics_name)) : bn::optional<bn::sprite_item>();
+    if(!resource || !item) return false;
+    const bool player = actor_motion::same_text(actor_id, "__PLAYER__");
+    int index = -1;
+    if(!player) for(int i = 0; i < actor_count; ++i) if(actor_ids[i] == actor_id) { index = i; break; }
+    auto* residence = player ? nullptr : actor_residence(actor_id);
+    if(!player && index < 0) {
+        if(!residence || !residence->enabled) return false;
+        residence->sprite_override = resource;
+        return true;
+    }
+    const int old_root = player ? player_slot : actor_slots[index];
+    if(old_root < 0 || old_root >= sprite_count || !sprites[old_root]) return false;
+    if(sprite_resources[old_root] == resource) return true;
+    const int old_parts = sprite_group_parts(old_root);
+    const int x = player ? player_world_x : actor_world_x[index];
+    const int y = player ? player_world_y : actor_world_y[index];
+    const int facing = read_numeric_actor_property(actor_id, 2);
+    const char* direction = facing == 0 ? "up" : facing == 1 ? "right" : facing == 2 ? "down" : "left";
+    const char* state = sprite_main_states[old_root];
+    const auto flip = sprite_flip_states[old_root];
+    const int speed = sprite_animation_speeds[old_root];
+    // Allocate the replacement first: an exhausted OAM/VRAM/palette pool must
+    // fail the event without destroying the actor's current graphics.
+    auto replacement = create_sprite(*resource, *item,
+        x - camera_x - 120 + resource->frame_width / 2 - resource->canvas_origin_x,
+        y - camera_y - 80 + resource->frame_height / 2 - resource->canvas_origin_y, direction);
+    if(!replacement) return false;
+    const int root = created_sprite_root;
+    for(int part = 0; part < sprite_group_parts(root); ++part) {
+        auto& next = *sprites[root + part];
+        const auto& previous = *sprites[old_root];
+        next.set_visible(previous.visible());
+        next.set_bg_priority(previous.bg_priority());
+        next.set_z_order(previous.z_order());
+        next.set_blending_enabled(previous.blending_enabled());
+        if(previous.affine_mat()) next.set_affine_mat(*previous.affine_mat());
+        sprite_animation_speeds[root + part] = speed;
+        sprite_animation_modes[root + part] = speed == 0 ? 2 : 0;
+        sprite_script_motion[root + part] = sprite_script_motion[old_root];
+        sprite_script_climb_direction[root + part] = sprite_script_climb_direction[old_root];
+    }
+    sprite_flip_states[root].horizontal = flip.horizontal;
+    sprite_flip_states[root].vertical = flip.vertical;
+    if(player) player_slot = root;
+    else actor_slots[index] = root;
+    if(residence) residence->sprite_override = resource;
+#if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
+    for(auto& visual : actor_visual_states) if(visual.occupied && visual.root == old_root) visual.root = root;
+    if(const int scale = sprite_group_scale_percent[old_root]) {
+        apply_sprite_group_scale(root, scale, sprite_group_scale_y_percent[old_root] ? sprite_group_scale_y_percent[old_root] : scale);
+    }
+#endif
+    // State IDs belong to the new asset. An absent state deliberately leaves
+    // create_sprite's default state selected; no stale animation pointer survives.
+    if(state) set_actor_state(actor_id, state);
+    apply_sprite_group_flip(root);
+    set_sprite_group_position(root, x, y);
+    for(int part = 0; part < old_parts; ++part) {
+        const int slot = old_root + part;
+        sprites[slot].reset();
+        sprite_tiles_items[slot].reset();
+        sprite_resources[slot] = nullptr;
+        sprite_animations[slot] = nullptr;
+        sprite_main_states[slot] = nullptr;
+    }
+    return true;
+}
+
 bool GraphicsManager::set_actor_state(const char* actor_id, const char* state_id)
 {
     if(!actor_id || !state_id || !*state_id) return false;
@@ -988,9 +1242,9 @@ bool GraphicsManager::set_actor_state(const char* actor_id, const char* state_id
     if(slot < 0 || slot >= sprite_count || !sprites[slot] || !sprite_resources[slot] || !sprite_tiles_items[slot]) return false;
     const auto& resource = *sprite_resources[slot];
     const auto* current = sprite_animations[slot];
-    const bool facing_left = slot == player_slot ? player_direction == "left" : sprites[slot]->horizontal_flip() ||
-        (current && (actor_motion::same_text(current->animation_id, "idle-left") || actor_motion::same_text(current->animation_id, "moving-left")));
-    bn::string<32> desired_id(current && current->animation_id ? current->animation_id : "");
+    const bool facing_left = slot == player_slot ? player_direction == "left" : sprite_flip_states[slot].base_x ||
+        (current && (actor_motion::same_text(current->key(), "idle-left") || actor_motion::same_text(current->key(), "moving-left")));
+    bn::string<32> desired_id(current && current->key() ? current->key() : "");
     if(current && (actor_motion::same_text(current->animation_type, "idle") || actor_motion::same_text(current->animation_type, "movement"))) {
         desired_id = actor_motion::same_text(current->animation_type, "idle") ? "idle-" : "moving-";
         const char* direction = slot == player_slot ? player_direction.data() : facing_left ? "left" : "right";
@@ -1001,15 +1255,15 @@ bool GraphicsManager::set_actor_state(const char* actor_id, const char* state_id
     for(int i = 0; resource.animations && i < resource.animations_count; ++i) {
         const auto& clip = resource.animations[i];
         if(!actor_motion::same_text(clip.state_id, state_id) || !animation_frames_fit_composite(clip, sprite_tiles_items[slot]->graphics_count(), sprite_group_parts(slot))) continue;
-        const int score = clip.animation_id && bn::string<32>(clip.animation_id) == desired_id ? 4
-            : current && actor_motion::same_text(clip.animation_id, current->animation_id) ? 3
+        const int score = clip.key() && bn::string<32>(clip.key()) == desired_id ? 4
+            : current && actor_motion::same_text(clip.key(), current->key()) ? 3
             : current && actor_motion::same_text(clip.animation_type, current->animation_type) ? 2
-            : actor_motion::same_text(clip.animation_type, "idle") ? 1 : 0;
+            : (actor_motion::same_text(clip.animation_type, "idle") || actor_motion::same_text(clip.animation_type, "static")) ? 1 : 0;
         if(score > best) { selected = &clip; best = score; }
     }
     if(!selected) { BN_LOG("Set Actor State: state or valid frames not found"); return false; }
     sprite_main_states[slot] = selected->state_id;
-    const bn::string<32> selected_id(selected->animation_id ? selected->animation_id : "");
+    const bn::string<32> selected_id(selected->key() ? selected->key() : "");
     for(int part = 0; part < sprite_group_parts(slot) && slot + part < sprite_count; ++part) {
         const int part_slot = slot + part;
         sprite_animations[part_slot] = selected;
@@ -1017,9 +1271,10 @@ bool GraphicsManager::set_actor_state(const char* actor_id, const char* state_id
         sprite_animation_modes[part_slot] = 0;
         sprite_animation_reverse[part_slot] = false;
         sprites[part_slot]->set_tiles(*sprite_tiles_items[part_slot], selected->frames[0] + part);
-        sprites[part_slot]->set_horizontal_flip(facing_left && selected->flip_right_to_create_left_frames &&
-            (selected_id == "idle-right" || selected_id == "moving-right" || selected_id == "idle" || selected_id == "moving" || selected_id == "running"));
+
     }
+    set_sprite_group_animation_flip(slot, facing_left && selected->flip_right_to_create_left_frames &&
+        (selected_id == "idle-right" || selected_id == "moving-right" || selected_id == "idle" || selected_id == "moving" || selected_id == "running"));
     return true;
 }
 
@@ -1073,8 +1328,8 @@ bool GraphicsManager::control_actor_animation(const ActorAnimationControlEventDa
         mode = 2;
     } else if(!actor_motion::same_text(data.action, "loop")) return false;
     sprite_main_states[slot] = selected->state_id;
-    const bool facing_left = slot == player_slot ? player_direction == "left" : sprites[slot]->horizontal_flip();
-    const bn::string<32> selected_id(selected->animation_id ? selected->animation_id : "");
+    const bool facing_left = slot == player_slot ? player_direction == "left" : sprite_flip_states[slot].base_x;
+    const bn::string<32> selected_id(selected->key() ? selected->key() : "");
     for(int part = 0; part < parts && slot + part < sprite_count; ++part) {
         const int part_slot = slot + part;
         sprite_animations[part_slot] = selected;
@@ -1087,9 +1342,10 @@ bool GraphicsManager::control_actor_animation(const ActorAnimationControlEventDa
         const int tile = selected->frames[frame] + part;
         if(tile < 0 || tile >= sprite_tiles_items[part_slot]->graphics_count()) return false;
         sprites[part_slot]->set_tiles(*sprite_tiles_items[part_slot], tile);
-        sprites[part_slot]->set_horizontal_flip(facing_left && selected->flip_right_to_create_left_frames &&
-            (selected_id == "idle-right" || selected_id == "moving-right" || selected_id == "idle" || selected_id == "moving" || selected_id == "running"));
+
     }
+    set_sprite_group_animation_flip(slot, facing_left && selected->flip_right_to_create_left_frames &&
+        (selected_id == "idle-right" || selected_id == "moving-right" || selected_id == "idle" || selected_id == "moving" || selected_id == "running"));
     return true;
 }
 
@@ -1101,6 +1357,7 @@ void GraphicsManager::update_actor_scripts(bool allow_scene_actors)
     const unsigned revision = get_scene_revision();
     for(int index = 0; index < actor_count; ++index)
     {
+        if(ExecutionPause::paused.actors) return;
         if(actor_initialization[index] != 2 || !actor_definitions[index]) continue;
         const SceneActor& actor = *actor_definitions[index];
         if(!actor.on_update || actor.on_update_count <= 0) continue;
@@ -1111,6 +1368,58 @@ void GraphicsManager::update_actor_scripts(bool allow_scene_actors)
         if(complete) ScriptCommand::instance().restart(currentScene->id, actor.on_update, actor.id);
     }
 #endif
+}
+
+void GraphicsManager::apply_sprite_group_flip(int root_slot)
+{
+    if(root_slot < 0 || root_slot >= sprite_count || !sprites[root_slot]) return;
+    const auto& state = sprite_flip_states[root_slot];
+    const int parts = sprite_group_parts(root_slot);
+    for(int part = 0; part < parts && root_slot + part < sprite_count; ++part) {
+        if(!sprites[root_slot + part]) continue;
+        sprites[root_slot + part]->set_horizontal_flip(state.effective_x());
+        sprites[root_slot + part]->set_vertical_flip(state.effective_y());
+    }
+    // Swap OAM pieces as well as their pixels; keep the complete canvas in place.
+    if(parts > 1) {
+        if(root_slot == player_slot) set_sprite_group_position(root_slot, player_world_x, player_world_y);
+        else for(int index = 0; index < actor_count; ++index) if(actor_slots[index] == root_slot) {
+            set_sprite_group_position(root_slot, actor_world_x[index], actor_world_y[index]); break;
+        }
+    }
+}
+
+void GraphicsManager::set_sprite_group_animation_flip(int root_slot, bool horizontal)
+{
+    if(root_slot < 0 || root_slot >= sprite_count) return;
+    sprite_flip_states[root_slot].base_x = horizontal;
+    apply_sprite_group_flip(root_slot);
+}
+
+bool GraphicsManager::set_actor_flip(const ActorFlipEventData& data)
+{
+    if(!data.actor_id || data.axis < 1 || data.axis > 3 || data.operation < 0 || data.operation > 2) return false;
+    const auto change = [&](bool& value) { value = data.operation == 2 ? !value : data.operation == 1; };
+    int root = actor_motion::same_text(data.actor_id, "__PLAYER__") ? player_slot : -1;
+    if(root < 0) {
+        auto* residence = actor_residence(data.actor_id);
+        if(!residence) return false;
+        if(data.axis & 1) change(residence->flip_horizontal);
+        if(data.axis & 2) change(residence->flip_vertical);
+        for(int index = 0; index < actor_count; ++index) if(actor_ids[index] == data.actor_id) {
+            root = actor_slots[index]; break;
+        }
+        if(root < 0) return true; // Scene actor can receive its flip before spawning.
+        if(root >= sprite_count || !sprites[root]) return false;
+        sprite_flip_states[root].horizontal = residence->flip_horizontal;
+        sprite_flip_states[root].vertical = residence->flip_vertical;
+    } else {
+        if(root >= sprite_count || !sprites[root]) return false;
+        if(data.axis & 1) change(sprite_flip_states[root].horizontal);
+        if(data.axis & 2) change(sprite_flip_states[root].vertical);
+    }
+    apply_sprite_group_flip(root);
+    return true;
 }
 
 bool GraphicsManager::set_actor_priority(const char* actor_id, int priority)
@@ -1134,12 +1443,499 @@ bool GraphicsManager::set_actor_priority(const char* actor_id, int priority)
     return false;
 }
 
-#if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
-void GraphicsManager::set_global_sprite_blending()
+bool GraphicsManager::copy_actor_properties(const ActorCopyPropertiesEventData& data)
 {
-    actor_opacity_control = false;
-    for(auto& state : actor_visual_states) state.opacity = 100;
-    for(int slot = 0; slot < sprite_count; ++slot) if(sprites[slot].has_value()) sprites[slot]->set_blending_enabled(true);
+    if(!data.source_actor_id || !data.actor_id || !data.properties || (data.properties & ~ACTOR_COPY_ALL)) return false;
+    const auto resolve = [&](const char* id) {
+        if(actor_motion::same_text(id, "__PLAYER__")) return player_slot;
+        for(int index = 0; index < actor_count; ++index) if(actor_ids[index] == id) return actor_slots[index];
+        return -1;
+    };
+    const int source = resolve(data.source_actor_id), target = resolve(data.actor_id);
+    if(source < 0 || target < 0 || source >= sprite_count || target >= sprite_count ||
+       !sprites[source] || !sprites[target] || !sprite_resources[source] || !sprite_resources[target]) {
+        BN_LOG("Copy Actor Properties: both actors must be spawned");
+        return false;
+    }
+    const int direction_axes = data.direction_invert ? data.direction_invert : data.invert_vertical ? 2 : 0;
+    const int animation_axes = data.animation_invert ? data.animation_invert : data.invert_vertical ? 2 : 0;
+    const int invertible = ACTOR_COPY_ROTATION | ACTOR_COPY_SHEAR | ACTOR_COPY_HORIZONTAL_FLIP | ACTOR_COPY_VERTICAL_FLIP | ACTOR_COPY_VISIBILITY | ACTOR_COPY_BLEND;
+    if(direction_axes < 0 || direction_axes > 3 || animation_axes < 0 || animation_axes > 3 || (data.inverted_properties & ~invertible)) return false;
+    if(source == target && !direction_axes && !animation_axes && !data.inverted_properties) return true;
+    const auto selected = [&](int property) { return (data.properties & property) != 0; };
+    const auto inverted = [&](int property) { return (data.inverted_properties & property) != 0; };
+    const int parts = sprite_group_parts(target);
+    for(int part = 0; part < parts; ++part) if(target + part >= sprite_count || !sprites[target + part]) return false;
+
+    // Validate and reserve native resources before changing the destination.
+    // Only small pointers/attributes live on the stack; graphics remain in ROM.
+    const auto& original = *sprites[source];
+    const auto& current = *sprites[target];
+    const auto* animation = sprite_animations[source];
+    const auto* target_animation = sprite_animations[target];
+    const bool choose_animation = selected(ACTOR_COPY_ANIMATION_STATE | ACTOR_COPY_ANIMATION_CLIP);
+    const bool choose_frame = selected(ACTOR_COPY_ANIMATION_FRAME);
+    const int frame = choose_frame ? (animation ? sprite_animation_frames[source] : 0) : sprite_animation_frames[target];
+    const int static_frame = sprite_resources[target]->idle_frame;
+    bool clip_flip_x = false;
+    if(choose_animation) {
+        const auto& resource = *sprite_resources[target];
+        const auto* state_clip = selected(ACTOR_COPY_ANIMATION_STATE) ? animation : target_animation;
+        const auto* id_clip = selected(ACTOR_COPY_ANIMATION_CLIP) ? animation : target_animation;
+        target_animation = nullptr;
+        if(state_clip && id_clip) {
+            const bool invert_clip = animation_axes && selected(ACTOR_COPY_ANIMATION_CLIP);
+            const int clip_axes = animation_axes ^ (invert_clip && id_clip->flip_right_to_create_left_frames && sprite_flip_states[source].base_x ? 1 : 0);
+            const int lookup_variant = clip_axes | (invert_clip ? 4 : 0) | (selected(ACTOR_COPY_ANIMATION_STATE) ? 8 : 0);
+            const actor_animation::LookupKey lookup_key{&resource, resource.animations, id_clip, state_clip, resource.animations_count, 0, 0, lookup_variant};
+            const auto* cached = copied_animation_lookup.find(lookup_key);
+            if(cached) { target_animation = static_cast<const SpriteAnimationDefinition*>(cached->result); clip_flip_x = cached->flip; }
+            const char* state_id = state_clip->state_id;
+            if(!cached && selected(ACTOR_COPY_ANIMATION_STATE) && sprite_resources[source] != &resource &&
+               state_clip->state_name && *state_clip->state_name) {
+                const char* matching_id = nullptr;
+                bool ambiguous = false;
+                bool exact = false;
+                for(int index = 0; resource.animations && index < resource.animations_count; ++index) {
+                    const auto& candidate = resource.animations[index];
+                    if(actor_motion::same_text(candidate.state_id, state_id)) { exact = true; break; }
+                    if(actor_motion::same_text(candidate.state_name, state_clip->state_name)) {
+                        if(matching_id && !actor_motion::same_text(matching_id, candidate.state_id)) ambiguous = true;
+                        matching_id = candidate.state_id;
+                    }
+                }
+                if(!exact && !ambiguous && matching_id) state_id = matching_id;
+            }
+            // A continuous inverted copy usually keeps the destination clip.
+            // Reuse its immutable definition until state or direction changes.
+            const auto* previous = sprite_animations[target];
+            if(!target_animation && invert_clip && previous && actor_motion::same_text(previous->state_id, state_id) &&
+               actor_copy::inverted_key_matches(previous->key(), id_clip->key(), clip_axes)) target_animation = previous;
+            // Shared immutable resources need no lookup for a full clip copy.
+            if(!invert_clip && sprite_resources[source] == sprite_resources[target] &&
+               selected(ACTOR_COPY_ANIMATION_STATE) && selected(ACTOR_COPY_ANIMATION_CLIP)) target_animation = animation;
+            for(int index = 0; !invert_clip && !target_animation && resource.animations && index < resource.animations_count; ++index) {
+                const auto& candidate = resource.animations[index];
+                if(!invert_clip && actor_motion::same_text(candidate.state_id, state_id) &&
+                   actor_motion::same_text(candidate.animation_id, id_clip->animation_id)) target_animation = &candidate;
+            }
+            for(int index = 0; !target_animation && resource.animations && index < resource.animations_count; ++index) {
+                const auto& candidate = resource.animations[index];
+                if(actor_motion::same_text(candidate.state_id, state_id) &&
+                   (invert_clip ? actor_copy::inverted_key_matches(candidate.key(), id_clip->key(), clip_axes) : actor_motion::same_text(candidate.key(), id_clip->key()))) target_animation = &candidate;
+            }
+            for(int index = 0; invert_clip && !target_animation && resource.animations && index < resource.animations_count; ++index) {
+                const auto& candidate = resource.animations[index];
+                if(candidate.flip_right_to_create_left_frames && actor_motion::same_text(candidate.state_id, state_id) &&
+                   actor_copy::inverted_key_matches(candidate.key(), id_clip->key(), clip_axes ^ 1)) {
+                    target_animation = &candidate; clip_flip_x = true;
+                }
+            }
+            if(!target_animation) { BN_LOG("Copy Actor Properties: destination animation is incompatible"); return false; }
+            if(!cached) copied_animation_lookup.remember(lookup_key, target_animation, clip_flip_x);
+        } else if(state_clip || id_clip) {
+            BN_LOG("Copy Actor Properties: selected state/clip is missing"); return false;
+        }
+    }
+    if(choose_animation || choose_frame) {
+        if(frame < 0 || (target_animation ? !target_animation->frames || frame >= target_animation->frames_count : frame != 0)) return false;
+        for(int part = 0; part < parts; ++part) {
+            if(!sprite_tiles_items[target + part]) return false;
+            const int count = sprite_tiles_items[target + part]->graphics_count();
+            if(target_animation && (choose_animation && sprite_resources[source] != sprite_resources[target]
+                ? !animation_frames_fit_composite(*target_animation, count, parts)
+                : target_animation->frames[frame] < 0 || target_animation->frames[frame] + parts > count)) return false;
+            if(!target_animation && (static_frame < 0 || static_frame + part >= count)) return false;
+        }
+    }
+    int x = 0, y = 0;
+    if(selected(ACTOR_COPY_POSITION)) {
+        x = read_numeric_actor_property(selected(ACTOR_COPY_POSITION_X) ? data.source_actor_id : data.actor_id, 0);
+        y = read_numeric_actor_property(selected(ACTOR_COPY_POSITION_Y) ? data.source_actor_id : data.actor_id, 1);
+        if(!currentScene || !actor_motion::clamp_destination(*currentScene, *sprite_resources[target], x, y)) return false;
+        // Clamping must not change an axis that was not selected.
+        if(!selected(ACTOR_COPY_POSITION_X)) x = read_numeric_actor_property(data.actor_id, 0);
+        if(!selected(ACTOR_COPY_POSITION_Y)) y = read_numeric_actor_property(data.actor_id, 1);
+    }
+    const bool affine = selected(ACTOR_COPY_ROTATION | ACTOR_COPY_SCALE | ACTOR_COPY_SHEAR);
+    const bool affine_changed = affine && (original.affine_mat() || current.affine_mat());
+    bn::optional<bn::sprite_affine_mat_ptr> transform;
+    if(affine_changed) {
+        bn::affine_mat_attributes attributes;
+        if(current.affine_mat()) attributes = current.affine_mat()->attributes();
+        if(selected(ACTOR_COPY_ROTATION)) attributes.set_rotation_angle_safe(inverted(ACTOR_COPY_ROTATION) ? -original.rotation_angle() : original.rotation_angle());
+        if(selected(ACTOR_COPY_SCALE)) attributes.set_scale(original.horizontal_scale(), original.vertical_scale());
+        if(selected(ACTOR_COPY_SHEAR)) attributes.set_shear(inverted(ACTOR_COPY_SHEAR) ? -original.horizontal_shear() : original.horizontal_shear(), inverted(ACTOR_COPY_SHEAR) ? -original.vertical_shear() : original.vertical_shear());
+        attributes.set_horizontal_flip(false);
+        attributes.set_vertical_flip(false);
+        if(!attributes.identity()) {
+            transform = bn::sprite_affine_mat_ptr::create_optional(attributes);
+            if(!transform) { BN_LOG("Copy Actor Properties: no free affine matrix"); return false; }
+        }
+    }
+    bn::optional<bn::sprite_palette_ptr> palette;
+    if(selected(ACTOR_COPY_PALETTE)) {
+        const auto& colors = selected(ACTOR_COPY_PALETTE_COLORS) ? original.palette() : current.palette();
+        for(int part = 0; part < parts; ++part)
+            if(sprites[target + part]->palette().bpp() != colors.bpp() || sprites[target + part]->palette().colors_count() != colors.colors_count()) {
+                BN_LOG("Copy Actor Properties: destination palette is incompatible"); return false;
+            }
+        const auto& rotation = selected(ACTOR_COPY_PALETTE_ROTATION) ? original.palette() : current.palette();
+        if(rotation.rotate_range_start() + rotation.rotate_range_size() > colors.colors_count()) return false;
+        palette = bn::sprite_palette_ptr::create_new_optional(bn::sprite_palette_item(colors.colors(), colors.bpp()));
+        if(!palette) { BN_LOG("Copy Actor Properties: no free palette"); return false; }
+        const auto effect = [&](int property) -> const bn::sprite_palette_ptr& { return selected(property) ? original.palette() : current.palette(); };
+        palette->set_inverted(effect(ACTOR_COPY_PALETTE_INVERTED).inverted());
+        palette->set_grayscale_intensity(effect(ACTOR_COPY_PALETTE_GRAYSCALE).grayscale_intensity());
+        palette->set_hue_shift_intensity(effect(ACTOR_COPY_PALETTE_HUE).hue_shift_intensity());
+        const auto& fade = effect(ACTOR_COPY_PALETTE_FADE);
+        palette->set_fade(fade.fade_color(), fade.fade_intensity());
+        palette->set_rotate_range(rotation.rotate_range_start(), rotation.rotate_range_size());
+        palette->set_rotate_count(rotation.rotate_count());
+    }
+    if(selected(ACTOR_COPY_POSITION)) {
+        if(target == player_slot) { player_world_x = x; player_world_y = y; }
+        else for(int index = 0; index < actor_count; ++index) if(actor_slots[index] == target) {
+            actor_world_x[index] = x; actor_world_y[index] = y;
+            actor_physics_state[index].x = x; actor_physics_state[index].y = y;
+            if(auto* residence = actor_residence(data.actor_id)) { residence->x = x; residence->y = y; }
+#if GBA_STUDIO_FEATURE_ACTORS
+            ActorManager::instance().set_position_by_id(actor_ids[index], x, y);
+#endif
+            break;
+        }
+        set_sprite_group_position(target, x, y);
+    }
+    if(selected(ACTOR_COPY_DIRECTION)) {
+        const int source_direction = read_numeric_actor_property(data.source_actor_id, 2);
+        const int direction = actor_copy::inverted_direction(source_direction, direction_axes);
+        if(target == player_slot) {
+            player_direction = direction == 0 ? "up" : direction == 1 ? "right" : direction == 2 ? "down" : "left";
+            const char* diagonal = source == player_slot ? player_diagonal_direction : nullptr;
+            player_diagonal_direction = diagonal;
+            if(diagonal && direction_axes) {
+                const bool left = player_direction == "left";
+                const bool up = (diagonal[0] == 'u') != bool(direction_axes & 2);
+                player_diagonal_direction = up ? (left ? "up-left" : "up-right") : (left ? "down-left" : "down-right");
+            }
+        } else for(int index = 0; index < actor_count; ++index) if(actor_slots[index] == target) {
+            actor_direction_override[index] = direction; actor_physics_state[index].direction = direction; break;
+        }
+    }
+    for(int part = 0; part < parts; ++part) {
+        const int slot = target + part;
+        auto& destination = *sprites[slot];
+        if(choose_animation || choose_frame) {
+            const bool frame_changed = sprite_animations[slot] != target_animation || sprite_animation_frames[slot] != frame;
+            if(choose_animation) { sprite_main_states[slot] = target_animation ? target_animation->state_id : nullptr; sprite_animations[slot] = target_animation; }
+            if(choose_frame) { sprite_animation_frames[slot] = frame; sprite_animation_updates[slot] = sprite_animation_updates[source]; }
+            if(frame_changed) destination.set_tiles(*sprite_tiles_items[slot], (target_animation ? target_animation->frames[frame] : static_frame) + part);
+        }
+        if(selected(ACTOR_COPY_ANIMATION_SPEED)) sprite_animation_speeds[slot] = sprite_animation_speeds[source];
+        if(selected(ACTOR_COPY_ANIMATION_PLAYBACK)) {
+            sprite_animation_modes[slot] = sprite_animation_modes[source];
+            sprite_animation_reverse[slot] = sprite_animation_reverse[source];
+        }
+        if(affine_changed) destination.set_affine_mat(transform);
+
+        if(selected(ACTOR_COPY_PRIORITY)) { destination.set_bg_priority(original.bg_priority()); destination.set_z_order(original.z_order()); }
+        if(palette) destination.set_palette(*palette);
+    }
+    if(selected(ACTOR_COPY_HORIZONTAL_FLIP)) sprite_flip_states[target].base_x = original.horizontal_flip() != inverted(ACTOR_COPY_HORIZONTAL_FLIP);
+    if(selected(ACTOR_COPY_VERTICAL_FLIP)) sprite_flip_states[target].base_y = original.vertical_flip() != inverted(ACTOR_COPY_VERTICAL_FLIP);
+    if(animation_axes && selected(ACTOR_COPY_ANIMATION_CLIP) && target_animation) sprite_flip_states[target].base_x = clip_flip_x != (selected(ACTOR_COPY_HORIZONTAL_FLIP) && inverted(ACTOR_COPY_HORIZONTAL_FLIP));
+    const bool copy_flip = selected(ACTOR_COPY_HORIZONTAL_FLIP | ACTOR_COPY_VERTICAL_FLIP) || (animation_axes && selected(ACTOR_COPY_ANIMATION_CLIP));
+#if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
+    if(selected(ACTOR_COPY_SCALE)) {
+        sprite_group_scale_percent[target] = sprite_group_parts(target) > 1 ? sprite_group_scale_percent[source] : 0;
+        sprite_group_scale_y_percent[target] = sprite_group_parts(target) > 1 ? sprite_group_scale_y_percent[source] : 0;
+    }
+#endif
+    if(affine_changed || (copy_flip && (current.horizontal_flip() != sprite_flip_states[target].effective_x() ||
+       current.vertical_flip() != sprite_flip_states[target].effective_y()))) apply_sprite_group_flip(target);
+#if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
+    // Copy current values, never the source's active tween or its continuation.
+    int effect = target == player_slot ? GBA_STUDIO_MAX_ACTORS : -1;
+    for(int index = 0; effect < 0 && index < actor_count; ++index) if(actor_slots[index] == target) effect = index;
+    if(effect >= 0) {
+        if(selected(ACTOR_COPY_ROTATION)) sprite_effect_states[effect].channels[0].active = false;
+        if(selected(ACTOR_COPY_SCALE)) { sprite_effect_states[effect].channels[1].active = false; sprite_effect_states[effect].channels[3].active = false; }
+        if(selected(ACTOR_COPY_PALETTE_FADE)) sprite_effect_states[effect].channels[2].active = false;
+    }
+#endif
+    if(selected(ACTOR_COPY_VISIBILITY)) set_actor_visible(data.actor_id, original.visible() != inverted(ACTOR_COPY_VISIBILITY));
+    if(selected(ACTOR_COPY_BLEND)) {
+        const auto* residence = actor_residence(data.source_actor_id);
+        set_actor_blend({data.actor_id, (source == player_slot ? player_blend : residence && residence->blend) != inverted(ACTOR_COPY_BLEND)});
+    }
+    return true;
+}
+
+bool GraphicsManager::set_scene_blend(int top, int bottom)
+{
+    if(top < 0 || top > 100 || bottom < -1 || bottom > 100) return false;
+    blend_top_weight = top;
+    blend_bottom_weight = bottom < 0 ? 100 - top : bottom;
+    apply_scene_blend();
+    return true;
+}
+
+bool GraphicsManager::set_actor_blend(const ActorBlendEventData& data)
+{
+    if(!data.actor_id || !data.actor_id[0]) return false;
+    if(actor_motion::same_text(data.actor_id, "__PLAYER__")) player_blend = data.enabled;
+    else {
+        auto* residence = actor_residence(data.actor_id);
+        if(!residence) return false;
+        residence->blend = data.enabled;
+    }
+    apply_scene_blend();
+    return true;
+}
+
+bool GraphicsManager::set_background_blend(const BackgroundBlendEventData& data)
+{
+    if(!currentScene || data.layer_id < 0 || data.layer_id > 3) return false;
+    const bool bitmap = currentScene->scene_type && (bn::string_view(currentScene->scene_type) == "Logo" || bn::string_view(currentScene->scene_type) == "Point Click");
+    const int layer = bitmap ? 2 : data.layer_id;
+    background_blend_top[layer] = data.top;
+    background_blend_bottom[layer] = data.bottom;
+    apply_scene_blend();
+    return true;
+}
+
+void GraphicsManager::begin_blend_fade()
+{
+#if GBA_STUDIO_FEATURE_HBE
+    HbeManager::instance().suspend_spotlight_for_fade();
+#endif
+    blend_fade_active = true;
+    bn::blending::set_transparency_alpha(bn::fixed(1));
+    apply_scene_blend();
+}
+
+void GraphicsManager::end_blend_fade()
+{
+    blend_fade_active = false;
+#if GBA_STUDIO_FEATURE_HBE
+    HbeManager::instance().resume_spotlight_after_fade();
+#endif
+    apply_scene_blend();
+}
+
+void GraphicsManager::set_ui_fade_opacity(int opacity)
+{
+    if(ui_fade_opacity == opacity) return;
+    ui_fade_opacity = opacity;
+    apply_scene_blend();
+}
+
+void GraphicsManager::apply_scene_blend()
+{
+    // Positive fade alpha includes startup and a completed Fade Out.
+    const bool fading = blend_fade_active || bn::blending::fade_alpha() > 0;
+    const bool actor_fading = !fading && actor_fade_owner;
+    int fading_layer = -1;
+#if GBA_STUDIO_FEATURE_BACKGROUND_FADE
+    if(!fading && !actor_fading && background_fade_owner) fading_layer = background_fade_owner->layer;
+#endif
+    const bool ui_fading = !fading && !actor_fading && fading_layer < 0 && ui_fade_opacity >= 0;
+    const auto emote_opacity = [](const EmoteAnimationState& state) {
+        const int fade_frames = std::max(1, std::min(8, state.duration_frames / (state.fade_in && state.fade_out ? 2 : 1)));
+        int opacity = 16;
+        if(state.fade_in) opacity = std::min(opacity, state.elapsed_frames * 16 / fade_frames);
+        if(state.fade_out) opacity = std::min(opacity, (state.duration_frames - 1 - state.elapsed_frames) * 16 / fade_frames);
+        return std::max(0, opacity);
+    };
+    int emote_fade_opacity = 16;
+    if(!fading && !actor_fading && fading_layer < 0 && !ui_fading) {
+        for(const auto& emote : emote_animations) {
+            if(emote.sprite && (emote_fade_opacity = emote_opacity(emote)) < 16) break;
+        }
+    }
+    const bool emote_fading = emote_fade_opacity < 16;
+    const bool local_fading = actor_fading || fading_layer >= 0 || ui_fading || emote_fading;
+    // The backdrop is not a selectable scene layer.
+    bn::backdrop::set_blending_bottom_enabled(local_fading);
+    if(!fading) {
+        if(actor_fading) bn::blending::set_transparency_alpha(bn::fixed(actor_fade_opacity) / 16);
+#if GBA_STUDIO_FEATURE_BACKGROUND_FADE
+        else if(fading_layer >= 0) bn::blending::set_transparency_alpha(bn::fixed(background_fade_opacity) / 16);
+#endif
+        else if(emote_fading) bn::blending::set_transparency_alpha(bn::fixed(emote_fade_opacity) / 16);
+        else if(ui_fading) bn::blending::set_transparency_alpha(bn::fixed(ui_fade_opacity) / 16);
+        else bn::blending::set_transparency_weights(bn::fixed(blend_top_weight) / 100, bn::fixed(blend_bottom_weight) / 100);
+    }
+    for(int slot = 0; slot < sprite_count; ++slot)
+        if(sprites[slot]) sprites[slot]->set_blending_enabled(fading);
+    for(auto& emote : emote_animations)
+        if(emote.sprite) emote.sprite->set_blending_enabled(fading || (emote_fading && emote_opacity(emote) == emote_fade_opacity));
+#if GBA_STUDIO_FEATURE_SHOOTER
+    for(auto& sprite : shooter_projectile_sprites)
+        if(sprite) sprite->set_blending_enabled(fading);
+    for(auto& sprite : shooter_drop_sprites)
+        if(sprite) sprite->set_blending_enabled(fading);
+    for(auto& sprite : shooter_hud_sprites) sprite.set_blending_enabled(fading);
+#endif
+    const auto actor = [&](int root, bool enabled) {
+        if(root < 0) return;
+        for(int part = 0; part < sprite_group_parts(root) && root + part < sprite_count; ++part)
+            if(sprites[root + part]) sprites[root + part]->set_blending_enabled(fading ||
+                (actor_fading ? root == actor_fade_owner->root : (!local_fading && enabled)));
+    };
+    actor(player_slot, player_blend);
+    for(int index = 0; index < actor_count; ++index) {
+        const auto* residence = actor_residence(actor_ids[index].data());
+        actor(actor_slots[index], residence && residence->blend);
+    }
+    for(int layer = 0; layer < 4; ++layer) {
+        const auto background = [&](auto& bg) {
+            bg.set_blending_top_enabled(fading || layer == fading_layer || (!local_fading && background_blend_top[layer]));
+            bg.set_blending_bottom_enabled(!fading && layer != fading_layer && (local_fading || background_blend_bottom[layer]));
+        };
+        if(layer < current_bgs.size() && current_bgs[layer]) background(*current_bgs[layer]);
+#if GBA_STUDIO_FEATURE_BACKGROUND_TRANSFORM
+        if(current_affine_bgs[layer]) background(*current_affine_bgs[layer]);
+#endif
+        if(layer == 2 && current_bitmap_bgs) background(*current_bitmap_bgs);
+    }
+}
+
+#if GBA_STUDIO_FEATURE_BACKGROUND_FADE
+bn::optional<bool> GraphicsManager::layer_visibility(int layer) const
+{
+    if(layer == 2 && current_bitmap_bgs) return current_bitmap_bgs->visible();
+#if GBA_STUDIO_FEATURE_BACKGROUND_TRANSFORM
+    if(current_affine_bgs[layer]) return current_affine_bgs[layer]->visible();
+#endif
+    if(layer < current_bgs.size() && current_bgs[layer]) return current_bgs[layer]->visible();
+    return bn::nullopt;
+}
+
+EventStatus GraphicsManager::fade_background(const BackgroundFadeEventData& data, bool fade_in, BackgroundFadeState& state)
+{
+    if(state.interrupted) {
+        state = BackgroundFadeState{};
+        return EventStatus::failed;
+    }
+    if(!currentScene || data.layer_id < 0 || data.layer_id > 3 || data.duration_frames < 1 || data.duration_frames > 600) {
+        cancel_background_fade(&state);
+        return EventStatus::failed;
+    }
+    const bn::string_view type = currentScene->scene_type ? currentScene->scene_type : "";
+    const int layer = type == "Logo" || type == "Point Click" ? 2 : data.layer_id;
+    const auto visible = layer_visibility(layer);
+    if(!visible || (background_fade_owner == &state && state.layer != layer)) {
+        cancel_background_fade(&state);
+        return EventStatus::failed;
+    }
+    // Only one local fade can own the GBA alpha coefficients at a time.
+    if(blend_fade_active || bn::blending::fade_alpha() > 0 || actor_fade_owner ||
+       (background_fade_owner && background_fade_owner != &state))
+        return EventStatus::running;
+
+    if(!background_fade_owner) {
+        if(!fade_in && !*visible) return EventStatus::completed;
+        state = {layer, 0, data.duration_frames, *visible};
+        background_fade_owner = &state;
+        background_fade_opacity = fade_in ? 0 : 16;
+        set_layer_visible(layer, true);
+        apply_scene_blend();
+        return EventStatus::running;
+    }
+
+    if(++state.frame >= state.duration) {
+        set_layer_visible(layer, fade_in);
+        background_fade_owner = nullptr;
+        state = BackgroundFadeState{};
+        apply_scene_blend();
+        return EventStatus::completed;
+    }
+    const int progress = state.frame * 16 / state.duration;
+    background_fade_opacity = fade_in ? progress : 16 - progress;
+    apply_scene_blend();
+    return EventStatus::running;
+}
+
+void GraphicsManager::cancel_background_fade(BackgroundFadeState* state)
+{
+    if(!background_fade_owner || (state && background_fade_owner != state)) return;
+    const auto previous = *background_fade_owner;
+    *background_fade_owner = BackgroundFadeState{};
+    background_fade_owner = nullptr;
+    set_layer_visible(previous.layer, previous.original_visible);
+    apply_scene_blend();
+}
+
+void GraphicsManager::interrupt_background_fade()
+{
+    if(auto* state = background_fade_owner) {
+        cancel_background_fade();
+        state->interrupted = true;
+    }
+}
+#endif
+
+#if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
+EventStatus GraphicsManager::fade_actor(const ActorFadeEventData& data, bool fade_in, ActorFadeState& state)
+{
+    if(!data.actor_id || !data.actor_id[0] || data.duration_frames < 1 || data.duration_frames > 600)
+    {
+        cancel_actor_fade(&state);
+        return EventStatus::failed;
+    }
+    int root = actor_motion::same_text(data.actor_id, "__PLAYER__") ? player_slot : -1;
+    for(int index = 0; root < 0 && index < actor_count; ++index)
+        if(actor_ids[index] == data.actor_id) root = actor_slots[index];
+    if(root < 0 || root >= sprite_count || !sprites[root] ||
+       (actor_fade_owner == &state && state.root != root))
+    {
+        cancel_actor_fade(&state);
+        return EventStatus::failed;
+    }
+    // Scene transitions own the hardware fade register. Do not advance or
+    // write transparency while Butano's mutually exclusive fade is enabled.
+    if(blend_fade_active || bn::blending::fade_alpha() > 0) return EventStatus::running;
+#if GBA_STUDIO_FEATURE_BACKGROUND_FADE
+    if(background_fade_owner) return EventStatus::running;
+#endif
+    if(actor_fade_owner && actor_fade_owner != &state) return EventStatus::running;
+    if(!actor_fade_owner)
+    {
+        const auto* residence = actor_residence(data.actor_id);
+        const bool originally_visible = residence ? residence->visible : sprites[root]->visible();
+        if(!fade_in && !originally_visible) return EventStatus::completed;
+        state = {data.actor_id, root, 0, data.duration_frames, originally_visible};
+        actor_fade_owner = &state;
+        actor_fade_opacity = fade_in ? 0 : 16;
+        set_actor_visible(data.actor_id, true);
+        apply_scene_blend();
+        return EventStatus::running;
+    }
+    ++state.frame;
+    const int progress = bn::min(16, state.frame * 16 / state.duration);
+    actor_fade_opacity = fade_in ? progress : 16 - progress;
+    if(state.frame >= state.duration)
+    {
+        set_actor_visible(data.actor_id, fade_in);
+        actor_fade_owner = nullptr;
+        state = ActorFadeState{};
+        apply_scene_blend();
+        return EventStatus::completed;
+    }
+    apply_scene_blend();
+    return EventStatus::running;
+}
+
+void GraphicsManager::cancel_actor_fade(ActorFadeState* state)
+{
+    if(!actor_fade_owner || (state && state != actor_fade_owner)) return;
+    const auto previous = *actor_fade_owner;
+    *actor_fade_owner = ActorFadeState{};
+    actor_fade_owner = nullptr;
+    // Callers cancel before removing an actor or replacing its scene.
+    set_actor_visible(previous.actor_id, previous.original_visible);
+    apply_scene_blend();
 }
 
 bool GraphicsManager::set_actor_visual_effect(const char* actor_id, int operation, int value, int color)
@@ -1157,16 +1953,9 @@ bool GraphicsManager::set_actor_visual_effect(const char* actor_id, int operatio
     if(operation == 3) {
         state->opacity = bn::clamp(value, 0, 100);
         actor_opacity_control = true;
-        for(int slot = 0; slot < sprite_count; ++slot) if(sprites[slot].has_value()) sprites[slot]->set_blending_enabled(false);
-        bool translucent = false;
-        for(const auto& actor : actor_visual_states) if(actor.occupied && actor.root >= 0 && actor.opacity < 100) {
-            for(int part = 0; part < sprite_group_parts(actor.root) && actor.root + part < sprite_count; ++part)
-                if(sprites[actor.root + part].has_value()) sprites[actor.root + part]->set_blending_enabled(true);
-            translucent = true;
-        }
-        if(state->opacity < 100 || !translucent) actor_opacity_percent = state->opacity;
-        if(bn::blending::fade_alpha() == 0) bn::blending::set_transparency_alpha(bn::fixed(actor_opacity_percent) / 100);
-        return true;
+        actor_opacity_percent = state->opacity;
+        if(!set_actor_blend({actor_id, state->opacity < 100})) return false;
+        return set_scene_blend(state->opacity);
     }
     auto palette = sprites[root]->palette();
     if(operation == 1) { palette.set_grayscale_intensity(bn::fixed(100 - bn::clamp(value, 0, 100)) / 100); return true; }
@@ -1183,23 +1972,37 @@ bool GraphicsManager::set_actor_visual_effect(const char* actor_id, int operatio
     return true;
 }
 
+void GraphicsManager::apply_sprite_group_scale(int root_slot, int value_x, int value_y)
+{
+    sprite_group_scale_percent[root_slot] = uint16_t(value_x);
+    sprite_group_scale_y_percent[root_slot] = uint16_t(value_y);
+    if(sprite_group_parts(root_slot) == 1)
+        sprites[root_slot]->set_scale(bn::fixed(value_x) / 100, bn::fixed(value_y) / 100);
+}
+
 bool GraphicsManager::set_actor_transform(const char* actor_id, int operation, int value, int duration_frames, int color)
 {
-    if(!actor_id || operation < 0 || operation > 2 || duration_frames < 1 || duration_frames > 600) return false;
+    if(!actor_id || (operation < 0 || operation > 3) || duration_frames < 1 || duration_frames > 600) return false;
     int index = actor_motion::same_text(actor_id, "__PLAYER__") ? GBA_STUDIO_MAX_ACTORS : -1;
     int slot = index >= 0 ? player_slot : -1;
     for(int i = 0; index < 0 && i < actor_count; ++i) if(actor_ids[i] == actor_id) { index = i; slot = actor_slots[i]; }
     if(index < 0 || slot < 0 || slot >= sprite_count || !sprites[slot]) return false;
     const int target = operation == 0 ? bn::clamp(value, -180, 180)
-        : operation == 1 ? bn::clamp(value, 10, 400) : bn::clamp(value, 0, 100);
+        : operation == 1 || operation == 3 ? bn::clamp(value, 10, 400) : bn::clamp(value, 0, 100);
     auto& tween = sprite_effect_states[index].channels[operation];
     tween.frame = 0; tween.duration = duration_frames; tween.target = target; tween.color = color;
     tween.start = operation == 0 ? int(sprites[slot]->rotation_angle())
-        : operation == 1 ? int(sprites[slot]->horizontal_scale() * 100)
+        : operation == 1 ? (sprite_group_scale_percent[slot] ? sprite_group_scale_percent[slot] : int(sprites[slot]->horizontal_scale() * 100))
+        : operation == 3 ? (sprite_group_scale_y_percent[slot] ? sprite_group_scale_y_percent[slot] : int(sprites[slot]->vertical_scale() * 100))
         : int(sprites[slot]->palette().fade_intensity() * 100);
     if(operation == 0 && tween.start > 180) tween.start -= 360;
     tween.active = duration_frames > 1;
-    if(!tween.active) apply_sprite_effect(*sprites[slot], operation, target, color);
+    if(!tween.active) {
+        if(operation == 1 || operation == 3) apply_sprite_group_scale(slot,
+            operation == 1 ? target : (sprite_group_scale_percent[slot] ? sprite_group_scale_percent[slot] : int(sprites[slot]->horizontal_scale() * 100)),
+            operation == 3 ? target : (sprite_group_scale_y_percent[slot] ? sprite_group_scale_y_percent[slot] : int(sprites[slot]->vertical_scale() * 100)));
+        else apply_sprite_effect(*sprites[slot], operation, target, color);
+    }
     return true;
 }
 
@@ -1210,28 +2013,245 @@ bool GraphicsManager::set_actor_effect(const char* actor_id, int rotation, int s
     const bool fade_enabled = fade_color && (fade_color[0] == 'b' || fade_color[0] == 'w');
     return set_actor_transform(actor_id, 0, rotation, duration_frames) &&
         set_actor_transform(actor_id, 1, scale_percent, duration_frames) &&
+        set_actor_transform(actor_id, 3, scale_percent, duration_frames) &&
         set_actor_transform(actor_id, 2, fade_enabled ? fade_intensity : 0, duration_frames,
             fade_enabled && fade_color[0] == 'b' ? 0 : 0xffffff) && set_actor_visible(actor_id, visible);
 }
 
 void GraphicsManager::update_sprite_effects()
 {
-    if(actor_opacity_control && bn::blending::fade_alpha() == 0)
-        bn::blending::set_transparency_alpha(bn::fixed(actor_opacity_percent) / 100);
     for(int index = 0; index <= GBA_STUDIO_MAX_ACTORS; ++index)
     {
         const int slot = index == GBA_STUDIO_MAX_ACTORS ? player_slot : index < actor_count ? actor_slots[index] : -1;
         if(slot < 0 || slot >= sprite_count || !sprites[slot]) continue;
-        for(int operation = 0; operation < 3; ++operation) {
+        bool scale_updated = false;
+        for(int operation = 0; operation < 4; ++operation) {
             auto& tween = sprite_effect_states[index].channels[operation];
             if(!tween.active) continue;
             const int frame = bn::min(++tween.frame, tween.duration);
             const int value = tween.start + (tween.target - tween.start) * frame / tween.duration;
-            apply_sprite_effect(*sprites[slot], operation, value, tween.color);
-            if(frame >= tween.duration) tween.active = false;
+            const bool finished = frame >= tween.duration;
+            if(operation == 1 || operation == 3) {
+                scale_updated = true;
+            }
+            else apply_sprite_effect(*sprites[slot], operation, value, tween.color);
+            if(finished) tween.active = false;
+        }
+        if(scale_updated) {
+            const auto axis_value = [&](int operation, int current) {
+                const auto& tween = sprite_effect_states[index].channels[operation];
+                return tween.duration > 0 && tween.frame > 0
+                    ? tween.start + (tween.target - tween.start) * tween.frame / tween.duration
+                    : current;
+            };
+            const int scale_x = axis_value(1, sprite_group_scale_percent[slot] ? sprite_group_scale_percent[slot] : int(sprites[slot]->horizontal_scale() * 100));
+            const int scale_y = axis_value(3, sprite_group_scale_y_percent[slot] ? sprite_group_scale_y_percent[slot] : int(sprites[slot]->vertical_scale() * 100));
+            apply_sprite_group_scale(slot, scale_x, scale_y);
         }
     }
 }
+
+#if __has_include("generated_composed_scale_assets.h")
+namespace
+{
+    struct ScaledActorPart
+    {
+        bn::sprite_ptr sprite;
+        int root;
+        bool used;
+    };
+    struct ScaledActorTiles
+    {
+        bn::sprite_tiles_ptr tiles;
+        const bn::tile* source;
+        int count;
+        bool used;
+        bool pending;
+    };
+    BN_DATA_EWRAM_BSS bn::vector<ScaledActorPart, 128> scaled_actor_parts;
+    BN_DATA_EWRAM_BSS bn::vector<ScaledActorTiles, 64> scaled_actor_tiles;
+    bn::vblank_callback_type previous_scaled_actor_vblank = nullptr;
+
+    void commit_scaled_actor_tiles()
+    {
+        for(auto& block : scaled_actor_tiles) {
+            if(!block.pending) continue;
+            if(auto vram = block.tiles.vram())
+                bn::memory::copy(*block.source, vram->size(), *vram->data());
+            block.pending = false;
+        }
+        if(previous_scaled_actor_vblank) previous_scaled_actor_vblank();
+    }
+
+    void detach_scaled_actor_vblank()
+    {
+        if(bn::core::vblank_callback() == commit_scaled_actor_tiles)
+            bn::core::set_vblank_callback(previous_scaled_actor_vblank);
+        previous_scaled_actor_vblank = nullptr;
+    }
+}
+
+void GraphicsManager::render_composed_scale()
+{
+    for(auto& part : scaled_actor_parts) part.used = false;
+    for(auto& tiles : scaled_actor_tiles) tiles.used = false;
+    const auto render_actor = [&](int root, int world_x, int world_y) {
+        if(root < 0 || root >= sprite_count || !sprites[root] || !sprite_resources[root]) return;
+        const int percent = sprite_group_scale_percent[root];
+        auto& original = *sprites[root];
+        const int parts_count = sprite_group_parts(root);
+        if(parts_count <= 1 || (!percent && !original.affine_mat())) return;
+        const auto erase_unused = [&] {
+            for(int index = scaled_actor_parts.size() - 1; index >= 0; --index) {
+                const auto& part = scaled_actor_parts[index];
+                if(part.root == root && !part.used) scaled_actor_parts.erase(scaled_actor_parts.begin() + index);
+            }
+        };
+        const auto restore_original = [&] {
+            erase_unused();
+            if(original.x() == 224) {
+                set_sprite_group_position(root, world_x, world_y);
+            }
+        };
+        const int percent_y = sprite_group_scale_y_percent[root] ? sprite_group_scale_y_percent[root] : percent;
+        if(percent == 0 || (percent == 100 && percent_y == 100) || !original.visible() || !sprite_tiles_items[root] ||
+           original.rotation_angle() != 0 || original.horizontal_shear() != 0 || original.vertical_shear() != 0) {
+            restore_original();
+            return;
+        }
+        const ComposedScaleAsset* asset = nullptr;
+        for(const auto& entry : generated_composed_scale_assets) {
+            if(actor_motion::same_text(entry.sprite_id, sprite_resources[root]->id)) {
+                asset = &entry;
+                break;
+            }
+        }
+        const auto current_tiles = original.tiles().tiles_ref();
+        const auto& source_item = *sprite_tiles_items[root];
+        const auto& source_tiles = source_item.tiles_ref();
+        const auto source_address = reinterpret_cast<uintptr_t>(source_tiles.data());
+        const auto current_address = current_tiles ? reinterpret_cast<uintptr_t>(current_tiles->data()) : 0;
+        if(!asset || current_address < source_address ||
+           current_address >= source_address + source_tiles.size() * sizeof(bn::tile)) {
+            restore_original();
+            return;
+        }
+        const int source_frame = int((current_address - source_address) / sizeof(bn::tile)) / source_item.tiles_count_per_graphic();
+        const ComposedScaleFrame* frame = nullptr;
+        for(int index = 0; index < asset->frames_count; ++index) {
+            const auto& entry = asset->frames[index];
+            if(entry.percent == percent && entry.percent_y == percent_y && entry.source_frame == source_frame) {
+                frame = &entry;
+                break;
+            }
+        }
+        if(!frame) {
+            restore_original();
+            return;
+        }
+        constexpr int block_size = 32;
+        const int screen_x = world_x - camera_x - 120;
+        const int screen_y = world_y - camera_y - 80;
+        const auto& resource = *sprite_resources[root];
+        const bool flip_x = sprite_flip_states[root].effective_x();
+        const bool flip_y = sprite_flip_states[root].effective_y();
+        // Mirror the raster about the center of its scaled canvas. Include
+        // transparent padding when reflecting a partial 32-pixel block.
+        const auto edge = [](int coordinate, int scale) {
+            const int numerator = coordinate * scale - 50;
+            return (numerator + (numerator > 0 ? 99 : 0)) / 100;
+        };
+        const int mirror_x = edge(-resource.canvas_origin_x, percent) +
+            edge(resource.frame_width * resource.composite_columns - resource.canvas_origin_x, percent);
+        const int mirror_y = edge(-resource.canvas_origin_y, percent_y) +
+            edge(resource.frame_height * resource.composite_rows - resource.canvas_origin_y, percent_y);
+        const auto left = [&](const ComposedScalePart& part) {
+            return screen_x + (flip_x ? mirror_x - part.x - block_size : part.x);
+        };
+        const auto top = [&](const ComposedScalePart& part) {
+            return screen_y + (flip_y ? mirror_y - part.y - block_size : part.y);
+        };
+        const auto on_screen = [&](const ComposedScalePart& part) {
+            return left(part) < 120 && left(part) + block_size > -120 &&
+                   top(part) < 80 && top(part) + block_size > -80;
+        };
+        const auto* first_part = asset->parts + frame->first_part;
+        const auto* end_part = first_part + frame->parts_count;
+        constexpr bn::sprite_shape_size shape(bn::sprite_shape::SQUARE, bn::sprite_size::BIG);
+        const auto bpp = asset->bits_per_pixel == 8 ? bn::bpp_mode::BPP_8 : bn::bpp_mode::BPP_4;
+        const int tiles_per_block = block_size * block_size * asset->bits_per_pixel / 256;
+        for(const auto* part = first_part; part < end_part; ++part) {
+            if(!on_screen(*part)) continue;
+            const auto* pixels = asset->graphics + part->graphics_index * tiles_per_block;
+            ScaledActorTiles* block = nullptr;
+            ScaledActorTiles* spare = nullptr;
+            for(auto& entry : scaled_actor_tiles) {
+                if(entry.source == pixels) {
+                    block = &entry;
+                    break;
+                }
+                if(!entry.used && entry.count == tiles_per_block) spare = &entry;
+            }
+            if(!block && spare) {
+                spare->source = pixels;
+                spare->pending = true;
+                block = spare;
+            }
+            if(!block && !scaled_actor_tiles.full()) {
+                if(auto tiles = bn::sprite_tiles_ptr::allocate_optional(tiles_per_block, bpp)) {
+                    scaled_actor_tiles.push_back(ScaledActorTiles{bn::move(*tiles), pixels, tiles_per_block, false, true});
+                    block = &scaled_actor_tiles.back();
+                }
+            }
+            ScaledActorPart* existing = nullptr;
+            for(auto& entry : scaled_actor_parts) if(entry.root == root && !entry.used) {
+                existing = &entry;
+                break;
+            }
+            if(block && !existing && !scaled_actor_parts.full()) {
+                auto sprite = bn::sprite_ptr::create_optional(shape, block->tiles, original.palette());
+                if(sprite) {
+                    scaled_actor_parts.push_back(ScaledActorPart{bn::move(*sprite), root, false});
+                    existing = &scaled_actor_parts.back();
+                }
+            }
+            if(!block || !existing) {
+                for(auto& entry : scaled_actor_parts) if(entry.root == root) entry.used = false;
+                restore_original();
+                return;
+            }
+            block->used = true;
+            existing->used = true;
+            if(existing->sprite.tiles() != block->tiles) existing->sprite.set_tiles(block->tiles);
+            existing->sprite.set_position(left(*part) + block_size / 2, top(*part) + block_size / 2);
+            existing->sprite.set_horizontal_flip(flip_x);
+            existing->sprite.set_vertical_flip(flip_y);
+            existing->sprite.set_palette(original.palette());
+            existing->sprite.set_bg_priority(original.bg_priority());
+            existing->sprite.set_z_order(original.z_order());
+            existing->sprite.set_blending_enabled(original.blending_enabled());
+        }
+        erase_unused();
+        // Keep logical visibility and animation state on the original sprites.
+        // Moving them past the display makes only the baked frame visible.
+        for(int index = root; index < root + parts_count && index < sprite_count; ++index)
+            if(sprites[index] && sprites[index]->x() != 224) sprites[index]->set_position(224, 0);
+    };
+    render_actor(player_slot, player_world_x, player_world_y);
+    for(int index = 0; index < actor_count; ++index)
+        render_actor(actor_slots[index], actor_world_x[index], actor_world_y[index]);
+    for(int index = scaled_actor_parts.size() - 1; index >= 0; --index)
+        if(!scaled_actor_parts[index].used) scaled_actor_parts.erase(scaled_actor_parts.begin() + index);
+    for(int index = scaled_actor_tiles.size() - 1; index >= 0; --index)
+        if(!scaled_actor_tiles[index].used) scaled_actor_tiles.erase(scaled_actor_tiles.begin() + index);
+    if(scaled_actor_tiles.empty()) {
+        detach_scaled_actor_vblank();
+    } else if(bn::core::vblank_callback() != commit_scaled_actor_tiles) {
+        previous_scaled_actor_vblank = bn::core::vblank_callback();
+        bn::core::set_vblank_callback(commit_scaled_actor_tiles);
+    }
+}
+#endif
 
 #endif
 ScriptTrigger GraphicsManager::get_script_trigger(int index, const ScriptTrigger& source) const
@@ -1314,18 +2334,76 @@ bool GraphicsManager::write_numeric_actor_property(const char* id, int property,
     return control_actor_animation({ id, "frame", animation->state_id, animation->animation_id, read_numeric_actor_property(id, 4), value, false });
 }
 
+bool GraphicsManager::actor_screen_position(const char* id, int& x, int& y) const
+{
+    int slot = -1;
+    if(actor_motion::same_text(id, "__PLAYER__"))
+    {
+        if(!currentScene) return false;
+        slot = player_slot;
+        x = player_world_x - camera_x;
+        y = player_world_y - camera_y;
+    }
+    else if(const auto* residence = actor_residence(id))
+    {
+        if(!residence->enabled) return false;
+        x = residence->x - camera_x;
+        y = residence->y - camera_y;
+        for(int index = 0; index < actor_count; ++index)
+        {
+            if(actor_ids[index] != id) continue;
+            slot = actor_slots[index];
+            x = actor_world_x[index] - camera_x;
+            y = actor_world_y[index] - camera_y;
+            break;
+        }
+    }
+    else
+    {
+        if(!currentScene || !currentScene->actors) return false;
+        for(int index = 0; index < currentScene->actors_count; ++index)
+        {
+            const auto& actor = currentScene->actors[index];
+            if(!actor_motion::same_text(id, actor.id) || (actor.sprite_id && *actor.sprite_id)) continue;
+            x = actor.x - camera_x;
+            y = actor.y - camera_y;
+            return true;
+        }
+        return false;
+    }
+    if(slot >= 0 && slot < sprite_count && sprite_resources[slot])
+    {
+        const auto& sprite = *sprite_resources[slot];
+        x += sprite.frame_width * bn::max(1, sprite.composite_columns) / 2 - sprite.canvas_origin_x;
+        y += sprite.frame_height * bn::max(1, sprite.composite_rows) / 2 - sprite.canvas_origin_y;
+    }
+    return true;
+}
+
+const char* GraphicsManager::actor_facing(const char* actor_id) const
+{
+    if(!actor_id || !actor_id[0]) actor_id = "__PLAYER__";
+    static constexpr const char* directions[] = {"up", "right", "down", "left"};
+    if(runtime_name_equal(actor_id, "__PLAYER__")) {
+        if(player_diagonal_direction) return player_diagonal_direction;
+        for(const char* direction : directions) if(player_direction == direction) return direction;
+        return "down";
+    }
+    return directions[read_numeric_actor_property(actor_id, 2)];
+}
+
 int GraphicsManager::read_numeric_actor_property(const char* actor_id, int property) const
 {
     if(!actor_id) return 0;
     int slot = -1, x = 0, y = 0;
     const char* direction = "right";
-    if(bn::string<64>(actor_id) == "__PLAYER__") {
+    if(actor_motion::same_text(actor_id, "__PLAYER__")) {
         slot = player_slot; x = player_world_x; y = player_world_y; direction = player_direction.data();
     } else {
         for(int index = 0; index < actor_count; ++index) if(actor_ids[index] == actor_id) {
             slot = actor_slots[index]; x = actor_world_x[index]; y = actor_world_y[index];
-            if(currentScene) for(int actor = 0; actor < currentScene->actors_count; ++actor)
-                if(bn::string<64>(currentScene->actors[actor].id) == actor_id) direction = currentScene->actors[actor].direction;
+            if(property == 2 && currentScene) for(int actor = 0; actor < currentScene->actors_count; ++actor)
+                if(actor_motion::same_text(currentScene->actors[actor].id, actor_id)) direction = currentScene->actors[actor].direction;
             if(actor_direction_override[index] >= 0) direction = actor_direction_override[index] == 0 ? "up" : actor_direction_override[index] == 1 ? "right" : actor_direction_override[index] == 2 ? "down" : "left";
             break;
         }
@@ -1408,7 +2486,10 @@ void GraphicsManager::set_camera_position(int x, int y)
             const int parallax_y = i < current_bgs_parallax_y.size() ? current_bgs_parallax_y[i] : 100;
             const int position_x = image_x + width / 2 - 120 - (camera_x * parallax_x) / 100;
             const int position_y = image_y + height / 2 - 80 - (camera_y * parallax_y) / 100;
-            if(current_bgs[i].has_value()) current_bgs[i]->set_position(position_x, position_y);
+            // Streamed backgrounds own their position and update it once in
+            // update_sprites(), together with the tile window. Avoid doing a
+            // second position write here during camera pans.
+            if(current_bgs[i].has_value() && !tile_streams[i]) current_bgs[i]->set_position(position_x, position_y);
 #if GBA_STUDIO_FEATURE_BACKGROUND_TRANSFORM
             if(current_affine_bgs[i].has_value()) current_affine_bgs[i]->set_position(position_x, position_y);
 #endif
@@ -1470,6 +2551,7 @@ bool GraphicsManager::configure_movement(const MovementEventData& data)
     if(!currentScene || !data.actor_id || !*data.actor_id) return false;
     if(actor_motion::same_text(data.actor_id, "__PLAYER__")) {
         player_physics.configure(data);
+        if(data.reset) player_physics.reset_for_scene(currentScene->scene_type);
         return true;
     }
     for(int i = 0; i < actor_count; ++i) if(actor_ids[i] == data.actor_id) {
@@ -1601,7 +2683,8 @@ void GraphicsManager::move_player_from_input()
         return -1;
     };
     const auto blockedAt = [&](int test_x, int test_y, int test_dx, int test_dy) {
-        return blockingCollisionAt(test_x, test_y, test_dx, test_dy) >= 0;
+        return blockingCollisionAt(test_x, test_y, test_dx, test_dy) >= 0 ||
+            (player && script_actor_blocked("__PLAYER__", *player, test_x, test_y));
     };
     const auto supportCollisionAt = [&](int test_x, int test_y) {
         const int player_bottom = test_y + collision_offset_y + collision_height;
@@ -1695,6 +2778,8 @@ void GraphicsManager::move_player_from_input()
         }
     }
 
+    player_diagonal_direction = !platformer && dx && dy
+        ? (dy < 0 ? (dx < 0 ? "up-left" : "up-right") : (dx < 0 ? "down-left" : "down-right")) : nullptr;
     if(dx < 0) player_direction = "left";
     else if(dx > 0) player_direction = "right";
     else if(!platformer && dy < 0) player_direction = "up";
@@ -1818,6 +2903,7 @@ void GraphicsManager::init_bg_slots()
     for(auto& background : current_affine_bgs) background.reset();
 #endif
     current_bgs.clear();
+    for(auto& stream : tile_streams) stream.reset();
     current_bgs_id.clear();
     current_bgs_x.clear();
     current_bgs_y.clear();
@@ -1943,7 +3029,8 @@ void GraphicsManager::render_scene_regular_bg(const Scenes& scene)
             auto bg_item = get_bg_item_from_name(bg_resource->name);
             if(bg_item.has_value())
             {
-                auto bg_ptr = bn::regular_bg_ptr::create(bg_item.value());
+                if(layer.tile_stream) tile_streams[layer.layerId] = bn::make_unique<BackgroundTileStreamState>(*layer.tile_stream);
+                auto bg_ptr = layer.tile_stream ? tile_streams[layer.layerId]->create(bg_item.value()) : bn::regular_bg_ptr::create(bg_item.value());
                 if(layer.paletteId && layer.paletteId[0] != '\0')
                 {
                     const BackgroundPalette* palette = get_background_palette_by_id(bn::string<64>(layer.paletteId));
@@ -2001,6 +3088,14 @@ void GraphicsManager::render_scene_regular_bg(const Scenes& scene)
                 current_bgs_id[layer.layerId] = layer.backgroundId;
                 current_bgs_x[layer.layerId] = layer.x;
                 current_bgs_y[layer.layerId] = layer.y;
+                if(tile_streams[layer.layerId]) {
+                    for(int animation_index = 0; animation_index < scene.tile_animations_count; ++animation_index) {
+                        const TileAnimation& animation = scene.tile_animations[animation_index];
+                        if(animation.layer_id == layer.layerId && animation.frame_tile_indices && animation.frames_count > 0)
+                            tile_streams[layer.layerId]->animate(animation.target_tile_index, animation.frame_tile_indices[bn::clamp(animation.initial_frame, 0, animation.frames_count - 1)]);
+                    }
+                    tile_streams[layer.layerId]->update(*current_bgs[layer.layerId], camera_x - layer.x, camera_y - layer.y);
+                }
 
                 BN_LOG("Background carregado com sucesso: ", bg_resource->name);
             }
@@ -2019,6 +3114,9 @@ void GraphicsManager::render_scene_regular_bg(const Scenes& scene)
             current_bgs_id[layer.layerId] = bn::string<64>();
         }
     }
+    bool streamed = false;
+    for(const auto& stream : tile_streams) streamed = streamed || bool(stream);
+    if(streamed) bn::core::update();
 }
 
 void GraphicsManager::render_scene_bitmap_bg(const Scenes& scene)
@@ -2159,6 +3257,7 @@ bn::vector<bn::regular_bg_ptr, 4> GraphicsManager::load_next_regular_background_
                     bg_ptr.set_visible(layer.visible);
 
                     current_bgs[i] = bg_ptr;
+                    tile_streams[i].reset();
                     current_bgs_id[i] = layer.background_id;
                     result.push_back(bg_ptr);
 
@@ -2180,6 +3279,7 @@ bn::vector<bn::regular_bg_ptr, 4> GraphicsManager::load_next_regular_background_
                 if(i < current_bgs.size())
                 {
                     current_bgs[i] = bg_ptr;
+                    tile_streams[i].reset();
                 }
                 else
                 {
@@ -2311,6 +3411,9 @@ bn::optional<bn::sp_direct_bitmap_bg_ptr> GraphicsManager::load_next_bitmap_back
 }
 
 void GraphicsManager::change_layer(const bn::vector<LayerArgs, 4>& changeLayer) {
+#if GBA_STUDIO_FEATURE_BACKGROUND_FADE
+    interrupt_background_fade();
+#endif
     bn::string<64> scene_type = currentScene->scene_type;
     BN_LOG("[change_layer] Scene type: ", scene_type.data());
     if(!(scene_type == "Logo") && !(scene_type == "Point Click")) {
@@ -2417,6 +3520,9 @@ void GraphicsManager::change_single_layer(int layer_id, const bn::string<64>& ba
     // Old projects may have persisted an arbitrary layer before the editor
     // constrained bitmap scenes. Their only valid native layer is Layer 2.
     const int safe_layer = bitmap_scene ? 2 : bn::clamp(layer_id, 0, 3);
+#if GBA_STUDIO_FEATURE_BACKGROUND_FADE
+    if(background_fade_owner && background_fade_owner->layer == safe_layer) interrupt_background_fade();
+#endif
     // A scene may not have a serialized entry for this layer yet. Keep all
     // native layer slots available so a Change Background event can create
     // the requested layer instead of appending it at the wrong index.
@@ -2451,6 +3557,7 @@ void GraphicsManager::change_single_layer(int layer_id, const bn::string<64>& ba
         if(background_id.empty())
         {
             current_bgs[safe_layer].reset();
+            tile_streams[safe_layer].reset();
             current_bgs_id[safe_layer] = bn::string<64>();
             return;
         }
@@ -2477,6 +3584,7 @@ void GraphicsManager::change_single_layer(int layer_id, const bn::string<64>& ba
             // Butano releases the old tiles, palette and map before acquiring
             // the replacement, while retaining the background's native slot.
             current_bgs[safe_layer]->set_item(item.value());
+            tile_streams[safe_layer].reset();
         }
         else
         {
@@ -2569,7 +3677,10 @@ void GraphicsManager::update_default_palettes() {
     for(int layer = 0; layer < current_bgs_id.size() && layer < 4; ++layer) {
         auto native = get_layer_palette(layer);
         if(!native) { slot_palette_sources[layer] = nullptr; slot_palette_backgrounds[layer] = nullptr; layer_palette_overrides[layer] = nullptr; continue; }
-        const Backgrounds* background = get_background_by_id(current_bgs_id[layer]);
+        const Backgrounds* background = slot_palette_backgrounds[layer];
+        if(background && slot_palette_sources[layer] && slot_palette_native_ids[layer] == native->id() &&
+           current_bgs_id[layer] == background->id) continue;
+        background = get_background_by_id(current_bgs_id[layer]);
         if(!background) continue;
         // Avoid looking up the graphics item (and logging its name) every
         // frame when neither the source nor the native palette has changed.
@@ -2610,6 +3721,29 @@ void GraphicsManager::change_palette_layer(int layer_id, const char* const* pale
     auto bg_item = get_bg_item_from_name(background->name);
     if(!bg_item.has_value()) return;
 
+    // Colorize entries keep their logical slot identity when the build packs
+    // their colors into physical banks. Recolor those entries in place so the
+    // tiles retain their map indices, bank offsets and native palette format.
+    const auto original_colors = bg_item->palette_item().colors_ref();
+    if(auto native = get_layer_palette(safe_layer)) {
+        bool has_bindings = false;
+        for(int color = 0; color < original_colors.size() && color < native->colors_count(); ++color) {
+            const int binding = get_slot_palette_binding(background->name, original_colors[color].data());
+            if(binding < 0) continue;
+            has_bindings = true;
+            const int slot = binding / 16;
+            const char* id = !restore_palette && palette_ids ? palette_ids[slot] : nullptr;
+            const BackgroundPalette* palette = resolve_palette_reference(id, slot);
+            if(palette && palette->colors && binding % 16 < palette->colors_count) {
+                native->set_color(color, palette->colors[binding % 16]);
+            }
+        }
+        if(has_bindings) {
+            layer_palette_overrides[safe_layer] = restore_palette ? nullptr : palette_ids;
+            return;
+        }
+    }
+
     if(restore_palette) {
         layer_palette_overrides[safe_layer] = nullptr;
         slot_palette_sources[safe_layer] = nullptr;
@@ -2626,7 +3760,6 @@ void GraphicsManager::change_palette_layer(int layer_id, const char* const* pale
     // highest bank actually used by this event; asking Butano for all 256
     // colors makes a one-bank palette fail whenever another layer already
     // owns a few palette banks.
-    const auto original_colors = bg_item->palette_item().colors_ref();
     int colors_count = original_colors.size();
     for(int index = 0; index < 256; ++index) colors[index] = index < original_colors.size() ? original_colors[index] : bn::color(0, 0, 0);
     if(palette_ids) {
@@ -2640,7 +3773,7 @@ void GraphicsManager::change_palette_layer(int layer_id, const char* const* pale
             }
         }
     }
-    auto bpp = bn::bpp_mode::BPP_4;
+    auto bpp = bg_item->palette_item().bpp();
 #if GBA_STUDIO_FEATURE_BACKGROUND_TRANSFORM
     if(affine) bpp = bn::bpp_mode::BPP_8;
 #endif
@@ -2752,7 +3885,24 @@ const Scenes* GraphicsManager::load_next_scene_by_id(const bn::string<64>& scene
 
     // A scene owns its currently visible sprites. Remove the previous player
     // before rendering and creating the one requested by Change Scene.
+#if GBA_STUDIO_FEATURE_TRANSITION_MASK
+    cancel_transition_mask();
+#endif
+#if GBA_STUDIO_FEATURE_HBE
+    HbeManager::instance().disable_spotlight();
+    HbeManager::instance().disable_position_wave();
+#endif
+#if GBA_STUDIO_FEATURE_BACKGROUND_FADE
+    cancel_background_fade();
+#endif
     clear_sprites();
+    blend_top_weight = 100;
+    blend_bottom_weight = 0;
+    player_blend = false;
+    for(int layer = 0; layer < 4; ++layer) {
+        background_blend_top[layer] = false;
+        background_blend_bottom[layer] = false;
+    }
 
     // Setar a currente scene para conseguir ser usada as funÃƒÆ’Ã‚Â§ÃƒÆ’Ã‚Âµes
     setScene(scene);
@@ -2791,10 +3941,11 @@ const Scenes* GraphicsManager::load_next_scene_by_id(const bn::string<64>& scene
     // 6. Desenha tiles
 
 
+    apply_scene_blend();
     return scene;
 }
 
-bn::optional<bn::sprite_ptr> GraphicsManager::create_sprite(const bn::sprite_item& item, int x, int y)
+bn::optional<bn::sprite_ptr> GraphicsManager::create_sprite(const bn::sprite_item& item, int x, int y, int frame)
 {
     int slot = -1;
     for(int index = 0; index < sprite_count; ++index)
@@ -2802,7 +3953,7 @@ bn::optional<bn::sprite_ptr> GraphicsManager::create_sprite(const bn::sprite_ite
     if(slot < 0 && sprite_count < MAX_SPRITES) slot = sprite_count++;
     if(slot >= 0)
     {
-        auto created = item.create_sprite_optional(x, y);
+        auto created = item.create_sprite_optional(x, y, frame);
         if(!created) return bn::nullopt;
         auto spr = created.value();
         // Screen fades only affect sprites that opt in to blending.
@@ -2816,6 +3967,7 @@ bn::optional<bn::sprite_ptr> GraphicsManager::create_sprite(const bn::sprite_ite
         sprites[slot] = spr;
         sprite_tiles_items[slot].reset();
         sprite_resources[slot] = nullptr;
+        sprite_flip_states[slot] = {};
         sprite_animations[slot] = nullptr;
         sprite_main_states[slot] = nullptr;
         sprite_animation_frames[slot] = 0;
@@ -2843,10 +3995,16 @@ bn::optional<bn::sprite_ptr> GraphicsManager::create_sprite(
         const SpriteAnimationDefinition& animation = resource.animations[i];
         if(resource.animations_count > 0 && !actor_motion::same_text(animation.state_id, resource.animations[0].state_id)) continue;
         const int parts_count = bn::max(1, resource.composite_columns) * bn::max(1, resource.composite_rows);
-        if(!animation.animation_type || bn::string<16>(animation.animation_type) != "idle" ||
+        const bool cursor_static = actor_motion::same_text(animation.animation_type, "static");
+        if((!cursor_static && !actor_motion::same_text(animation.animation_type, "idle")) ||
            !animation_frames_fit_composite(animation, item.tiles_item().graphics_count(), parts_count))
         {
             continue;
+        }
+
+        if(cursor_static) {
+            idle_animation = &animation;
+            break;
         }
 
         if(!idle_animation)
@@ -2854,7 +4012,7 @@ bn::optional<bn::sprite_ptr> GraphicsManager::create_sprite(
             idle_animation = &animation;
         }
 
-        const bn::string<32> animation_id(animation.animation_id ? animation.animation_id : "");
+        const bn::string<32> animation_id(animation.key() ? animation.key() : "");
         if(animation_id == directional_idle || animation_id == "idle" ||
            (animation_id == "idle-right" && direction && bn::string<16>(direction) == "left"))
         {
@@ -2868,8 +4026,8 @@ bn::optional<bn::sprite_ptr> GraphicsManager::create_sprite(
 
     const bool flip_horizontally = idle_animation && direction &&
         bn::string<16>(direction) == "left" &&
-        (bn::string<32>(idle_animation->animation_id ? idle_animation->animation_id : "") == "idle-right" ||
-         bn::string<32>(idle_animation->animation_id ? idle_animation->animation_id : "") == "idle") &&
+        (bn::string<32>(idle_animation->key() ? idle_animation->key() : "") == "idle-right" ||
+         bn::string<32>(idle_animation->key() ? idle_animation->key() : "") == "idle") &&
         idle_animation->flip_right_to_create_left_frames;
 
     // Frames refer to the sprite asset materialized during transcode.
@@ -2899,7 +4057,14 @@ bn::optional<bn::sprite_ptr> GraphicsManager::create_sprite(
         const int row = part / columns;
         auto created = item.create_sprite_optional(x + column * resource.frame_width, y + row * resource.frame_height, initial_frame + part);
         if(!created) {
-            for(int previous = 0; previous < part; ++previous) sprites[root_slot + previous].reset();
+            for(int previous = 0; previous < part; ++previous) {
+                const int failed_slot = root_slot + previous;
+                sprites[failed_slot].reset();
+                sprite_tiles_items[failed_slot].reset();
+                sprite_resources[failed_slot] = nullptr;
+                sprite_animations[failed_slot] = nullptr;
+                sprite_main_states[failed_slot] = nullptr;
+            }
             return bn::nullopt;
         }
         auto spr = created.value();
@@ -2915,6 +4080,7 @@ bn::optional<bn::sprite_ptr> GraphicsManager::create_sprite(
         sprites[slot] = spr;
         sprite_tiles_items[slot] = item.tiles_item();
         sprite_resources[slot] = &resource;
+        sprite_flip_states[slot] = {flip_horizontally, false, false, false};
         sprite_animations[slot] = idle_animation;
         sprite_main_states[slot] = idle_animation ? idle_animation->state_id : resource.animations_count > 0 ? resource.animations[0].state_id : nullptr;
         sprite_animation_frames[slot] = 0;
@@ -2923,6 +4089,11 @@ bn::optional<bn::sprite_ptr> GraphicsManager::create_sprite(
         sprite_animation_modes[slot] = 0;
         sprite_animation_reverse[slot] = false;
         sprite_composite_part_index[slot] = part;
+#if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
+        sprite_group_scale_percent[slot] = 0;
+        sprite_group_scale_y_percent[slot] = 0;
+        sprite_group_scale_y_percent[slot] = 0;
+#endif
         sprite_script_motion[slot] = false;
         sprite_script_climb_direction[slot] = 0;
     }
@@ -2985,12 +4156,13 @@ void GraphicsManager::update_tile_animations()
         if(animation.layer_id < 0 || animation.layer_id >= 4 ||
            !loaded_layers[animation.layer_id] || !animation.frame_tile_indices ||
            animation.frames_count <= 0 || animation.target_tile_index < 0 ||
-           animation.target_tile_index >= 1024)
+           (animation.target_tile_index >= 1024 && !tile_streams[animation.layer_id]))
         {
             continue;
         }
 
         const auto write_frame = [&](int frame) {
+            if(tile_streams[animation.layer_id]) { tile_streams[animation.layer_id]->animate(animation.target_tile_index, animation.frame_tile_indices[frame]); return; }
             const auto write = [&](auto tiles, int stride) {
                 const auto tile_data = tiles.tiles_ref();
                 const int source = animation.frame_tile_indices[frame] * stride;
@@ -3055,7 +4227,7 @@ void GraphicsManager::sync_shooter_projectiles(const ShooterKit& shooter, const 
                 auto created = item->create_sprite_optional(screen_x, screen_y, resource->idle_frame);
                 if(!created) continue;
                 created->set_bg_priority(2);
-                created->set_blending_enabled(true);
+                created->set_blending_enabled(false);
                 shooter_projectile_sprites[slot] = created;
             }
             else
@@ -3132,7 +4304,7 @@ void GraphicsManager::sync_shooter_drops(const ShooterKit& shooter)
             auto created = item->create_sprite_optional(screen_x, screen_y, resource->idle_frame);
             if(!created) continue;
             created->set_bg_priority(2);
-            created->set_blending_enabled(true);
+            created->set_blending_enabled(false);
             shooter_drop_sprites[slot] = created;
             shooter_drop_ids[slot] = drop_id;
         }
@@ -3191,7 +4363,8 @@ void GraphicsManager::update_actor_physics()
 void GraphicsManager::update_sprites()
 {
     update_default_palettes();
-    update_actor_residency();
+    // Offscreen eviction cancels scripts and their button bindings.
+    if(!ExecutionPause::paused.actors) update_actor_residency();
     update_actor_physics();
     update_emote_animations();
 #if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
@@ -3201,6 +4374,9 @@ void GraphicsManager::update_sprites()
     update_background_animations();
 #endif
     update_tile_animations();
+    apply_scene_blend();
+    for(int layer = 0; layer < 4; ++layer) if(tile_streams[layer] && layer < current_bgs.size() && current_bgs[layer])
+        tile_streams[layer]->update(*current_bgs[layer], (camera_x * current_bgs_parallax_x[layer]) / 100 - current_bgs_x[layer], (camera_y * current_bgs_parallax_y[layer]) / 100 - current_bgs_y[layer]);
     for(int i = 0; i < sprite_count; ++i)
     {
         if(!sprites[i].has_value() || !sprite_animations[i] || !sprite_tiles_items[i].has_value())
@@ -3223,28 +4399,8 @@ void GraphicsManager::update_sprites()
             continue;
         }
 
-        // Animation speed is stored as the editor's selectable level. Keep
-        // this table in sync with the editor labels (0, 0.47, 0.94, 1.88,
-        // 3.75, 7.5, 15, 30 and 60 FPS).
-        const int speed = sprite_animation_speeds[i];
-        if(speed <= 0)
-        {
-            continue;
-        }
-        int wait_updates = 1;
-        switch(speed)
-        {
-            case 1: wait_updates = 128; break;
-            case 2: wait_updates = 64; break;
-            case 3: wait_updates = 32; break;
-            case 4: wait_updates = 16; break;
-            case 5: wait_updates = 8; break;
-            case 6: wait_updates = 4; break;
-            case 7: wait_updates = 2; break;
-            case 8: wait_updates = 1; break;
-            default: wait_updates = speed >= 60 ? 1 : bn::max(1, 60 / speed); break;
-        }
-        if(++sprite_animation_updates[i] < wait_updates)
+        const int wait_updates = sprite_animation::updates_per_frame(sprite_animation_speeds[i]);
+        if(!wait_updates || ++sprite_animation_updates[i] < wait_updates)
         {
             continue;
         }
@@ -3269,10 +4425,14 @@ void GraphicsManager::update_sprites()
             sprites[i]->set_tiles(sprite_tiles_items[i].value(), next_tile);
         }
     }
+#if GBA_STUDIO_FEATURE_SPRITE_EFFECTS && __has_include("generated_composed_scale_assets.h")
+    render_composed_scale();
+#endif
 }
 
 void GraphicsManager::update_emote_animations()
 {
+    bool refresh_blend = false;
     for(EmoteAnimationState& state : emote_animations)
     {
         if(!state.occupied || !state.sprite) continue;
@@ -3296,19 +4456,31 @@ void GraphicsManager::update_emote_animations()
                     break;
                 }
         }
-        if(!found || ++state.elapsed_frames >= 36)
+        refresh_blend = refresh_blend || state.fade_in || state.fade_out;
+        if(!found || ++state.elapsed_frames >= state.duration_frames)
         {
             remove_sprite(state.sprite.value());
             state = EmoteAnimationState();
             continue;
         }
-        const int hop = state.elapsed_frames < 8 ? state.elapsed_frames : 8;
+        const int hop = state.move ? std::min(state.elapsed_frames, 8) : 0;
         state.sprite->set_position(world_x - camera_x - 120, world_y - camera_y - 80 - state.distance - hop);
+        state.playback.advance();
+        sync_emote_frame(state);
     }
+    if(refresh_blend) apply_scene_blend();
 }
 
 void GraphicsManager::clear_sprites()
 {
+#if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
+    cancel_actor_fade();
+#if __has_include("generated_composed_scale_assets.h")
+    scaled_actor_parts.clear();
+    scaled_actor_tiles.clear();
+    detach_scaled_actor_vblank();
+#endif
+#endif
 #if GBA_STUDIO_FEATURE_MOTION
     ActorMotionManager::instance().cancel();
 #endif
@@ -3393,10 +4565,10 @@ bool GraphicsManager::capture_game_world(GameWorldState& output) const
         bool active = false;
         for(int index = 0; index < actor_count; ++index) if(actor_definitions[index] == &definition) { active = true; break; }
         if(active || (!residence.enabled && definition.spawn_prefab_id)) continue;
-        if(residence.enabled && !definition.spawn_prefab_id && residence.x == definition.x && residence.y == definition.y && residence.visible) continue;
+        if(residence.enabled && !definition.spawn_prefab_id && residence.x == definition.x && residence.y == definition.y && residence.visible && !residence.sprite_override) continue;
         if(output.actors_count == GBA_STUDIO_MAX_ACTOR_DEFINITIONS + 1) return false;
         auto& actor = output.actors[output.actors_count++];
-        actor.id = game_save_key(definition.id); actor.sprite = game_save_key(definition.sprite_id);
+        actor.id = game_save_key(definition.id); actor.sprite = game_save_key(residence.sprite_override ? residence.sprite_override->id : definition.sprite_id);
         actor.x = residence.x; actor.y = residence.y; actor.visible = residence.visible;
         actor.mode = residence.enabled ? 3 : 4; // dormant / explicitly removed
     }
@@ -3441,7 +4613,8 @@ bool GraphicsManager::restore_game_world(const GameWorldState& saved)
         const char* direction = actor.direction == 0 ? "up" : actor.direction == 1 ? "right" : actor.direction == 2 ? "down" : "left";
         if(actor.mode >= 3) {
             auto* residence = actor_residence(id);
-            if(player || !residence || game_save_key(residence->definition->sprite_id) != actor.sprite) return false;
+            if(player || !residence) return false;
+            residence->sprite_override = get_sprite_by_save_key(actor.sprite);
             residence->enabled = actor.mode == 3;
             residence->x = actor.x; residence->y = actor.y; residence->visible = actor.visible != 0;
             continue;
@@ -3453,6 +4626,7 @@ bool GraphicsManager::restore_game_world(const GameWorldState& saved)
             game_save_restoring = false;
             if(!spawned) return false;
         }
+        if(!change_actor_sprite(id, get_sprite_by_save_key(actor.sprite)->id)) return false;
         actor_motion::State state;
         const auto* body = read_script_actor_state(id, state);
         if(!body || game_save_key(body->id) != actor.sprite) return false;

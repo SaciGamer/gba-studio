@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { calculateSceneSpriteBudget, spriteObjectCount } from '../dist/shared/sceneSpriteBudget.js';
 import { createSpriteCanvasPlan } from '../dist/main/utils/builders/spriteCanvasPlan.js';
+import { transitionMaskKey, TRANSITION_SPRITE_COUNT } from '../dist/shared/transitionMask.js';
+import { dialogueSpriteCount, menuSpriteCount } from '../dist/shared/dialogueSpriteBudget.js';
 
 const ids = ['2f591f1d-270c-40ec-89c0-9f925ab68f23','0aa307ad-7329-4599-bc39-8f8c909f6dcb','0e061a11-74e7-4848-a95b-fc25f5683cee','54897b71-abac-4e4b-9cf2-e9ac7d6f420e','91487fda-588f-4276-9629-f1d92f1ea24a','0265a5f1-b33c-450d-88a8-aa3d353de808','1f6579b7-ce2d-455f-a4c6-794973c81c71','a6d52c5f-bc31-4080-86a5-3e1bf92d9068','1a58c41f-2505-47fd-933b-acf97dd715c5','35bbc69f-7475-4717-8ba9-749d22bf67b0'];
 const [sceneId,spriteId,prefabId,actorId,scriptId,otherPrefabId] = ids;
@@ -44,6 +46,24 @@ assert.ok(budget([],{triggers:[{id:actorId,onEnterScript:[spawn()]}]}).unbounded
 assert.equal(budget([spawn()],{}, {prefabs:[{...prefab,actor:{...prefab.actor,onInitScript:[event('EVENT_REMOVE_ACTOR',{actorId:'__SELF__'})]}}]}).peakSprites,1);
 assert.equal(budget([spawn()],{}, {prefabs:[{...prefab,actor:{...prefab.actor,onInitScript:[event('EVENT_REMOVE_ACTOR',{actorId})]}}]}).peakSprites,1);
 assert.equal(budget([event('EVENT_CHANGE_SCENE',{sceneId}),spawn()]).peakSprites,0);
+const transitionMask = 'xadrez-em-blocos.png';
+const maskOptions = { transitionMaskSprites: new Map([[transitionMaskKey(transitionMask, false), TRANSITION_SPRITE_COUNT]]) };
+const maskedFade = () => event('EVENT_FADE_OUT', { transitionMask });
+const maskedChange = fadeSpeed => event('EVENT_CHANGE_SCENE', { sceneId, transitionMask, fadeSpeed });
+const maskedBudget = budget([spawn(), maskedFade(), maskedFade(), maskedChange(2)], {}, maskOptions);
+assert.equal(maskedBudget.peakSprites, 21);
+assert.equal(maskedBudget.transitionSprites, 20);
+assert.deepEqual(maskedBudget.transitionMasks, [{ filename: transitionMask, invert: false }]);
+assert.equal(budget([maskedChange({ kind: 'number', value: 0 })], {}, maskOptions).peakSprites, 0);
+assert.equal(dialogueSpriteCount({ text: '12345\nA', portraitEnabled: true, avatarImage: 'hero.png' }), 8);
+assert.equal(dialogueSpriteCount({ text: 'A\nB\nC\nD', showFrame: false }), 3);
+assert.equal(menuSpriteCount({ optionA: 'Yes', optionB: 'No', showFrame: false }), 6);
+const dialogue = waitAction => event('EVENT_DISPLAY_DIALOGUE', { text: 'ABCDE', waitAction });
+assert.equal(budget([spawn(), dialogue(true), maskedChange(2)], {}, maskOptions).peakSprites, 21);
+const overlapping = budget([spawn(), dialogue(false), maskedChange(2)], {}, maskOptions);
+assert.equal(overlapping.peakSprites, 27);
+assert.equal(overlapping.dialogueSprites, 6);
+assert.equal(budget([spawn(), dialogue(false), event('EVENT_HIDE_DIALOGUE'), maskedChange(2)], {}, maskOptions).peakSprites, 21);
 for(const [width,height] of [[8,8],[16,16],[64,64],[96,64],[128,64],[128,128]]) {
  const resource={...sprite,playerFrameWidth:width,playerFrameHeight:height,imageWidth:width,imageHeight:height};
  const plan=createSpriteCanvasPlan(resource,width,height);
@@ -51,6 +71,19 @@ for(const [width,height] of [[8,8],[16,16],[64,64],[96,64],[128,64],[128,128]]) 
 }
 const composed={...sprite,playerFrameWidth:128,playerFrameHeight:64};
 assert.equal(budget([spawn(),spawn()],{}, {sprites:[composed]}).peakSprites,4);
+const fullOam = { ...sprite, playerFrameWidth: 8, playerFrameHeight: 4096 };
+const fullOamPlan = createSpriteCanvasPlan(fullOam, 8, 4096);
+assert.equal(fullOamPlan.partsColumns * fullOamPlan.partsRows, 128);
+assert.equal(budget([], { actors: [{ id: actorId, spriteId }] }, { sprites: [fullOam] }).peakSprites, 128);
+assert.equal(budget([], { actors: [{ id: actorId, spriteId }] }, {
+  sprites: [fullOam, { ...sprite, id: otherPrefabId }],
+  hasPlayer: true,
+  playerSpriteId: otherPrefabId,
+}).peakSprites, 129);
+const overOam = { ...fullOam, playerFrameHeight: 4128 };
+const overOamPlan = createSpriteCanvasPlan(overOam, 8, 4128);
+assert.equal(overOamPlan.partsColumns * overOamPlan.partsRows, 129);
+assert.equal(budget([], { actors: [{ id: actorId, spriteId }] }, { sprites: [overOam] }).peakSprites, 129);
 const animated={...sprite,playerAnimationStates:[{id:actorId,animations:[{id:scriptId,frames:Array(64).fill(0)}]}]};
 assert.equal(spriteObjectCount(animated),1,'64 animation frames occupy a single hardware object');
 console.log('Scene sprite budget passed: player, composite packing, animation frames, persistent spawns, despawn peaks, repeat loops, triggers, reusable calls, branches, Self, comments and scene changes.');

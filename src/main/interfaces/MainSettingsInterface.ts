@@ -17,6 +17,8 @@ export interface IMainSettings extends IBaseSettings {
     startAnimSpeed: number;
     startDirection: 'up' | 'down' | 'left' | 'right';
     fadeDirection: 0 | 1;
+    backgroundColorMode?: 'black' | 'white' | 'custom';
+    backgroundColor?: string;
     inputMap?: Record<string, string[]>;
     inputMapsBySceneType?: import('../../shared/inputMap').SceneInputMaps;
     inputGroups?: import('../../shared/inputGroups').InputGroups;
@@ -65,6 +67,7 @@ interface SpriteCanvasFrame {
     width: number;
     height: number;
     pieces: Array<{
+        paletteSlot?: number;
         id: string;
         sourceX: number;
         sourceY: number;
@@ -83,10 +86,13 @@ export interface IUserSettings extends IBaseSettings {
 }
 
 export interface IProjectSettings extends IFileSettings {
+    projectFormatVersion?: number;
+    id?: string;
     name: string | null;
     author: string;
     notes: string;
     cartridgeImage?: string | null;
+    webCartridgeIntro?: boolean;
 }
 
 export interface IFileSettings extends IBaseSettings {

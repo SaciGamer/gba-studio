@@ -17,7 +17,7 @@ export async function inspectBackgroundAnimation(image: any, context: any, args:
   canvas.width = Math.ceil(geometry.paddedImageWidth / 256) * 256;
   canvas.height = Math.ceil(geometry.paddedImageHeight / 256) * 256;
   if (canvas.width > 16384 || canvas.height > 16384) throw new Error('Regular background dimension limit exceeded');
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('Canvas unavailable');
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(source, 0, 0);
@@ -79,7 +79,7 @@ export async function inspectAffineLayer(scene: any, layer: any, background: any
   const canvas = document.createElement('canvas');
   canvas.width = custom ? Number(scene.width) || 256 : image?.width || 256;
   canvas.height = custom ? Number(scene.height) || 256 : image?.height || 256;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('Canvas unavailable');
   ctx.imageSmoothingEnabled = false;
   const columns8 = Math.ceil(canvas.width / 8);

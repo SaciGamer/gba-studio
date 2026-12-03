@@ -13,7 +13,8 @@ export function preparePrefabSpawns(files: ResourceFile[]): void {
   }
   const scripts = new Map(files.filter(file => file.jsonContent?._resourceType === 'scripts').flatMap(file => ((file.jsonContent as any).scripts ?? []).map((script: any) => [script.id, script] as const)));
   const visit = (value: any, required: Set<string>, called: Set<string>): void => {
-    if (!value || typeof value !== 'object' || value.args?.__comment) return;
+    if (!value || typeof value !== 'object' || value._deleted) return;
+    if (value.command && (value.args?.__comment || value.disabled === true || value.enabled === false)) return;
     if (['EVENT_SPAWN_ACTOR', 'EVENT_ACTOR_SPAWN'].includes(value.command) && value.args?.source === 'prefab') {
       const id = value.args.prefabId;
       const prefab = prefabs.get(id);
@@ -27,9 +28,6 @@ export function preparePrefabSpawns(files: ResourceFile[]): void {
     }
     for (const child of Object.values(value)) visit(child, required, called);
   };
-  // Validate reusable scripts too, but only reserve pools in scenes that can
-  // actually execute them. Inactive pools must not multiply across the project.
-  for (const script of scripts.values()) visit(script, new Set(), new Set());
   for (const file of files) {
     if (file.jsonContent?._resourceType !== 'scene') continue;
     const scene = file.jsonContent as any;

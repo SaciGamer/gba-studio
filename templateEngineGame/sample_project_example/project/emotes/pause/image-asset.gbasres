@@ -1,0 +1,15 @@
+{
+  "id": "73993c0f-aa89-47de-ad2c-796123380cd5",
+  "_resourceType": "image-asset",
+  "folder": "emotes",
+  "filename": "pause.png",
+  "sourceFilename": "pause.png",
+  "aliases": [
+    "pause.png",
+    "pause"
+  ],
+  "fingerprint": "b83405e54092dbba0ebc85a3ea4f013c82cb494624202d64b898c3d5f6760109",
+  "sourceSize": 154,
+  "sourceModifiedAt": 1791551866806.1367,
+  "sourceFileId": "1090506678:5629499534482469"
+}

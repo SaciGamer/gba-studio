@@ -8,7 +8,7 @@ let handler;
 function visit(n){if(ts.isVariableDeclaration(n)&&n.name.getText(ast)==='editFromInspector')handler=n.initializer.getText(ast);ts.forEachChild(n,visit);}visit(ast);
 assert.ok(handler);
 let calls=[],selected,group;
-const context={selectedNote:{row:2,note:49},selectedNotes:[{row:2,note:49},{row:8,note:56}],selectedChannel:1,
+const context={selectedNote:{row:2,note:49},selectedNotes:[{row:2,note:49},{row:8,note:56}],selectedChannel:1,instrument:1,
  findExistingNote:n=>({...n,patternIndex:3}),props:{onEditNoteProperties:(notes,patch)=>{calls.push({notes,patch});return true;}},
  setSelectedNote:n=>selected=n,setSelectedNotes:n=>group=n,selectionAnchor:{current:null},setInstrument:()=>{},};
 vm.createContext(context);vm.runInContext(ts.transpile(`var edit=${handler}`,{target:ts.ScriptTarget.ES2022}),context);

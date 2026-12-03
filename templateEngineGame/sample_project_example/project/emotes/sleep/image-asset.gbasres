@@ -1,0 +1,15 @@
+{
+  "id": "f465288b-f24b-4970-a0ea-cedced37d905",
+  "_resourceType": "image-asset",
+  "folder": "emotes",
+  "filename": "sleep.png",
+  "sourceFilename": "sleep.png",
+  "aliases": [
+    "sleep.png",
+    "sleep"
+  ],
+  "fingerprint": "004dfe538a710e70c6d202ee0def49f85cc980e2db41014078ed3965f6c2f290",
+  "sourceSize": 168,
+  "sourceModifiedAt": 1791552238509.2517,
+  "sourceFileId": "1090506678:1688849860490059"
+}

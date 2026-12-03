@@ -1,0 +1,19 @@
+{
+  "id": "4e3034db-6737-4ed3-a3f7-a98f2beb4ad3",
+  "_resourceType": "image-asset",
+  "folder": "backgrounds",
+  "filename": "title_game_over.bmp",
+  "sourceFilename": "title_game_over.bmp",
+  "aliases": [
+    "title_game_over.bmp",
+    "title_game_over"
+  ],
+  "fingerprint": "7ced7d3bcce39dce1f9a8b7b177cd6e3b4db1c310cc4a939d4dbeb0807a520a9",
+  "sourceSize": 66614,
+  "sourceModifiedAt": 1763174784623.331,
+  "sourceFileId": "1090506678:12103423999029273",
+  "paletteTreatment": {
+    "equalize": true,
+    "limit": 0
+  }
+}

@@ -1,4 +1,4 @@
-import { LinkOutlined, SearchOutlined } from '@ant-design/icons';
+import { LinkOutlined, SearchOutlined } from '@/components/common/EditorIcons';
 import { App, Button, Empty, Flex, Input, Layout, Table, Tag, theme, Typography } from 'antd';
 import React, { useMemo, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
@@ -7,6 +7,7 @@ import useAppContexts from '@/providers/contexts/AppContexts';
 import { IScriptsElement } from '@/providers/contexts/interfaces/ISceneElement';
 import ResourceDropSurface from './ResourceDropSurface';
 import { truncateUtf8 } from '@/utils/dialogueText';
+import { sanitizeMappedFontText } from '../../../../../shared/mappedFontGlyphs';
 
 type DialogueSceneScriptKey = 'script' | 'playerHit1Script' | 'playerHit2Script' | 'playerHit3Script';
 type DialoguePathSegment = number | 'then' | 'else';
@@ -47,9 +48,8 @@ function DialogueEditorShell({ title, search, actions, children }: { title: stri
   );
 }
 
-const sanitizeDialogueText = (value: string) => value.replace(/[^\x20-\x7EÁÉÍÓÚÜÑáéíóúüñ¡¿\n]/g, '');
 
-const dialogueTextCommands = new Set(['EVENT_DISPLAY_DIALOGUE', 'EVENT_DIALOGUE_SHOW', 'EVENT_TEXT_SCROLL', 'EVENT_DIALOGUE', 'EVENT_TEXT', 'EVENT_SHOW_TEXT']);
+const dialogueTextCommands = new Set(['EVENT_DISPLAY_DIALOGUE', 'EVENT_DIALOGUE_SHOW', 'EVENT_DIALOGUE', 'EVENT_TEXT', 'EVENT_SHOW_TEXT']);
 const dialogueChoiceCommands = new Set(['EVENT_DIALOGUE_CHOICE', 'EVENT_MENU_OPEN', 'EVENT_CHOICE']);
 
 function dialogueTextPaths(event: IScriptsElement): DialogueArgPathSegment[][] {
@@ -69,7 +69,7 @@ function dialogueTextPaths(event: IScriptsElement): DialogueArgPathSegment[][] {
   return fields.filter(path => Object.prototype.hasOwnProperty.call(args, String(path[0])));
 }
 
-function collectRows(items: IScriptsElement[] | undefined, sceneId: string, scene: string, owner: string, target: DialogueTarget, rows: DialogueRow[], parentPath: DialoguePathSegment[] = []) {
+function collectRows(items: IScriptsElement[] | undefined, sceneId: string, scene: string, owner: string, target: DialogueTarget, rows: DialogueRow[], t: (key: string, params?: Record<string, string | number>) => string, parentPath: DialoguePathSegment[] = []) {
   (items ?? []).forEach((event, index) => {
     const path = [...parentPath, index];
     const args = event.args as Record<string, unknown> | undefined;
@@ -77,7 +77,7 @@ function collectRows(items: IScriptsElement[] | undefined, sceneId: string, scen
     const isChoiceGroup = dialogueChoiceCommands.has(event.command) && textPaths.length > 1;
     const eventRows = textPaths.map((textPath, textIndex) => {
       const text = String(textPath.reduce<unknown>((value, key) => (value as any)?.[key], args) ?? '');
-      const fieldName = textPath[0] === 'prompt' ? 'Prompt' : textPath[0] === 'options' ? `Option ${Number(textPath[1]) + 1}` : String(textPath[0]);
+      const fieldName = textPath[0] === 'prompt' ? t('dialogue.fields.prompt') : textPath[0] === 'options' ? t('dialogue.fields.option', { index: Number(textPath[1]) + 1 }) : textPath[0] === 'optionA' ? t('events.menu.optionA') : textPath[0] === 'optionB' ? t('events.menu.optionB') : String(textPath[0]);
       return { id: event.id, sceneId, scene, owner: isChoiceGroup && textIndex > 0 ? fieldName : owner, command: event.command, target, path, textPath, text };
     });
     if (isChoiceGroup) {
@@ -86,8 +86,8 @@ function collectRows(items: IScriptsElement[] | undefined, sceneId: string, scen
     } else {
       rows.push(...eventRows);
     }
-    collectRows(event.children?.then, sceneId, scene, owner, target, rows, [...path, 'then']);
-    collectRows(event.children?.else, sceneId, scene, owner, target, rows, [...path, 'else']);
+    collectRows(event.children?.then, sceneId, scene, owner, target, rows, t, [...path, 'then']);
+    collectRows(event.children?.else, sceneId, scene, owner, target, rows, t, [...path, 'else']);
   });
 }
 
@@ -146,26 +146,26 @@ export default function DialogueReviewEditor({ onOpenScene }: { onOpenScene?: (s
     const result: DialogueRow[] = [];
     scenes.filter(scene => !scene._deleted).forEach(scene => {
       const sceneTarget = (scriptKey: DialogueSceneScriptKey): DialogueTarget => ({ type: 'scene', scriptKey });
-      collectRows(scene.script, scene.id, scene.name, 'On Init', sceneTarget('script'), result);
-      collectRows(scene.playerHit1Script, scene.id, scene.name, 'Player Hit 1', sceneTarget('playerHit1Script'), result);
-      collectRows(scene.playerHit2Script, scene.id, scene.name, 'Player Hit 2', sceneTarget('playerHit2Script'), result);
-      collectRows(scene.playerHit3Script, scene.id, scene.name, 'Player Hit 3', sceneTarget('playerHit3Script'), result);
+      collectRows(scene.script, scene.id, scene.name, t('events.attentionLocation.init'), sceneTarget('script'), result, t);
+      collectRows(scene.playerHit1Script, scene.id, scene.name, t('events.attentionLocation.hitGroup', { group: 1 }), sceneTarget('playerHit1Script'), result, t);
+      collectRows(scene.playerHit2Script, scene.id, scene.name, t('events.attentionLocation.hitGroup', { group: 2 }), sceneTarget('playerHit2Script'), result, t);
+      collectRows(scene.playerHit3Script, scene.id, scene.name, t('events.attentionLocation.hitGroup', { group: 3 }), sceneTarget('playerHit3Script'), result, t);
       (scene.actors ?? []).forEach(actor => {
         if (!actor.id) return;
         const scripts = actor as typeof actor & Record<string, IScriptsElement[] | undefined>;
         const actorTarget = (scriptKey: DialogueActorScriptKey): DialogueTarget => ({ type: 'actor', objectId: actor.id, scriptKey });
-        collectRows(scripts.onInteractScript, scene.id, scene.name, `${actor.name || 'Actor'} / On Interact`, actorTarget('onInteractScript'), result);
-        collectRows(scripts.onInitScript, scene.id, scene.name, `${actor.name || 'Actor'} / On Init`, actorTarget('onInitScript'), result);
-        collectRows(scripts.onUpdateScript, scene.id, scene.name, `${actor.name || 'Actor'} / On Update`, actorTarget('onUpdateScript'), result);
+        collectRows(scripts.onInteractScript, scene.id, scene.name, `${actor.name || t('values.actor')} / ${t('events.attentionLocation.interact')}`, actorTarget('onInteractScript'), result, t);
+        collectRows(scripts.onInitScript, scene.id, scene.name, `${actor.name || t('values.actor')} / ${t('events.attentionLocation.init')}`, actorTarget('onInitScript'), result, t);
+        collectRows(scripts.onUpdateScript, scene.id, scene.name, `${actor.name || t('values.actor')} / ${t('events.attentionLocation.update')}`, actorTarget('onUpdateScript'), result, t);
       });
       (scene.triggers ?? []).forEach(trigger => {
         const triggerTarget = (scriptKey: DialogueTriggerScriptKey): DialogueTarget => ({ type: 'trigger', objectId: trigger.id, scriptKey });
-        collectRows(trigger.script, scene.id, scene.name, `${trigger.name || 'Trigger'} / Script`, triggerTarget('script'), result);
-        collectRows(trigger.onEnterScript, scene.id, scene.name, `${trigger.name || 'Trigger'} / On Enter`, triggerTarget('onEnterScript'), result);
-        collectRows(trigger.onLeaveScript, scene.id, scene.name, `${trigger.name || 'Trigger'} / On Leave`, triggerTarget('onLeaveScript'), result);
-        collectRows(trigger.onInteractScript, scene.id, scene.name, `${trigger.name || 'Trigger'} / On Interact`, triggerTarget('onInteractScript'), result);
-        collectRows(trigger.onInitScript, scene.id, scene.name, `${trigger.name || 'Trigger'} / On Init`, triggerTarget('onInitScript'), result);
-        collectRows(trigger.onUpdateScript, scene.id, scene.name, `${trigger.name || 'Trigger'} / On Update`, triggerTarget('onUpdateScript'), result);
+        collectRows(trigger.script, scene.id, scene.name, `${trigger.name || t('values.triggerName')} / ${t('events.attentionLocation.script')}`, triggerTarget('script'), result, t);
+        collectRows(trigger.onEnterScript, scene.id, scene.name, `${trigger.name || t('values.triggerName')} / ${t('events.attentionLocation.enter')}`, triggerTarget('onEnterScript'), result, t);
+        collectRows(trigger.onLeaveScript, scene.id, scene.name, `${trigger.name || t('values.triggerName')} / ${t('events.attentionLocation.leave')}`, triggerTarget('onLeaveScript'), result, t);
+        collectRows(trigger.onInteractScript, scene.id, scene.name, `${trigger.name || t('values.triggerName')} / ${t('events.attentionLocation.interact')}`, triggerTarget('onInteractScript'), result, t);
+        collectRows(trigger.onInitScript, scene.id, scene.name, `${trigger.name || t('values.triggerName')} / ${t('events.attentionLocation.init')}`, triggerTarget('onInitScript'), result, t);
+        collectRows(trigger.onUpdateScript, scene.id, scene.name, `${trigger.name || t('values.triggerName')} / ${t('events.attentionLocation.update')}`, triggerTarget('onUpdateScript'), result, t);
       });
     });
     const matches = (row: DialogueRow) => `${row.scene} ${row.owner} ${row.text} ${row.command}`.toLowerCase().includes(search.toLowerCase());
@@ -175,7 +175,7 @@ export default function DialogueReviewEditor({ onOpenScene }: { onOpenScene?: (s
       return [{ ...row, ...(row.children ? { children: children ?? [] } : {}) }];
     });
     return filterGroups(result);
-  }, [scenes, search]);
+  }, [scenes, search, t]);
 
   const updateDialogueText = (row: DialogueRow, text: string) => {
     setScenes(previous => previous.map(scene => {
@@ -203,12 +203,12 @@ export default function DialogueReviewEditor({ onOpenScene }: { onOpenScene?: (s
   const createDialogueFromText = (text: string) => {
     const target = scenes.find(scene => !scene._deleted);
     if (!target) {
-      message.error('Create a scene before dropping dialogue text.');
+      message.error(t("dialogue.interface.createASceneBeforeDroppingDialogueText"));
       return;
     }
-    const dialogue = { id: uuidv4(), command: 'EVENT_DISPLAY_DIALOGUE', args: { text: truncateUtf8(sanitizeDialogueText(text)), horizontalAlign: 'left', verticalAlign: 'bottom', animate: true } };
+    const dialogue = { id: uuidv4(), command: 'EVENT_DISPLAY_DIALOGUE', args: { text: truncateUtf8(sanitizeMappedFontText(text)), horizontalAlign: 'left', verticalAlign: 'bottom', animate: true } };
     setScenes(previous => previous.map(scene => scene.id === target.id ? { ...scene, script: [...(scene.script ?? []), dialogue], _saved: false } : scene));
-    message.success(`Dialogue added to ${target.name}`);
+    message.success(t("dialogue.interface.dialogueAddedTo", { value0: String(target.name) }));
   };
 
   return (
@@ -220,11 +220,11 @@ export default function DialogueReviewEditor({ onOpenScene }: { onOpenScene?: (s
       <ResourceDropSurface onFiles={() => undefined} onText={createDialogueFromText} acceptFiles={false} hint={t('common.dropTextDialogue')}>
       {rows.length === 0 ? <Empty description={t('common.noItems')} /> : (
         <Table rowKey={getRowKey} dataSource={rows} expandable={{ defaultExpandAllRows: true }} pagination={{ pageSize: 20 }} columns={[
-          { title: 'Ref', key: 'ref', width: 56, onCell: subdialogueCell, render: (_value, row: DialogueRow) => <Button type="text" size="small" aria-label={`Open scene ${row.scene}`} title={`Open scene ${row.scene}`} icon={<LinkOutlined />} onClick={() => onOpenScene?.(row.sceneId)} /> },
-          { title: 'Scene', dataIndex: 'scene', width: 180, onCell: subdialogueCell },
-          { title: 'Trigger', dataIndex: 'owner', width: 140, onCell: subdialogueCell },
-          { title: 'Command', dataIndex: 'command', width: 180, onCell: subdialogueCell, render: value => <Tag>{value}</Tag> },
-          { title: 'Text', dataIndex: 'text', onCell: subdialogueCell, render: (_value, row: DialogueRow) => <Input.TextArea variant={editingRowKey === getRowKey(row) ? 'outlined' : 'borderless'} value={row.text} autoSize={{ minRows: 1, maxRows: 4 }} onClick={event => event.stopPropagation()} onFocus={() => setEditingRowKey(getRowKey(row))} onBlur={() => setEditingRowKey(null)} onChange={event => updateDialogueText(row, truncateUtf8(sanitizeDialogueText(event.target.value)))} style={{ paddingInline: editingRowKey === getRowKey(row) ? undefined : 0, background: 'transparent' }} /> },
+          { title: t("dialogue.interface.ref"), key: 'ref', width: 56, onCell: subdialogueCell, render: (_value, row: DialogueRow) => <Button type="text" size="small" aria-label={t("dialogue.interface.openScene", { value0: String(row.scene) })} title={t("dialogue.interface.openScene", { value0: String(row.scene) })} icon={<LinkOutlined />} onClick={() => onOpenScene?.(row.sceneId)} /> },
+          { title: t("dialogue.interface.scene"), dataIndex: 'scene', width: 180, onCell: subdialogueCell },
+          { title: t("values.triggerName"), dataIndex: 'owner', width: 140, onCell: subdialogueCell },
+          { title: t("dialogue.interface.command"), dataIndex: 'command', width: 180, onCell: subdialogueCell, render: value => <Tag>{value}</Tag> },
+          { title: t("scripts.type.string"), dataIndex: 'text', onCell: subdialogueCell, render: (_value, row: DialogueRow) => <Input.TextArea variant={editingRowKey === getRowKey(row) ? 'outlined' : 'borderless'} value={row.text} autoSize={{ minRows: 1, maxRows: 4 }} onClick={event => event.stopPropagation()} onFocus={() => setEditingRowKey(getRowKey(row))} onBlur={() => setEditingRowKey(null)} onChange={event => updateDialogueText(row, truncateUtf8(sanitizeMappedFontText(event.target.value)))} style={{ paddingInline: editingRowKey === getRowKey(row) ? undefined : 0, background: 'transparent' }} /> },
         ]} />
       )}
       </ResourceDropSurface>

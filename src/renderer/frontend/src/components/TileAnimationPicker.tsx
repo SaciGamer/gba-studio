@@ -34,13 +34,13 @@ export default function TileAnimationPicker({ tilesets, tilesetId, value, title,
     context.drawImage(tileset.image, 0, 0);
   }, [tileset, count, columns, rows]);
 
-  return <Modal open title={title} onCancel={onClose} footer={null} width={720} destroyOnClose>
+  return <Modal open title={title} onCancel={onClose} footer={null} width={720} destroyOnHidden>
     <Typography.Paragraph type="secondary">{t('tileAnimations.pickerHint')}</Typography.Paragraph>
     <Space direction="vertical" size={8} style={{ display: 'flex' }}>
       <Flex role="group" aria-label={t('tileAnimations.sourceTileset')} gap={4} wrap>
         {tilesets.map(item => <Button key={item.id} size="small" type={tileset?.id === item.id ? 'primary' : 'default'} aria-pressed={tileset?.id === item.id} onClick={() => setSelectedTilesetId(item.id)}>{item.name}</Button>)}
       </Flex>
-      <div style={{ maxHeight: 'min(55vh, 420px)', overflow: 'auto', border: `1px solid ${token.colorBorder}`, borderRadius: token.borderRadius, background: token.colorFillTertiary }}>
+      <div dir="ltr" style={{ maxHeight: 'min(55vh, 420px)', overflow: 'auto', border: `1px solid ${token.colorBorder}`, borderRadius: token.borderRadius, background: token.colorFillTertiary }}>
       <div style={{ position: 'relative', width: columns * cellSize, height: rows * cellSize }}>
         <canvas ref={canvasRef} aria-label={t('tileAnimations.tilesetPreview')} style={{ display: 'block', width: columns * cellSize, height: rows * cellSize, imageRendering: 'pixelated' }} />
         <div style={{ position: 'absolute', inset: 0, display: 'grid', gridTemplateColumns: `repeat(${columns}, ${cellSize}px)`, gridAutoRows: cellSize }}>

@@ -4,12 +4,14 @@ import { hasAssetReferenceWarning } from '../../../../shared/events/sceneReferen
 import { useI18n } from '@/i18n/I18n';
 import DirectionRadioGroup from './DirectionRadioGroup';
 import { MOVEMENT_SPEED_OPTIONS, ANIMATION_SPEED_OPTIONS } from '@/utils/movementSpeedOptions';
+import PlayerSpriteSheetField from './PlayerSpriteSheetField';
+import { initialPlayerSpriteId } from '../../../../shared/playerSprite';
 import SceneLayersThumbnail from './SceneLayersThumbnail';
 import useAppContexts from "@/providers/contexts/AppContexts";
 import { IProjectSettings } from "@/providers/contexts/interfaces/IProjectElement";
 import { ISceneSettings } from "@/providers/contexts/interfaces/ISceneElement";
 import { IMainSettings } from "@/providers/contexts/interfaces/ISettingElement";
-import { CaretDownFilled, CaretLeftFilled, CaretRightFilled, CaretUpFilled } from "@ant-design/icons";
+import { CaretDownFilled, CaretLeftFilled, CaretRightFilled, CaretUpFilled } from "@/components/common/EditorIcons";
 import { Button, Checkbox, Divider, Flex, Form, Input, Radio, Select, Space, theme, Typography } from "antd";
 import StepInputNumber, { InputNumber } from './StepInputNumber';
 import { Content } from "antd/es/layout/layout";
@@ -20,6 +22,7 @@ import React, { useEffect, useState } from "react";
 const { useToken } = theme;
 
 const UserSettingsForm: React.FC = () => {
+  const { t } = useI18n();
   const [form] = Form.useForm();
   const { token } = useToken();
   // const [loading, setLoading] = useState(true);
@@ -87,7 +90,7 @@ const UserSettingsForm: React.FC = () => {
       <Divider style={{ margin: `${token.margin}px 0` }} />
 
       {/* Author */}
-      <Form.Item name="author" label="Author">
+      <Form.Item name="author" label={t("settings.author")}>
         <Input />
       </Form.Item>
 
@@ -159,6 +162,7 @@ export const CombatConfigEditor: React.FC<{
   settings: IMainSettings;
   setSettings: React.Dispatch<React.SetStateAction<IMainSettings>>;
 }> = ({ settings, setSettings }) => {
+  const { t } = useI18n();
   const config = settings.combatConfig ?? {};
   const update = (field: keyof NonNullable<IMainSettings['combatConfig']>, value: number | null) => {
     setSettings(previous => ({
@@ -175,8 +179,8 @@ export const CombatConfigEditor: React.FC<{
     ['defaultDamage', 'Default Damage', 255],
   ] as const;
   return <Space direction="vertical" style={{ width: '100%' }}>
-    <Typography.Text strong>Combat Config</Typography.Text>
-    <Typography.Text type="secondary">Fixed runtime budgets used by combat kits; values are validated before the ROM build.</Typography.Text>
+    <Typography.Text strong>{t("world.defaults.combatConfig")}</Typography.Text>
+    <Typography.Text type="secondary">{t("world.defaults.fixedRuntimeBudgetsUsedByCombatKits")}</Typography.Text>
     <Flex wrap="wrap" gap={8}>
       {fields.map(([field, label, max]) => (
         <Flex key={field} vertical style={{ minWidth: 108, flex: '1 1 108px' }}>
@@ -201,34 +205,35 @@ export const ShooterConfigEditor: React.FC<{
     setSettings(previous => ({ ...previous, shooterConfig: { ...(previous.shooterConfig ?? {}), defaultWaveId }, _saved: false }));
   };
   return <Space direction="vertical" style={{ width: '100%' }}>
-    <Typography.Text strong>Shooter Config</Typography.Text>
-    <Typography.Text type="secondary">Defaults used by the reusable shooter kit when a wave does not specify its own ID.</Typography.Text>
-    <Form.Item label="Default wave" style={{ marginBottom: 8 }}>
-      <Input aria-label="Default shooter wave" value={config.defaultWaveId ?? ''} placeholder="wave_01" onChange={event => updateWave(event.target.value)} />
+    <Typography.Text strong>{t("world.defaults.shooterConfig")}</Typography.Text>
+    <Typography.Text type="secondary">{t("world.defaults.defaultsUsedByTheReusableShooterKit")}</Typography.Text>
+    <Form.Item label={t("world.defaults.defaultWave")} style={{ marginBottom: 8 }}>
+      <Input aria-label={t("world.defaults.defaultShooterWave")} value={config.defaultWaveId ?? ''} placeholder="wave_01" onChange={event => updateWave(event.target.value)} />
     </Form.Item>
-    <Form.Item label="Projectile sprite" validateStatus={hasAssetReferenceWarning(config, 'projectileSpriteId') ? 'warning' : undefined} style={{ marginBottom: 8 }}>
+    <Form.Item label={t("world.defaults.projectileSprite")} validateStatus={hasAssetReferenceWarning(config, 'projectileSpriteId') ? 'warning' : undefined} style={{ marginBottom: 8 }}>
       <WarningField warning={hasAssetReferenceWarning(config, 'projectileSpriteId')} message={t('events.missingReference')}>
-      <Input status={hasAssetReferenceWarning(config, 'projectileSpriteId') ? 'warning' : undefined} aria-label="Shooter projectile sprite" value={config.projectileSpriteId ?? ''} placeholder="bullet" onChange={event => setSettings(previous => ({ ...previous, shooterConfig: { ...(previous.shooterConfig ?? {}), projectileSpriteId: event.target.value }, _saved: false }))} />
+      <Input status={hasAssetReferenceWarning(config, 'projectileSpriteId') ? 'warning' : undefined} aria-label={t("world.defaults.shooterProjectileSprite")} value={config.projectileSpriteId ?? ''} placeholder="bullet" onChange={event => setSettings(previous => ({ ...previous, shooterConfig: { ...(previous.shooterConfig ?? {}), projectileSpriteId: event.target.value }, _saved: false }))} />
       </WarningField>
     </Form.Item>
     <Flex wrap="wrap" gap={8}>
       <Flex vertical style={{ minWidth: 108, flex: '1 1 108px' }}>
-        <Typography.Text type="secondary">Player HP</Typography.Text>
-        <InputNumber aria-label="Shooter player HP" min={0} max={255} value={config.playerHitPoints} onChange={value => updateNumber('playerHitPoints', value)} />
+        <Typography.Text type="secondary">{t("world.defaults.playerHp")}</Typography.Text>
+        <InputNumber aria-label={t("world.defaults.shooterPlayerHp")} min={0} max={255} value={config.playerHitPoints} onChange={value => updateNumber('playerHitPoints', value)} />
       </Flex>
       <Flex vertical style={{ minWidth: 108, flex: '1 1 108px' }}>
-        <Typography.Text type="secondary">Default Damage</Typography.Text>
-        <InputNumber aria-label="Shooter default damage" min={0} max={255} value={config.defaultDamage} onChange={value => updateNumber('defaultDamage', value)} />
+        <Typography.Text type="secondary">{t("world.defaults.defaultDamage")}</Typography.Text>
+        <InputNumber aria-label={t("world.defaults.shooterDefaultDamage")} min={0} max={255} value={config.defaultDamage} onChange={value => updateNumber('defaultDamage', value)} />
       </Flex>
       <Flex vertical style={{ minWidth: 108, flex: '1 1 108px' }}>
-        <Typography.Text type="secondary">Boss HP</Typography.Text>
-        <InputNumber aria-label="Shooter boss HP" min={1} max={65535} value={config.bossHitPoints} onChange={value => updateNumber('bossHitPoints', value)} />
+        <Typography.Text type="secondary">{t("world.defaults.bossHp")}</Typography.Text>
+        <InputNumber aria-label={t("world.defaults.shooterBossHp")} min={1} max={65535} value={config.bossHitPoints} onChange={value => updateNumber('bossHitPoints', value)} />
       </Flex>
     </Flex>
   </Space>;
 };
 
 const GameSettingsForm: React.FC<IGameSettingsForm> = ({ controllerView }) => {
+  const { t } = useI18n();
   const { token } = useToken();
   const [form] = Form.useForm();
   // const [loading, setLoading] = useState(true);
@@ -250,16 +255,16 @@ const GameSettingsForm: React.FC<IGameSettingsForm> = ({ controllerView }) => {
     return () => { active = false; window.removeEventListener('gba-studio:game-world-preferences', changed); };
   }, []);
   const positionBounds = (scene: ISceneSettings | undefined, axis: 'width' | 'height') => {
-    const sprite = spriteResources.find(item => item.id === settings.playerSpriteId);
+    const sprite = spriteResources.find(item => item.id === initialPlayerSpriteId(scene, settings));
     const size = Number(axis === 'width' ? sprite?.playerFrameWidth ?? 16 : sprite?.playerFrameHeight ?? 16);
     const origin = Number(axis === 'width' ? sprite?.playerCanvasOriginX ?? 0 : sprite?.playerCanvasOriginY ?? 8);
     const min = origin / 16;
     const max = (Math.max(0, (scene?.[axis] ?? 240) - size) + origin) / 16;
     return { min, max };
   };
-  const optionsMoveSpeed = MOVEMENT_SPEED_OPTIONS;
+  const optionsMoveSpeed = MOVEMENT_SPEED_OPTIONS.map(option => ({ ...option, label: t(option.labelKey) }));
   const customSpeed = customSpeedRequested || !optionsMoveSpeed.some(option => option.value === settings?.startMoveSpeed);
-  const optionsAnimSpeed = ANIMATION_SPEED_OPTIONS;
+  const optionsAnimSpeed = ANIMATION_SPEED_OPTIONS.map(option => ({ ...option, label: t(option.labelKey) }));
 
   const clampPlayerPosition = (settings: IMainSettings, scene: ISceneSettings) => {
     const maxX = positionBounds(scene, 'width').max;
@@ -334,11 +339,11 @@ const GameSettingsForm: React.FC<IGameSettingsForm> = ({ controllerView }) => {
       initialValues={settings}
       onValuesChange={handleValuesChange} // Captura mudanças em tempo real
     >
-      <Form.Item name="startSceneId" label="Starting Scene" style={{ flex: 1, textAlign: 'center' }}>
+      <Form.Item name="startSceneId" label={t("world.defaults.startingScene")} style={{ flex: 1, textAlign: 'center' }}>
         <Select
           showSearch
           optionFilterProp="label"
-          placeholder="Select Starting Scene"
+          placeholder={t("world.defaults.selectStartingScene")}
           // value={scenes.filter(sf => !sf._deleted && sf.id === settings.startSceneId) ?? null }
           options={scenes.filter(sf => !sf._deleted).map(scene => ({
             value: scene.id, // ID único da cena
@@ -362,7 +367,7 @@ const GameSettingsForm: React.FC<IGameSettingsForm> = ({ controllerView }) => {
             const scene = scenes.find(item => item.id === String(value));
             if (!scene) return label;
             return (
-              <span style={{ display: 'inline-flex', width: '100%', height: 40, boxSizing: 'border-box', alignItems: 'center', justifyContent: 'flex-start', gap: 8, lineHeight: 1, textAlign: 'left' }}>
+              <span style={{ display: 'inline-flex', width: '100%', height: 40, boxSizing: 'border-box', alignItems: 'center', justifyContent: 'flex-start', gap: 8, lineHeight: 1, textAlign: 'start' }}>
                 <SceneLayersThumbnail
                   scene={scene}
                   alt={scene.name}
@@ -379,14 +384,15 @@ const GameSettingsForm: React.FC<IGameSettingsForm> = ({ controllerView }) => {
       {/* More Settings */}
       <Space style={{ display: "flex", justifyContent: "flex-end", alignItems: "center" }}>
         <Button type="default" onClick={handleMoreSettings}>
-          More Settings
+
+          {t("world.defaults.moreSettings")}
         </Button>
       </Space>
 
       <Divider style={{ margin: `${token.margin}px 0` }} />
 
       {/* Direction */}
-      <Form.Item name="startDirection" label="Direction">
+      <Form.Item name="startDirection" label={t("prefabs.direction")}>
         <DirectionRadioGroup buttonStyle="solid" style={{ width: '100%', display: "flex" }}>
           <Radio.Button value="left" style={{ flex: 1, textAlign: 'center' }}>
             <CaretLeftFilled />
@@ -404,7 +410,7 @@ const GameSettingsForm: React.FC<IGameSettingsForm> = ({ controllerView }) => {
       </Form.Item>
       
       {/* Start Position */}
-      <Typography.Paragraph >Start Position</Typography.Paragraph>
+      <Typography.Paragraph >{t("world.defaults.startPosition")}</Typography.Paragraph>
       <Flex gap={8}>
         <Form.Item name={"startX"} noStyle style={{ flex: 1, minWidth: 0 }}>
           <InputNumber addonBefore="X" step={positionSnap / 16} min={positionBounds(scenes.find(scene => scene.id === settings.startSceneId), 'width').min} max={getSceneMax(settings.startSceneId, 15, 'width')} style={{ width: '100%' }}/>
@@ -416,17 +422,19 @@ const GameSettingsForm: React.FC<IGameSettingsForm> = ({ controllerView }) => {
 
       <Divider style={{ margin: `${token.margin}px 0` }} />
 
+      <PlayerSpriteSheetField />
+
       <Flex gap={8} align="flex-start">
         {/* Movement Speed - Dynamic */}
         {customSpeed ? (
-          <Form.Item label="Movement Speed" style={{ flex: 1, minWidth: 0, textAlign: 'center', marginBottom: 0 }}>
+          <Form.Item label={t("world.defaults.movementSpeed")} style={{ flex: 1, minWidth: 0, textAlign: 'center', marginBottom: 0 }}>
             <InputNumber
-              aria-label="Movement Speed"
+              aria-label={t("world.defaults.movementSpeed")}
               style={{ width: '100%' }}
               min={0.00}
               max={10.0}
               step={0.0625}
-              placeholder="Pixels Per Frame..."
+              placeholder={t("world.defaults.pixelsPerFrame")}
               value={settings.startMoveSpeed || 0}
               formatter={(formatterValue) => formatterValue ? `${parseFloat(formatterValue)}` : ''}
               parser={displayValue => displayValue?.replace(/[^0-9.]/g, "")}
@@ -453,10 +461,10 @@ const GameSettingsForm: React.FC<IGameSettingsForm> = ({ controllerView }) => {
           </Form.Item>
         ) :
           (
-            <Form.Item label="Movement Speed" style={{ flex: 1, minWidth: 0, textAlign: 'center', marginBottom: 0 }}>
+            <Form.Item label={t("world.defaults.movementSpeed")} style={{ flex: 1, minWidth: 0, textAlign: 'center', marginBottom: 0 }}>
               <Select
                 value={settings.startMoveSpeed ?? 1}
-                aria-label="Movement Speed"
+                aria-label={t("world.defaults.movementSpeed")}
                 onChange={(value) => {
                   if (value === 'customSpeed') {
                     form.setFieldsValue({ startMoveSpeed: settings.startMoveSpeed || 1 });
@@ -480,12 +488,12 @@ const GameSettingsForm: React.FC<IGameSettingsForm> = ({ controllerView }) => {
                     </span>
                   </Select.Option>
                 ))}
-                <Select.Option value="customSpeed" label={'Custom Speed'} >Custom Speed</Select.Option>
+                <Select.Option value="customSpeed" label={'Custom Speed'} >{t("world.defaults.customSpeed")}</Select.Option>
               </Select>
             </Form.Item>
           )}
         {/* Animation Speed */}
-        <Form.Item name="startAnimSpeed" label="Animation Speed" style={{ flex: 1, minWidth: 0, textAlign: 'center', marginBottom: 0 }}>
+        <Form.Item name="startAnimSpeed" label={t("world.defaults.animationSpeed")} style={{ flex: 1, minWidth: 0, textAlign: 'center', marginBottom: 0 }}>
           <Select
             showSearch
             optionFilterProp="label"

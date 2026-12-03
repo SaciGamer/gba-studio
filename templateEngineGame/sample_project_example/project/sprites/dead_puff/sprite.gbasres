@@ -1,7 +1,7 @@
 {
   "_resourceType": "sprite",
   "_deleted": false,
-  "id": "dead_puff",
+  "id": "0c054d09-6a89-48b5-aabe-f28f064c8027",
   "name": "dead_puff",
   "filename": "dead_puff.bmp",
   "imageWidth": 768,
@@ -19,18 +19,18 @@
   "playerCollisionHeight": 8,
   "playerAnimations": [
     {
-      "id": "idle",
+      "id": "5d968801-5f79-4d51-be89-97eca2797613",
       "name": "Idle",
       "type": "idle",
       "frames": [],
       "canvasFrames": [
         {
-          "id": "canvas-frame-autogen-1791566692990-0",
+          "id": "bdeb3ac6-d414-46e7-982e-605fcc3219de",
           "width": 48,
           "height": 48,
           "pieces": [
             {
-              "id": "piece-autogen-1791566692990-0-32-32",
+              "id": "1e5a3d64-cf33-4eba-9665-8cb281987464",
               "sourceX": 32,
               "sourceY": 32,
               "width": 8,
@@ -39,7 +39,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-0-40-32",
+              "id": "42b258c0-ea16-4b58-8ead-a053e2bfe16c",
               "sourceX": 40,
               "sourceY": 32,
               "width": 8,
@@ -48,7 +48,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-0-32-48",
+              "id": "60cafdca-0840-424c-a20f-8bd1fa8af97f",
               "sourceX": 32,
               "sourceY": 48,
               "width": 8,
@@ -57,7 +57,7 @@
               "y": 40
             },
             {
-              "id": "piece-autogen-1791566692990-0-40-48",
+              "id": "6d14e1ae-c86a-4fb6-a89e-b69230bd6b5b",
               "sourceX": 40,
               "sourceY": 48,
               "width": 8,
@@ -68,12 +68,12 @@
           ]
         },
         {
-          "id": "canvas-frame-autogen-1791566692990-1",
+          "id": "67765426-468d-41e9-b8c5-db6d54988f9f",
           "width": 48,
           "height": 48,
           "pieces": [
             {
-              "id": "piece-autogen-1791566692990-1-24-32",
+              "id": "efb6c1ca-49d7-49ed-9546-0d16976ab44c",
               "sourceX": 88,
               "sourceY": 32,
               "width": 8,
@@ -82,7 +82,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-1-32-32",
+              "id": "3d2d1575-7f58-40f9-8b4d-7fd0cc2fa945",
               "sourceX": 96,
               "sourceY": 32,
               "width": 8,
@@ -91,7 +91,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-1-40-32",
+              "id": "16695e17-70bf-47ca-9311-8f7b27d8bb96",
               "sourceX": 104,
               "sourceY": 32,
               "width": 8,
@@ -100,7 +100,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-1-24-48",
+              "id": "92072bea-0822-4eee-9181-737e5e1a5fe8",
               "sourceX": 88,
               "sourceY": 48,
               "width": 8,
@@ -109,7 +109,7 @@
               "y": 40
             },
             {
-              "id": "piece-autogen-1791566692990-1-32-48",
+              "id": "02b8c6ea-ad33-4ace-9823-943cbec0cd2f",
               "sourceX": 96,
               "sourceY": 48,
               "width": 8,
@@ -118,7 +118,7 @@
               "y": 40
             },
             {
-              "id": "piece-autogen-1791566692990-1-40-48",
+              "id": "c61eab4c-0a87-432e-8644-cc328cd632e6",
               "sourceX": 104,
               "sourceY": 48,
               "width": 8,
@@ -129,12 +129,12 @@
           ]
         },
         {
-          "id": "canvas-frame-autogen-1791566692990-2",
+          "id": "97ca2def-ff93-4412-84e1-8e1adddc8945",
           "width": 48,
           "height": 48,
           "pieces": [
             {
-              "id": "piece-autogen-1791566692990-2-24-16",
+              "id": "c3c2acfc-e11b-4812-a83c-8bd67a04c143",
               "sourceX": 152,
               "sourceY": 16,
               "width": 8,
@@ -143,7 +143,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-2-32-16",
+              "id": "7bc82785-9ed2-4d53-955f-e700b787d886",
               "sourceX": 160,
               "sourceY": 16,
               "width": 8,
@@ -152,7 +152,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-2-40-16",
+              "id": "ec872b91-42fc-4e7b-ae3a-4ec5c7e91472",
               "sourceX": 168,
               "sourceY": 16,
               "width": 8,
@@ -161,7 +161,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-2-24-32",
+              "id": "5c31ea67-3984-460e-b17f-4564fa218604",
               "sourceX": 152,
               "sourceY": 32,
               "width": 8,
@@ -170,7 +170,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-2-32-32",
+              "id": "e9dace22-1b7f-4073-8419-bb2e652242cd",
               "sourceX": 160,
               "sourceY": 32,
               "width": 8,
@@ -179,7 +179,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-2-40-32",
+              "id": "87dffbe0-fa1d-45de-ade9-255eb6bf16b0",
               "sourceX": 168,
               "sourceY": 32,
               "width": 8,
@@ -188,7 +188,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-2-24-48",
+              "id": "4529ee0e-e428-47c6-9b9b-ee6d3240e95e",
               "sourceX": 152,
               "sourceY": 48,
               "width": 8,
@@ -197,7 +197,7 @@
               "y": 40
             },
             {
-              "id": "piece-autogen-1791566692990-2-32-48",
+              "id": "18b06a51-8f64-4275-ba99-c5b7a78c6c70",
               "sourceX": 160,
               "sourceY": 48,
               "width": 8,
@@ -206,7 +206,7 @@
               "y": 40
             },
             {
-              "id": "piece-autogen-1791566692990-2-40-48",
+              "id": "c7d46b12-3a38-4fe7-8c3a-4b675dd8cbdc",
               "sourceX": 168,
               "sourceY": 48,
               "width": 8,
@@ -217,12 +217,12 @@
           ]
         },
         {
-          "id": "canvas-frame-autogen-1791566692990-3",
+          "id": "0fe3fe7a-5eb5-4a78-b50d-594bd5207f6b",
           "width": 48,
           "height": 48,
           "pieces": [
             {
-              "id": "piece-autogen-1791566692990-3-24-16",
+              "id": "df2d0bad-8226-4e9f-adc8-c88bee769687",
               "sourceX": 216,
               "sourceY": 16,
               "width": 8,
@@ -231,7 +231,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-3-32-16",
+              "id": "ab73e00b-e199-43c8-8ec1-53cdaca44b1b",
               "sourceX": 224,
               "sourceY": 16,
               "width": 8,
@@ -240,7 +240,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-3-24-32",
+              "id": "78ab2c4c-9c9b-4317-92e3-a199b69e6919",
               "sourceX": 216,
               "sourceY": 32,
               "width": 8,
@@ -249,7 +249,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-3-32-32",
+              "id": "4d42ec60-047f-4377-9fb5-e2993fb5565a",
               "sourceX": 224,
               "sourceY": 32,
               "width": 8,
@@ -260,12 +260,12 @@
           ]
         },
         {
-          "id": "canvas-frame-autogen-1791566692990-4",
+          "id": "f78b1ad5-5e93-4ad3-9cb8-b02979ad2c34",
           "width": 48,
           "height": 48,
           "pieces": [
             {
-              "id": "piece-autogen-1791566692990-4-24-16",
+              "id": "c8083104-dbdc-4fa2-9ec3-c3958875334b",
               "sourceX": 280,
               "sourceY": 16,
               "width": 8,
@@ -274,7 +274,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-4-32-16",
+              "id": "103a3d69-db30-4406-838e-f5fa9500347d",
               "sourceX": 288,
               "sourceY": 16,
               "width": 8,
@@ -283,7 +283,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-4-40-16",
+              "id": "f1e0e26d-9e9f-4386-b66e-4c07bcd39a7e",
               "sourceX": 296,
               "sourceY": 16,
               "width": 8,
@@ -292,7 +292,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-4-24-32",
+              "id": "0559d493-131d-48f6-867c-3073e9077d32",
               "sourceX": 280,
               "sourceY": 32,
               "width": 8,
@@ -301,7 +301,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-4-32-32",
+              "id": "fdbca657-7ae2-4c79-8223-0806f8dbe7fd",
               "sourceX": 288,
               "sourceY": 32,
               "width": 8,
@@ -310,7 +310,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-4-40-32",
+              "id": "a60ea1e7-a975-4ebd-9fec-80bd26a4a867",
               "sourceX": 296,
               "sourceY": 32,
               "width": 8,
@@ -321,12 +321,12 @@
           ]
         },
         {
-          "id": "canvas-frame-autogen-1791566692990-5",
+          "id": "216238db-719a-4ac0-a3c5-974716336700",
           "width": 48,
           "height": 48,
           "pieces": [
             {
-              "id": "piece-autogen-1791566692990-5-16-16",
+              "id": "1603efb2-74cd-4e00-a138-9892425ae81c",
               "sourceX": 336,
               "sourceY": 16,
               "width": 8,
@@ -335,7 +335,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-5-24-16",
+              "id": "f63f66a1-eeb7-46d3-bdd9-38d59a0e43cf",
               "sourceX": 344,
               "sourceY": 16,
               "width": 8,
@@ -344,7 +344,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-5-32-16",
+              "id": "28f757bf-cd46-463a-a9b9-a725a8cd00b4",
               "sourceX": 352,
               "sourceY": 16,
               "width": 8,
@@ -353,7 +353,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-5-16-32",
+              "id": "5cb0a25b-de28-4d4e-a6a3-b0acbe597566",
               "sourceX": 336,
               "sourceY": 32,
               "width": 8,
@@ -362,7 +362,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-5-24-32",
+              "id": "90155608-291a-4043-967d-e36222d3ec13",
               "sourceX": 344,
               "sourceY": 32,
               "width": 8,
@@ -371,7 +371,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-5-32-32",
+              "id": "cf305d3a-bbd3-47df-8174-3e7ceb6e3976",
               "sourceX": 352,
               "sourceY": 32,
               "width": 8,
@@ -382,12 +382,12 @@
           ]
         },
         {
-          "id": "canvas-frame-autogen-1791566692990-6",
+          "id": "055364d6-9749-46e5-9bf4-cef35009ebfa",
           "width": 48,
           "height": 48,
           "pieces": [
             {
-              "id": "piece-autogen-1791566692990-6-16-16",
+              "id": "c7920fe9-58b8-4dbd-ba67-65f19ae14cbb",
               "sourceX": 400,
               "sourceY": 16,
               "width": 8,
@@ -396,7 +396,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-6-24-16",
+              "id": "31b41240-9a56-43ab-9270-49ee81dc93b5",
               "sourceX": 408,
               "sourceY": 16,
               "width": 8,
@@ -405,7 +405,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-6-32-16",
+              "id": "12130d37-871e-4b52-834f-1c3ec4a48b4a",
               "sourceX": 416,
               "sourceY": 16,
               "width": 8,
@@ -414,7 +414,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-6-16-32",
+              "id": "03251f5a-b734-48fb-ac88-75e7878c4b84",
               "sourceX": 400,
               "sourceY": 32,
               "width": 8,
@@ -423,7 +423,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-6-24-32",
+              "id": "8800404e-49cb-4b05-be07-d41926814513",
               "sourceX": 408,
               "sourceY": 32,
               "width": 8,
@@ -432,7 +432,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-6-32-32",
+              "id": "4afb7cca-e80c-4205-aa9e-473e4a8cae52",
               "sourceX": 416,
               "sourceY": 32,
               "width": 8,
@@ -443,12 +443,12 @@
           ]
         },
         {
-          "id": "canvas-frame-autogen-1791566692990-7",
+          "id": "df6248ad-a496-439c-b9ed-27308835321a",
           "width": 48,
           "height": 48,
           "pieces": [
             {
-              "id": "piece-autogen-1791566692990-7-0-16",
+              "id": "7a1edeed-9b4f-435e-9d37-f53dd3e96a3c",
               "sourceX": 448,
               "sourceY": 16,
               "width": 8,
@@ -457,7 +457,7 @@
               "y": -8
             },
             {
-              "id": "piece-autogen-1791566692990-7-8-16",
+              "id": "fd5eab1d-a75d-4627-a1b1-99735ae398e8",
               "sourceX": 456,
               "sourceY": 16,
               "width": 8,
@@ -466,7 +466,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-7-16-16",
+              "id": "1533a4e2-c15a-4173-a418-ccaec9e6b2a7",
               "sourceX": 464,
               "sourceY": 16,
               "width": 8,
@@ -475,7 +475,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-7-24-16",
+              "id": "be2394fe-315a-437d-a2c2-c2b155609867",
               "sourceX": 472,
               "sourceY": 16,
               "width": 8,
@@ -484,7 +484,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-7-32-16",
+              "id": "00558428-1457-4c6f-a9ec-5b66bd6612a3",
               "sourceX": 480,
               "sourceY": 16,
               "width": 8,
@@ -493,7 +493,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-7-40-16",
+              "id": "7829c4b9-1f41-48b1-affd-4ea485010db5",
               "sourceX": 488,
               "sourceY": 16,
               "width": 8,
@@ -502,7 +502,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-7-0-32",
+              "id": "a435552b-629f-4910-aeb3-f902e0ad1f29",
               "sourceX": 448,
               "sourceY": 32,
               "width": 8,
@@ -511,7 +511,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-7-8-32",
+              "id": "36a1209e-a408-481b-89d8-e1be6cbe24dc",
               "sourceX": 456,
               "sourceY": 32,
               "width": 8,
@@ -520,7 +520,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-7-16-32",
+              "id": "2e7fbed8-7a20-422f-935a-072d28f8ec26",
               "sourceX": 464,
               "sourceY": 32,
               "width": 8,
@@ -529,7 +529,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-7-24-32",
+              "id": "6c0ad91e-6943-4c84-9394-b15c58f50ec3",
               "sourceX": 472,
               "sourceY": 32,
               "width": 8,
@@ -538,7 +538,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-7-32-32",
+              "id": "5834c3ae-989c-4aef-8f54-d6cd9e33e8ca",
               "sourceX": 480,
               "sourceY": 32,
               "width": 8,
@@ -547,7 +547,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-7-40-32",
+              "id": "e0dcd1bf-1e55-4aca-927f-ba1fed1e52ce",
               "sourceX": 488,
               "sourceY": 32,
               "width": 8,
@@ -556,7 +556,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-7-0-48",
+              "id": "eabe2bbb-4612-426c-ad67-446170856e02",
               "sourceX": 448,
               "sourceY": 48,
               "width": 8,
@@ -565,7 +565,7 @@
               "y": 40
             },
             {
-              "id": "piece-autogen-1791566692990-7-8-48",
+              "id": "501ded66-05ca-454e-b857-50eeb8ac870b",
               "sourceX": 456,
               "sourceY": 48,
               "width": 8,
@@ -574,7 +574,7 @@
               "y": 40
             },
             {
-              "id": "piece-autogen-1791566692990-7-16-48",
+              "id": "2b3b309b-b576-4198-989e-eea623fa4732",
               "sourceX": 464,
               "sourceY": 48,
               "width": 8,
@@ -583,7 +583,7 @@
               "y": 40
             },
             {
-              "id": "piece-autogen-1791566692990-7-24-48",
+              "id": "efe8c32d-49be-48d3-8eec-5432c966b419",
               "sourceX": 472,
               "sourceY": 48,
               "width": 8,
@@ -592,7 +592,7 @@
               "y": 40
             },
             {
-              "id": "piece-autogen-1791566692990-7-32-48",
+              "id": "844d0a38-dcb5-468d-9557-1a157e42c820",
               "sourceX": 480,
               "sourceY": 48,
               "width": 8,
@@ -601,7 +601,7 @@
               "y": 40
             },
             {
-              "id": "piece-autogen-1791566692990-7-40-48",
+              "id": "df7c3ec8-d0c2-4c66-96bf-731f368e92f8",
               "sourceX": 488,
               "sourceY": 48,
               "width": 8,
@@ -610,7 +610,7 @@
               "y": 40
             },
             {
-              "id": "piece-1793460158246-0-0-awrej",
+              "id": "5b903302-ea50-4d3d-9038-1985e7f70bc8",
               "sourceX": 464,
               "sourceY": 0,
               "width": 8,
@@ -621,12 +621,12 @@
           ]
         },
         {
-          "id": "canvas-frame-autogen-1791566692990-8",
+          "id": "54e36e0e-195c-4e4f-8e4a-bfd9227d3c72",
           "width": 48,
           "height": 48,
           "pieces": [
             {
-              "id": "piece-autogen-1791566692990-8-0-16",
+              "id": "fad31cd6-5ad5-4d5c-8bd6-c100e04391b2",
               "sourceX": 512,
               "sourceY": 16,
               "width": 8,
@@ -635,7 +635,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-8-8-16",
+              "id": "c69805e2-8c7c-47e3-8faa-7f3bcb0cd397",
               "sourceX": 520,
               "sourceY": 16,
               "width": 8,
@@ -644,7 +644,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-8-16-16",
+              "id": "550e03b5-8ca4-4073-b5cb-dc41d3a41067",
               "sourceX": 528,
               "sourceY": 16,
               "width": 8,
@@ -653,7 +653,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-8-24-16",
+              "id": "a2980252-9537-430c-b21b-a377917a30d0",
               "sourceX": 536,
               "sourceY": 16,
               "width": 8,
@@ -662,7 +662,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-8-32-16",
+              "id": "62292c4c-d003-4811-a0cb-fc7621f5a8a7",
               "sourceX": 544,
               "sourceY": 16,
               "width": 8,
@@ -671,7 +671,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-8-40-16",
+              "id": "2807c21a-3733-4caf-8edb-05ba16e6edcb",
               "sourceX": 552,
               "sourceY": 16,
               "width": 8,
@@ -680,7 +680,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-8-0-32",
+              "id": "e95371da-43ee-49af-9b45-57d8491a71eb",
               "sourceX": 512,
               "sourceY": 32,
               "width": 8,
@@ -689,7 +689,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-8-8-32",
+              "id": "b4d6c682-36e4-4aa7-a049-05310fa0298d",
               "sourceX": 520,
               "sourceY": 32,
               "width": 8,
@@ -698,7 +698,7 @@
               "y": -8
             },
             {
-              "id": "piece-autogen-1791566692990-8-16-32",
+              "id": "dc9ed423-8706-469d-82a7-d590a5e15160",
               "sourceX": 528,
               "sourceY": 32,
               "width": 8,
@@ -707,7 +707,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-8-24-32",
+              "id": "f0262201-975b-4c92-8cab-a7b0002b1c7b",
               "sourceX": 536,
               "sourceY": 32,
               "width": 8,
@@ -716,7 +716,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-8-32-32",
+              "id": "cb66be46-c083-425a-9d7b-5b3093dbcf6a",
               "sourceX": 544,
               "sourceY": 32,
               "width": 8,
@@ -725,7 +725,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-8-40-32",
+              "id": "5c11cba5-f78a-455c-8f95-be7d9f6ea3cb",
               "sourceX": 552,
               "sourceY": 32,
               "width": 8,
@@ -734,7 +734,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-8-0-48",
+              "id": "fe498344-8c10-4fba-a960-5a58f2da6e80",
               "sourceX": 512,
               "sourceY": 48,
               "width": 8,
@@ -743,7 +743,7 @@
               "y": 40
             },
             {
-              "id": "piece-autogen-1791566692990-8-8-48",
+              "id": "0368ee67-430e-4c5d-90ab-70be272d47b9",
               "sourceX": 520,
               "sourceY": 48,
               "width": 8,
@@ -752,7 +752,7 @@
               "y": 40
             },
             {
-              "id": "piece-autogen-1791566692990-8-16-48",
+              "id": "3b19e475-fb62-4c89-ad98-71722dbcedff",
               "sourceX": 528,
               "sourceY": 48,
               "width": 8,
@@ -761,7 +761,7 @@
               "y": 40
             },
             {
-              "id": "piece-autogen-1791566692990-8-24-48",
+              "id": "a0be6f08-0a4d-45a6-a679-505f1e663710",
               "sourceX": 536,
               "sourceY": 48,
               "width": 8,
@@ -770,7 +770,7 @@
               "y": 40
             },
             {
-              "id": "piece-autogen-1791566692990-8-32-48",
+              "id": "c1981d71-4645-4e18-86ad-59417110351c",
               "sourceX": 544,
               "sourceY": 48,
               "width": 8,
@@ -779,7 +779,7 @@
               "y": 40
             },
             {
-              "id": "piece-autogen-1791566692990-8-40-48",
+              "id": "3f279881-73b2-4465-b9fe-f3ab8b220a54",
               "sourceX": 552,
               "sourceY": 48,
               "width": 8,
@@ -788,7 +788,7 @@
               "y": 40
             },
             {
-              "id": "piece-1793460202334-0-0-51ys5",
+              "id": "f7484431-0459-43fd-b34c-a347c22c502d",
               "sourceX": 528,
               "sourceY": 0,
               "width": 8,
@@ -799,12 +799,12 @@
           ]
         },
         {
-          "id": "canvas-frame-autogen-1791566692990-9",
+          "id": "04c03682-2644-44a7-88f8-e0ea21556906",
           "width": 48,
           "height": 48,
           "pieces": [
             {
-              "id": "piece-autogen-1791566692990-9-0-16",
+              "id": "92bea415-7c13-4b39-9378-4fb958c38642",
               "sourceX": 576,
               "sourceY": 16,
               "width": 8,
@@ -813,7 +813,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-9-8-16",
+              "id": "8e072277-3451-404c-8e73-c3e473c6057b",
               "sourceX": 584,
               "sourceY": 16,
               "width": 8,
@@ -822,7 +822,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-9-16-16",
+              "id": "b7449a1b-9c3b-4359-994b-c97d1f10141c",
               "sourceX": 592,
               "sourceY": 16,
               "width": 8,
@@ -831,7 +831,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-9-24-16",
+              "id": "c6e74f7b-958f-4853-b334-f4d9df8130bf",
               "sourceX": 600,
               "sourceY": 16,
               "width": 8,
@@ -840,7 +840,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-9-32-16",
+              "id": "03e0e712-2e6f-441f-a6cc-18cc54010673",
               "sourceX": 608,
               "sourceY": 16,
               "width": 8,
@@ -849,7 +849,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-9-40-16",
+              "id": "e835d408-3006-402c-b9e4-bd479eeeeddb",
               "sourceX": 616,
               "sourceY": 16,
               "width": 8,
@@ -858,7 +858,7 @@
               "y": 8
             },
             {
-              "id": "piece-autogen-1791566692990-9-0-32",
+              "id": "97c33dcb-c228-4b36-871e-03d9343a91fb",
               "sourceX": 576,
               "sourceY": 32,
               "width": 8,
@@ -867,7 +867,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-9-8-32",
+              "id": "1e0b63e9-6127-48b3-9872-9e8ba837bf36",
               "sourceX": 584,
               "sourceY": 32,
               "width": 8,
@@ -876,7 +876,7 @@
               "y": -8
             },
             {
-              "id": "piece-autogen-1791566692990-9-16-32",
+              "id": "132fe16c-c7d3-49c0-abef-0bcf81b9d65c",
               "sourceX": 592,
               "sourceY": 32,
               "width": 8,
@@ -885,7 +885,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-9-24-32",
+              "id": "39f7070f-a3d5-4166-a531-f3066fc06d65",
               "sourceX": 600,
               "sourceY": 32,
               "width": 8,
@@ -894,7 +894,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-9-32-32",
+              "id": "63c56440-ced6-498b-93e1-17506cb9ae21",
               "sourceX": 608,
               "sourceY": 32,
               "width": 8,
@@ -903,7 +903,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-9-40-32",
+              "id": "df5bc562-cf7f-4df1-95d3-9cb1edaf5844",
               "sourceX": 616,
               "sourceY": 32,
               "width": 8,
@@ -912,7 +912,7 @@
               "y": 24
             },
             {
-              "id": "piece-autogen-1791566692990-9-0-48",
+              "id": "a80fc991-08af-43af-8ebf-2cb66b97a1c0",
               "sourceX": 576,
               "sourceY": 48,
               "width": 8,
@@ -921,7 +921,7 @@
               "y": 40
             },
             {
-              "id": "piece-autogen-1791566692990-9-8-48",
+              "id": "8b307382-6990-4d83-96c9-067259a80381",
               "sourceX": 584,
               "sourceY": 48,
               "width": 8,
@@ -930,7 +930,7 @@
               "y": 40
             },
             {
-              "id": "piece-autogen-1791566692990-9-16-48",
+              "id": "29fd0e94-554a-4423-b8e2-ecbef07b51ae",
               "sourceX": 592,
               "sourceY": 48,
               "width": 8,
@@ -939,7 +939,7 @@
               "y": 40
             },
             {
-              "id": "piece-autogen-1791566692990-9-24-48",
+              "id": "295f231b-79d3-4648-8721-3c0734133b23",
               "sourceX": 600,
               "sourceY": 48,
               "width": 8,
@@ -948,7 +948,7 @@
               "y": 40
             },
             {
-              "id": "piece-autogen-1791566692990-9-32-48",
+              "id": "1b5f57e7-1509-4814-be2b-8b5f32d4bf44",
               "sourceX": 608,
               "sourceY": 48,
               "width": 8,
@@ -957,7 +957,7 @@
               "y": 40
             },
             {
-              "id": "piece-autogen-1791566692990-9-40-48",
+              "id": "70445fef-12d0-4c21-bf1f-67cd71d2e453",
               "sourceX": 616,
               "sourceY": 48,
               "width": 8,
@@ -966,7 +966,7 @@
               "y": 40
             },
             {
-              "id": "piece-1793460222997-0-0-zo66t",
+              "id": "9a257655-983d-48a5-9750-bab1032f3cb6",
               "sourceX": 592,
               "sourceY": 0,
               "width": 8,
@@ -977,39 +977,40 @@
           ]
         },
         {
-          "id": "canvas-frame-autogen-1791566692990-10",
+          "id": "63b9010c-a713-485e-982d-543813d5b52e",
           "width": 48,
           "height": 48,
           "pieces": []
         },
         {
-          "id": "canvas-frame-autogen-1791566692990-11",
+          "id": "1b0dbd24-1905-4534-bfb2-96fd106183f0",
           "width": 48,
           "height": 48,
           "pieces": []
         }
-      ]
+      ],
+      "key": "idle"
     }
   ],
   "playerAnimationStates": [
     {
-      "id": "player",
+      "id": "4690d75f-3622-4d89-bbc7-76585325624c",
       "name": "Morte",
       "type": "fixed-direction",
       "animations": [
         {
-          "id": "idle",
+          "id": "5d968801-5f79-4d51-be89-97eca2797613",
           "name": "Idle",
           "type": "idle",
           "frames": [],
           "canvasFrames": [
             {
-              "id": "canvas-frame-autogen-1791566692990-0",
+              "id": "bdeb3ac6-d414-46e7-982e-605fcc3219de",
               "width": 48,
               "height": 48,
               "pieces": [
                 {
-                  "id": "piece-autogen-1791566692990-0-32-32",
+                  "id": "1e5a3d64-cf33-4eba-9665-8cb281987464",
                   "sourceX": 32,
                   "sourceY": 32,
                   "width": 8,
@@ -1018,7 +1019,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-0-40-32",
+                  "id": "42b258c0-ea16-4b58-8ead-a053e2bfe16c",
                   "sourceX": 40,
                   "sourceY": 32,
                   "width": 8,
@@ -1027,7 +1028,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-0-32-48",
+                  "id": "60cafdca-0840-424c-a20f-8bd1fa8af97f",
                   "sourceX": 32,
                   "sourceY": 48,
                   "width": 8,
@@ -1036,7 +1037,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-autogen-1791566692990-0-40-48",
+                  "id": "6d14e1ae-c86a-4fb6-a89e-b69230bd6b5b",
                   "sourceX": 40,
                   "sourceY": 48,
                   "width": 8,
@@ -1047,12 +1048,12 @@
               ]
             },
             {
-              "id": "canvas-frame-autogen-1791566692990-1",
+              "id": "67765426-468d-41e9-b8c5-db6d54988f9f",
               "width": 48,
               "height": 48,
               "pieces": [
                 {
-                  "id": "piece-autogen-1791566692990-1-24-32",
+                  "id": "efb6c1ca-49d7-49ed-9546-0d16976ab44c",
                   "sourceX": 88,
                   "sourceY": 32,
                   "width": 8,
@@ -1061,7 +1062,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-1-32-32",
+                  "id": "3d2d1575-7f58-40f9-8b4d-7fd0cc2fa945",
                   "sourceX": 96,
                   "sourceY": 32,
                   "width": 8,
@@ -1070,7 +1071,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-1-40-32",
+                  "id": "16695e17-70bf-47ca-9311-8f7b27d8bb96",
                   "sourceX": 104,
                   "sourceY": 32,
                   "width": 8,
@@ -1079,7 +1080,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-1-24-48",
+                  "id": "92072bea-0822-4eee-9181-737e5e1a5fe8",
                   "sourceX": 88,
                   "sourceY": 48,
                   "width": 8,
@@ -1088,7 +1089,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-autogen-1791566692990-1-32-48",
+                  "id": "02b8c6ea-ad33-4ace-9823-943cbec0cd2f",
                   "sourceX": 96,
                   "sourceY": 48,
                   "width": 8,
@@ -1097,7 +1098,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-autogen-1791566692990-1-40-48",
+                  "id": "c61eab4c-0a87-432e-8644-cc328cd632e6",
                   "sourceX": 104,
                   "sourceY": 48,
                   "width": 8,
@@ -1108,12 +1109,12 @@
               ]
             },
             {
-              "id": "canvas-frame-autogen-1791566692990-2",
+              "id": "97ca2def-ff93-4412-84e1-8e1adddc8945",
               "width": 48,
               "height": 48,
               "pieces": [
                 {
-                  "id": "piece-autogen-1791566692990-2-24-16",
+                  "id": "c3c2acfc-e11b-4812-a83c-8bd67a04c143",
                   "sourceX": 152,
                   "sourceY": 16,
                   "width": 8,
@@ -1122,7 +1123,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-2-32-16",
+                  "id": "7bc82785-9ed2-4d53-955f-e700b787d886",
                   "sourceX": 160,
                   "sourceY": 16,
                   "width": 8,
@@ -1131,7 +1132,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-2-40-16",
+                  "id": "ec872b91-42fc-4e7b-ae3a-4ec5c7e91472",
                   "sourceX": 168,
                   "sourceY": 16,
                   "width": 8,
@@ -1140,7 +1141,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-2-24-32",
+                  "id": "5c31ea67-3984-460e-b17f-4564fa218604",
                   "sourceX": 152,
                   "sourceY": 32,
                   "width": 8,
@@ -1149,7 +1150,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-2-32-32",
+                  "id": "e9dace22-1b7f-4073-8419-bb2e652242cd",
                   "sourceX": 160,
                   "sourceY": 32,
                   "width": 8,
@@ -1158,7 +1159,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-2-40-32",
+                  "id": "87dffbe0-fa1d-45de-ade9-255eb6bf16b0",
                   "sourceX": 168,
                   "sourceY": 32,
                   "width": 8,
@@ -1167,7 +1168,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-2-24-48",
+                  "id": "4529ee0e-e428-47c6-9b9b-ee6d3240e95e",
                   "sourceX": 152,
                   "sourceY": 48,
                   "width": 8,
@@ -1176,7 +1177,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-autogen-1791566692990-2-32-48",
+                  "id": "18b06a51-8f64-4275-ba99-c5b7a78c6c70",
                   "sourceX": 160,
                   "sourceY": 48,
                   "width": 8,
@@ -1185,7 +1186,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-autogen-1791566692990-2-40-48",
+                  "id": "c7d46b12-3a38-4fe7-8c3a-4b675dd8cbdc",
                   "sourceX": 168,
                   "sourceY": 48,
                   "width": 8,
@@ -1196,12 +1197,12 @@
               ]
             },
             {
-              "id": "canvas-frame-autogen-1791566692990-3",
+              "id": "0fe3fe7a-5eb5-4a78-b50d-594bd5207f6b",
               "width": 48,
               "height": 48,
               "pieces": [
                 {
-                  "id": "piece-autogen-1791566692990-3-24-16",
+                  "id": "df2d0bad-8226-4e9f-adc8-c88bee769687",
                   "sourceX": 216,
                   "sourceY": 16,
                   "width": 8,
@@ -1210,7 +1211,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-3-32-16",
+                  "id": "ab73e00b-e199-43c8-8ec1-53cdaca44b1b",
                   "sourceX": 224,
                   "sourceY": 16,
                   "width": 8,
@@ -1219,7 +1220,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-3-24-32",
+                  "id": "78ab2c4c-9c9b-4317-92e3-a199b69e6919",
                   "sourceX": 216,
                   "sourceY": 32,
                   "width": 8,
@@ -1228,7 +1229,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-3-32-32",
+                  "id": "4d42ec60-047f-4377-9fb5-e2993fb5565a",
                   "sourceX": 224,
                   "sourceY": 32,
                   "width": 8,
@@ -1239,12 +1240,12 @@
               ]
             },
             {
-              "id": "canvas-frame-autogen-1791566692990-4",
+              "id": "f78b1ad5-5e93-4ad3-9cb8-b02979ad2c34",
               "width": 48,
               "height": 48,
               "pieces": [
                 {
-                  "id": "piece-autogen-1791566692990-4-24-16",
+                  "id": "c8083104-dbdc-4fa2-9ec3-c3958875334b",
                   "sourceX": 280,
                   "sourceY": 16,
                   "width": 8,
@@ -1253,7 +1254,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-4-32-16",
+                  "id": "103a3d69-db30-4406-838e-f5fa9500347d",
                   "sourceX": 288,
                   "sourceY": 16,
                   "width": 8,
@@ -1262,7 +1263,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-4-40-16",
+                  "id": "f1e0e26d-9e9f-4386-b66e-4c07bcd39a7e",
                   "sourceX": 296,
                   "sourceY": 16,
                   "width": 8,
@@ -1271,7 +1272,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-4-24-32",
+                  "id": "0559d493-131d-48f6-867c-3073e9077d32",
                   "sourceX": 280,
                   "sourceY": 32,
                   "width": 8,
@@ -1280,7 +1281,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-4-32-32",
+                  "id": "fdbca657-7ae2-4c79-8223-0806f8dbe7fd",
                   "sourceX": 288,
                   "sourceY": 32,
                   "width": 8,
@@ -1289,7 +1290,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-4-40-32",
+                  "id": "a60ea1e7-a975-4ebd-9fec-80bd26a4a867",
                   "sourceX": 296,
                   "sourceY": 32,
                   "width": 8,
@@ -1300,12 +1301,12 @@
               ]
             },
             {
-              "id": "canvas-frame-autogen-1791566692990-5",
+              "id": "216238db-719a-4ac0-a3c5-974716336700",
               "width": 48,
               "height": 48,
               "pieces": [
                 {
-                  "id": "piece-autogen-1791566692990-5-16-16",
+                  "id": "1603efb2-74cd-4e00-a138-9892425ae81c",
                   "sourceX": 336,
                   "sourceY": 16,
                   "width": 8,
@@ -1314,7 +1315,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-5-24-16",
+                  "id": "f63f66a1-eeb7-46d3-bdd9-38d59a0e43cf",
                   "sourceX": 344,
                   "sourceY": 16,
                   "width": 8,
@@ -1323,7 +1324,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-5-32-16",
+                  "id": "28f757bf-cd46-463a-a9b9-a725a8cd00b4",
                   "sourceX": 352,
                   "sourceY": 16,
                   "width": 8,
@@ -1332,7 +1333,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-5-16-32",
+                  "id": "5cb0a25b-de28-4d4e-a6a3-b0acbe597566",
                   "sourceX": 336,
                   "sourceY": 32,
                   "width": 8,
@@ -1341,7 +1342,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-5-24-32",
+                  "id": "90155608-291a-4043-967d-e36222d3ec13",
                   "sourceX": 344,
                   "sourceY": 32,
                   "width": 8,
@@ -1350,7 +1351,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-5-32-32",
+                  "id": "cf305d3a-bbd3-47df-8174-3e7ceb6e3976",
                   "sourceX": 352,
                   "sourceY": 32,
                   "width": 8,
@@ -1361,12 +1362,12 @@
               ]
             },
             {
-              "id": "canvas-frame-autogen-1791566692990-6",
+              "id": "055364d6-9749-46e5-9bf4-cef35009ebfa",
               "width": 48,
               "height": 48,
               "pieces": [
                 {
-                  "id": "piece-autogen-1791566692990-6-16-16",
+                  "id": "c7920fe9-58b8-4dbd-ba67-65f19ae14cbb",
                   "sourceX": 400,
                   "sourceY": 16,
                   "width": 8,
@@ -1375,7 +1376,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-6-24-16",
+                  "id": "31b41240-9a56-43ab-9270-49ee81dc93b5",
                   "sourceX": 408,
                   "sourceY": 16,
                   "width": 8,
@@ -1384,7 +1385,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-6-32-16",
+                  "id": "12130d37-871e-4b52-834f-1c3ec4a48b4a",
                   "sourceX": 416,
                   "sourceY": 16,
                   "width": 8,
@@ -1393,7 +1394,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-6-16-32",
+                  "id": "03251f5a-b734-48fb-ac88-75e7878c4b84",
                   "sourceX": 400,
                   "sourceY": 32,
                   "width": 8,
@@ -1402,7 +1403,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-6-24-32",
+                  "id": "8800404e-49cb-4b05-be07-d41926814513",
                   "sourceX": 408,
                   "sourceY": 32,
                   "width": 8,
@@ -1411,7 +1412,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-6-32-32",
+                  "id": "4afb7cca-e80c-4205-aa9e-473e4a8cae52",
                   "sourceX": 416,
                   "sourceY": 32,
                   "width": 8,
@@ -1422,12 +1423,12 @@
               ]
             },
             {
-              "id": "canvas-frame-autogen-1791566692990-7",
+              "id": "df6248ad-a496-439c-b9ed-27308835321a",
               "width": 48,
               "height": 48,
               "pieces": [
                 {
-                  "id": "piece-autogen-1791566692990-7-0-16",
+                  "id": "7a1edeed-9b4f-435e-9d37-f53dd3e96a3c",
                   "sourceX": 448,
                   "sourceY": 16,
                   "width": 8,
@@ -1436,7 +1437,7 @@
                   "y": -8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-7-8-16",
+                  "id": "fd5eab1d-a75d-4627-a1b1-99735ae398e8",
                   "sourceX": 456,
                   "sourceY": 16,
                   "width": 8,
@@ -1445,7 +1446,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-7-16-16",
+                  "id": "1533a4e2-c15a-4173-a418-ccaec9e6b2a7",
                   "sourceX": 464,
                   "sourceY": 16,
                   "width": 8,
@@ -1454,7 +1455,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-7-24-16",
+                  "id": "be2394fe-315a-437d-a2c2-c2b155609867",
                   "sourceX": 472,
                   "sourceY": 16,
                   "width": 8,
@@ -1463,7 +1464,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-7-32-16",
+                  "id": "00558428-1457-4c6f-a9ec-5b66bd6612a3",
                   "sourceX": 480,
                   "sourceY": 16,
                   "width": 8,
@@ -1472,7 +1473,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-7-40-16",
+                  "id": "7829c4b9-1f41-48b1-affd-4ea485010db5",
                   "sourceX": 488,
                   "sourceY": 16,
                   "width": 8,
@@ -1481,7 +1482,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-7-0-32",
+                  "id": "a435552b-629f-4910-aeb3-f902e0ad1f29",
                   "sourceX": 448,
                   "sourceY": 32,
                   "width": 8,
@@ -1490,7 +1491,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-7-8-32",
+                  "id": "36a1209e-a408-481b-89d8-e1be6cbe24dc",
                   "sourceX": 456,
                   "sourceY": 32,
                   "width": 8,
@@ -1499,7 +1500,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-7-16-32",
+                  "id": "2e7fbed8-7a20-422f-935a-072d28f8ec26",
                   "sourceX": 464,
                   "sourceY": 32,
                   "width": 8,
@@ -1508,7 +1509,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-7-24-32",
+                  "id": "6c0ad91e-6943-4c84-9394-b15c58f50ec3",
                   "sourceX": 472,
                   "sourceY": 32,
                   "width": 8,
@@ -1517,7 +1518,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-7-32-32",
+                  "id": "5834c3ae-989c-4aef-8f54-d6cd9e33e8ca",
                   "sourceX": 480,
                   "sourceY": 32,
                   "width": 8,
@@ -1526,7 +1527,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-7-40-32",
+                  "id": "e0dcd1bf-1e55-4aca-927f-ba1fed1e52ce",
                   "sourceX": 488,
                   "sourceY": 32,
                   "width": 8,
@@ -1535,7 +1536,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-7-0-48",
+                  "id": "eabe2bbb-4612-426c-ad67-446170856e02",
                   "sourceX": 448,
                   "sourceY": 48,
                   "width": 8,
@@ -1544,7 +1545,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-autogen-1791566692990-7-8-48",
+                  "id": "501ded66-05ca-454e-b857-50eeb8ac870b",
                   "sourceX": 456,
                   "sourceY": 48,
                   "width": 8,
@@ -1553,7 +1554,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-autogen-1791566692990-7-16-48",
+                  "id": "2b3b309b-b576-4198-989e-eea623fa4732",
                   "sourceX": 464,
                   "sourceY": 48,
                   "width": 8,
@@ -1562,7 +1563,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-autogen-1791566692990-7-24-48",
+                  "id": "efe8c32d-49be-48d3-8eec-5432c966b419",
                   "sourceX": 472,
                   "sourceY": 48,
                   "width": 8,
@@ -1571,7 +1572,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-autogen-1791566692990-7-32-48",
+                  "id": "844d0a38-dcb5-468d-9557-1a157e42c820",
                   "sourceX": 480,
                   "sourceY": 48,
                   "width": 8,
@@ -1580,7 +1581,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-autogen-1791566692990-7-40-48",
+                  "id": "df7c3ec8-d0c2-4c66-96bf-731f368e92f8",
                   "sourceX": 488,
                   "sourceY": 48,
                   "width": 8,
@@ -1589,7 +1590,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-1793460158246-0-0-awrej",
+                  "id": "5b903302-ea50-4d3d-9038-1985e7f70bc8",
                   "sourceX": 464,
                   "sourceY": 0,
                   "width": 8,
@@ -1600,12 +1601,12 @@
               ]
             },
             {
-              "id": "canvas-frame-autogen-1791566692990-8",
+              "id": "54e36e0e-195c-4e4f-8e4a-bfd9227d3c72",
               "width": 48,
               "height": 48,
               "pieces": [
                 {
-                  "id": "piece-autogen-1791566692990-8-0-16",
+                  "id": "fad31cd6-5ad5-4d5c-8bd6-c100e04391b2",
                   "sourceX": 512,
                   "sourceY": 16,
                   "width": 8,
@@ -1614,7 +1615,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-8-8-16",
+                  "id": "c69805e2-8c7c-47e3-8faa-7f3bcb0cd397",
                   "sourceX": 520,
                   "sourceY": 16,
                   "width": 8,
@@ -1623,7 +1624,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-8-16-16",
+                  "id": "550e03b5-8ca4-4073-b5cb-dc41d3a41067",
                   "sourceX": 528,
                   "sourceY": 16,
                   "width": 8,
@@ -1632,7 +1633,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-8-24-16",
+                  "id": "a2980252-9537-430c-b21b-a377917a30d0",
                   "sourceX": 536,
                   "sourceY": 16,
                   "width": 8,
@@ -1641,7 +1642,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-8-32-16",
+                  "id": "62292c4c-d003-4811-a0cb-fc7621f5a8a7",
                   "sourceX": 544,
                   "sourceY": 16,
                   "width": 8,
@@ -1650,7 +1651,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-8-40-16",
+                  "id": "2807c21a-3733-4caf-8edb-05ba16e6edcb",
                   "sourceX": 552,
                   "sourceY": 16,
                   "width": 8,
@@ -1659,7 +1660,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-8-0-32",
+                  "id": "e95371da-43ee-49af-9b45-57d8491a71eb",
                   "sourceX": 512,
                   "sourceY": 32,
                   "width": 8,
@@ -1668,7 +1669,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-8-8-32",
+                  "id": "b4d6c682-36e4-4aa7-a049-05310fa0298d",
                   "sourceX": 520,
                   "sourceY": 32,
                   "width": 8,
@@ -1677,7 +1678,7 @@
                   "y": -8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-8-16-32",
+                  "id": "dc9ed423-8706-469d-82a7-d590a5e15160",
                   "sourceX": 528,
                   "sourceY": 32,
                   "width": 8,
@@ -1686,7 +1687,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-8-24-32",
+                  "id": "f0262201-975b-4c92-8cab-a7b0002b1c7b",
                   "sourceX": 536,
                   "sourceY": 32,
                   "width": 8,
@@ -1695,7 +1696,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-8-32-32",
+                  "id": "cb66be46-c083-425a-9d7b-5b3093dbcf6a",
                   "sourceX": 544,
                   "sourceY": 32,
                   "width": 8,
@@ -1704,7 +1705,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-8-40-32",
+                  "id": "5c11cba5-f78a-455c-8f95-be7d9f6ea3cb",
                   "sourceX": 552,
                   "sourceY": 32,
                   "width": 8,
@@ -1713,7 +1714,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-8-0-48",
+                  "id": "fe498344-8c10-4fba-a960-5a58f2da6e80",
                   "sourceX": 512,
                   "sourceY": 48,
                   "width": 8,
@@ -1722,7 +1723,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-autogen-1791566692990-8-8-48",
+                  "id": "0368ee67-430e-4c5d-90ab-70be272d47b9",
                   "sourceX": 520,
                   "sourceY": 48,
                   "width": 8,
@@ -1731,7 +1732,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-autogen-1791566692990-8-16-48",
+                  "id": "3b19e475-fb62-4c89-ad98-71722dbcedff",
                   "sourceX": 528,
                   "sourceY": 48,
                   "width": 8,
@@ -1740,7 +1741,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-autogen-1791566692990-8-24-48",
+                  "id": "a0be6f08-0a4d-45a6-a679-505f1e663710",
                   "sourceX": 536,
                   "sourceY": 48,
                   "width": 8,
@@ -1749,7 +1750,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-autogen-1791566692990-8-32-48",
+                  "id": "c1981d71-4645-4e18-86ad-59417110351c",
                   "sourceX": 544,
                   "sourceY": 48,
                   "width": 8,
@@ -1758,7 +1759,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-autogen-1791566692990-8-40-48",
+                  "id": "3f279881-73b2-4465-b9fe-f3ab8b220a54",
                   "sourceX": 552,
                   "sourceY": 48,
                   "width": 8,
@@ -1767,7 +1768,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-1793460202334-0-0-51ys5",
+                  "id": "f7484431-0459-43fd-b34c-a347c22c502d",
                   "sourceX": 528,
                   "sourceY": 0,
                   "width": 8,
@@ -1778,12 +1779,12 @@
               ]
             },
             {
-              "id": "canvas-frame-autogen-1791566692990-9",
+              "id": "04c03682-2644-44a7-88f8-e0ea21556906",
               "width": 48,
               "height": 48,
               "pieces": [
                 {
-                  "id": "piece-autogen-1791566692990-9-0-16",
+                  "id": "92bea415-7c13-4b39-9378-4fb958c38642",
                   "sourceX": 576,
                   "sourceY": 16,
                   "width": 8,
@@ -1792,7 +1793,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-9-8-16",
+                  "id": "8e072277-3451-404c-8e73-c3e473c6057b",
                   "sourceX": 584,
                   "sourceY": 16,
                   "width": 8,
@@ -1801,7 +1802,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-9-16-16",
+                  "id": "b7449a1b-9c3b-4359-994b-c97d1f10141c",
                   "sourceX": 592,
                   "sourceY": 16,
                   "width": 8,
@@ -1810,7 +1811,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-9-24-16",
+                  "id": "c6e74f7b-958f-4853-b334-f4d9df8130bf",
                   "sourceX": 600,
                   "sourceY": 16,
                   "width": 8,
@@ -1819,7 +1820,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-9-32-16",
+                  "id": "03e0e712-2e6f-441f-a6cc-18cc54010673",
                   "sourceX": 608,
                   "sourceY": 16,
                   "width": 8,
@@ -1828,7 +1829,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-9-40-16",
+                  "id": "e835d408-3006-402c-b9e4-bd479eeeeddb",
                   "sourceX": 616,
                   "sourceY": 16,
                   "width": 8,
@@ -1837,7 +1838,7 @@
                   "y": 8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-9-0-32",
+                  "id": "97c33dcb-c228-4b36-871e-03d9343a91fb",
                   "sourceX": 576,
                   "sourceY": 32,
                   "width": 8,
@@ -1846,7 +1847,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-9-8-32",
+                  "id": "1e0b63e9-6127-48b3-9872-9e8ba837bf36",
                   "sourceX": 584,
                   "sourceY": 32,
                   "width": 8,
@@ -1855,7 +1856,7 @@
                   "y": -8
                 },
                 {
-                  "id": "piece-autogen-1791566692990-9-16-32",
+                  "id": "132fe16c-c7d3-49c0-abef-0bcf81b9d65c",
                   "sourceX": 592,
                   "sourceY": 32,
                   "width": 8,
@@ -1864,7 +1865,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-9-24-32",
+                  "id": "39f7070f-a3d5-4166-a531-f3066fc06d65",
                   "sourceX": 600,
                   "sourceY": 32,
                   "width": 8,
@@ -1873,7 +1874,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-9-32-32",
+                  "id": "63c56440-ced6-498b-93e1-17506cb9ae21",
                   "sourceX": 608,
                   "sourceY": 32,
                   "width": 8,
@@ -1882,7 +1883,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-9-40-32",
+                  "id": "df5bc562-cf7f-4df1-95d3-9cb1edaf5844",
                   "sourceX": 616,
                   "sourceY": 32,
                   "width": 8,
@@ -1891,7 +1892,7 @@
                   "y": 24
                 },
                 {
-                  "id": "piece-autogen-1791566692990-9-0-48",
+                  "id": "a80fc991-08af-43af-8ebf-2cb66b97a1c0",
                   "sourceX": 576,
                   "sourceY": 48,
                   "width": 8,
@@ -1900,7 +1901,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-autogen-1791566692990-9-8-48",
+                  "id": "8b307382-6990-4d83-96c9-067259a80381",
                   "sourceX": 584,
                   "sourceY": 48,
                   "width": 8,
@@ -1909,7 +1910,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-autogen-1791566692990-9-16-48",
+                  "id": "29fd0e94-554a-4423-b8e2-ecbef07b51ae",
                   "sourceX": 592,
                   "sourceY": 48,
                   "width": 8,
@@ -1918,7 +1919,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-autogen-1791566692990-9-24-48",
+                  "id": "295f231b-79d3-4648-8721-3c0734133b23",
                   "sourceX": 600,
                   "sourceY": 48,
                   "width": 8,
@@ -1927,7 +1928,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-autogen-1791566692990-9-32-48",
+                  "id": "1b5f57e7-1509-4814-be2b-8b5f32d4bf44",
                   "sourceX": 608,
                   "sourceY": 48,
                   "width": 8,
@@ -1936,7 +1937,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-autogen-1791566692990-9-40-48",
+                  "id": "70445fef-12d0-4c21-bf1f-67cd71d2e453",
                   "sourceX": 616,
                   "sourceY": 48,
                   "width": 8,
@@ -1945,7 +1946,7 @@
                   "y": 40
                 },
                 {
-                  "id": "piece-1793460222997-0-0-zo66t",
+                  "id": "9a257655-983d-48a5-9750-bab1032f3cb6",
                   "sourceX": 592,
                   "sourceY": 0,
                   "width": 8,
@@ -1956,18 +1957,19 @@
               ]
             },
             {
-              "id": "canvas-frame-autogen-1791566692990-10",
+              "id": "63b9010c-a713-485e-982d-543813d5b52e",
               "width": 48,
               "height": 48,
               "pieces": []
             },
             {
-              "id": "canvas-frame-autogen-1791566692990-11",
+              "id": "1b0dbd24-1905-4534-bfb2-96fd106183f0",
               "width": 48,
               "height": 48,
               "pieces": []
             }
-          ]
+          ],
+          "key": "idle"
         }
       ]
     }

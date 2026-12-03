@@ -1,3 +1,8 @@
+import { normalizeCursorAnimation } from '../../../shared/cursorAnimation';
+import { imageAssetSymbol } from '../../../shared/imageAssetIdentity';
+import { LONG_DIALOGUE_MAX_BYTES } from '../../../shared/dialogueSpriteBudget';
+import type { BuildCancellation } from '../../services/BuildCancellation';
+import { actorCopyMask, actorCopyInversions } from '../../../shared/events/actorCopy';
 import { LOCAL_VARIABLES, isLocalVariable } from '../../../shared/localVariables';
 import { textTemplateLiterals } from '../../../shared/textTemplate';
 import { inputGroupMasks } from '../../../shared/inputGroups';
@@ -7,6 +12,7 @@ import { withDefaultInputMap, resolveSceneInputMap, validateSceneInputMaps } fro
 import { DEFAULT_PALETTES } from '../../../shared/defaultPalettes';
 import { getMenuLayout, getMenuLayoutIssues } from '../../../shared/menuLayout';
 import { normalizeSceneResource } from '../../../shared/sceneResource';
+import { DIALOGUE_UI_CONFIGURED, DIALOGUE_UI_ORIGINAL, dialogueFrameGraphicsPrefix, dialogueGraphicsName } from '../../../shared/dialogueSkinAssets';
 /**
  * Resource Builder - converts project resources (.gbasres) into C/C++ headers
  * Uses explicit resource fields and event payload contracts. Preparation data
@@ -14,16 +20,19 @@ import { normalizeSceneResource } from '../../../shared/sceneResource';
  */
 
 import { normalizeNumericValue, numericInstructions, numericCoordinateInstructions, validateNumericValue, type NumericValue } from '../../../shared/numericValues';
+import { backgroundColorRgb555, settingsBackgroundColorRgb555 } from '../../../shared/backgroundColor';
 import { parseNumericFormula } from '../../../shared/numericFormula';
 import { validateScriptParameters, isScriptParameter, SCRIPT_PARAMETER_LIMIT } from '../../../shared/scriptParameters';
 import { NUMERIC_EVENT_FIELDS } from '../../../shared/numericEventFields';
-import { EVENT_CATALOG_BY_CODE } from '../../../shared/events/eventCatalog';
+import { EVENT_CATALOG_BY_CODE, normalizeLegacyDialogue } from '../../../shared/events/eventCatalog';
 import { generateEventSoundSamples, GENERATED_SOUND_SAMPLE_RATE, normalizeGeneratedSoundParameters } from '../../../shared/events/generatedEventSound';
 import { SFX_LIMITS, LEGACY_SFX_MAX_FREQUENCY, isSfxWaveform, isSfxHarmonics, defaultSfxParameters, encodePcm16Wav, generateSfx, type SfxParameters } from '../../../shared/events/sfxGenerator';
 import { EventDiagnosticIndex, withEventContext } from '../events/EventDiagnostics';
 import { actorSpriteId } from '../../../shared/actorSprite';
 import { musicAssetSymbol } from './TrackerProjectPackage';
 import fs from 'fs';
+import { writeBuildFileIfChanged } from './WriteBuildFile';
+import { transitionMaskKey } from '../../../shared/transitionMask';
 import path from 'path';
 import crypto from 'node:crypto';
 import { GameConfig, JsonResourceDefault, ResourceFile } from '../types/BuildTypes';
@@ -42,6 +51,8 @@ const EVENT_VALIDATION_SCHEMA: Record<string, Record<string, { type: string; req
   EVENT_ACTOR_SET_TINT: EVENT_CATALOG_BY_CODE.EVENT_ACTOR_SET_TINT.payload,
   EVENT_ACTOR_SET_SATURATION: EVENT_CATALOG_BY_CODE.EVENT_ACTOR_SET_SATURATION.payload,
   EVENT_ACTOR_SET_BRIGHTNESS: EVENT_CATALOG_BY_CODE.EVENT_ACTOR_SET_BRIGHTNESS.payload,
+  EVENT_ACTOR_FADE_IN: EVENT_CATALOG_BY_CODE.EVENT_ACTOR_FADE_IN.payload,
+  EVENT_ACTOR_FADE_OUT: EVENT_CATALOG_BY_CODE.EVENT_ACTOR_FADE_OUT.payload,
   EVENT_ACTOR_SET_OPACITY: EVENT_CATALOG_BY_CODE.EVENT_ACTOR_SET_OPACITY.payload,
   EVENT_STOP_PHYSICS: EVENT_CATALOG_BY_CODE.EVENT_STOP_PHYSICS.payload,
   EVENT_CONFIGURE_MOVEMENT: EVENT_CATALOG_BY_CODE.EVENT_CONFIGURE_MOVEMENT.payload,
@@ -54,13 +65,19 @@ const EVENT_VALIDATION_SCHEMA: Record<string, Record<string, { type: string; req
 
   EVENT_APPLY_VERTICAL_IMPULSE: EVENT_CATALOG_BY_CODE.EVENT_APPLY_VERTICAL_IMPULSE.payload,
   EVENT_ACTOR_SET_DIRECTION: EVENT_CATALOG_BY_CODE.EVENT_ACTOR_SET_DIRECTION.payload,
+  EVENT_ACTOR_CHANGE_PALETTE: EVENT_CATALOG_BY_CODE.EVENT_ACTOR_CHANGE_PALETTE.payload,
+  EVENT_ACTOR_CHANGE_SPRITE: EVENT_CATALOG_BY_CODE.EVENT_ACTOR_CHANGE_SPRITE.payload,
   EVENT_ACTOR_SET_STATE: { actorId: { type: 'string', required: true }, stateId: { type: 'string', required: true } },
-  EVENT_SHOW_EMOTE: { emoteId: { type: 'string', required: true }, actorId: { type: 'string', required: true }, distance: { type: 'integer', min: 0, max: 256 } },
+  EVENT_SHOW_EMOTE: EVENT_CATALOG_BY_CODE.EVENT_SHOW_EMOTE.payload,
+  EVENT_EMOTE_ANIMATION: EVENT_CATALOG_BY_CODE.EVENT_EMOTE_ANIMATION.payload,
+  EVENT_AVATAR_ANIMATION: EVENT_CATALOG_BY_CODE.EVENT_AVATAR_ANIMATION.payload,
   EVENT_WAIT: { units: { type: 'enum', required: true }, frames: { type: 'integer', min: 0 }, time: { type: 'integer', min: 0 } },
-  EVENT_FADE_IN: { speed: { type: 'integer', required: true, min: 1, max: 6 } },
-  EVENT_FADE_OUT: { speed: { type: 'integer', required: true, min: 1, max: 6 } },
+  EVENT_FADE_IN: { ...EVENT_CATALOG_BY_CODE.EVENT_FADE_IN.payload, speed: { ...EVENT_CATALOG_BY_CODE.EVENT_FADE_IN.payload.speed, required: true } },
+  EVENT_FADE_OUT: { ...EVENT_CATALOG_BY_CODE.EVENT_FADE_OUT.payload, speed: { ...EVENT_CATALOG_BY_CODE.EVENT_FADE_OUT.payload.speed, required: true } },
   EVENT_FADE_OPTIONS: { color: { type: 'enum', required: true } },
-  EVENT_CHANGE_SCENE: { sceneId: { type: 'string', required: true }, x: { type: 'integer', min: 0 }, y: { type: 'integer', min: 0 }, fadeSpeed: { type: 'integer', min: 1, max: 6 } },
+  EVENT_PAUSE_EXECUTION: { actors: { type: 'boolean' }, triggers: { type: 'boolean' }, world: { type: 'boolean' } },
+  EVENT_RESUME_EXECUTION: {},
+  EVENT_CHANGE_SCENE: { sceneId: { type: 'string', required: true }, x: { type: 'integer', min: 0 }, y: { type: 'integer', min: 0 }, fadeSpeed: EVENT_CATALOG_BY_CODE.EVENT_CHANGE_SCENE.payload.fadeSpeed, transitionMask: { type: 'string' }, invertTransition: { type: 'boolean' } },
   EVENT_PAN_CAMERA: { animated: { type: 'boolean' }, speed: { type: 'number', min: 0.0625, max: 16 }, x: { type: 'integer', required: true }, y: { type: 'integer', required: true } },
   EVENT_CAMERA_MOVE_TO: { animated: { type: 'boolean' }, speed: { type: 'number', min: 0.0625, max: 16 }, x: { type: 'integer', required: true }, y: { type: 'integer', required: true } },
   EVENT_CAMERA_FOLLOW: { actorId: { type: 'string' }, clampToScene: { type: 'boolean' }, persistAcrossScenes: { type: 'boolean' }, lockX: { type: 'boolean' }, lockY: { type: 'boolean' }, deadZoneWidth: { type: 'integer', min: 0, max: 240 }, deadZoneHeight: { type: 'integer', min: 0, max: 160 } },
@@ -92,9 +109,18 @@ const EVENT_VALIDATION_SCHEMA: Record<string, Record<string, { type: string; req
   EVENT_MUSIC_RESUME: {},
   EVENT_MUSIC_PAUSE: {},
   EVENT_MUSIC_FADE: { targetVolume: { type: 'integer', required: true, min: 0, max: 100 }, durationFrames: { type: 'integer', required: true, min: 1, max: 600 } },
-  EVENT_HBE_EFFECT_ENABLE: { preset: { type: 'enum', required: true, options: ['mosaic_wave', 'mosaic_in', 'backdrop_gradient', 'palette_wave', 'green_swap'] }, intensity: { type: 'integer', required: true, min: 0, max: 16 }, layerId: { type: 'integer', min: 0, max: 3 } },
+  EVENT_HBE_EFFECT_ENABLE: { preset: { type: 'enum', required: true, options: ['mosaic_wave', 'mosaic_in', 'backdrop_gradient', 'palette_wave', 'green_swap', 'spotlight', 'position_wave'] }, intensity: { type: 'integer', required: true, min: 0, max: 16 }, layerId: { type: 'integer', min: 0, max: 3 }, colorStart: { type: 'string' }, colorEnd: { type: 'string' }, centerX: { type: 'integer', min: 0, max: 239 }, centerY: { type: 'integer', min: 0, max: 159 }, radiusX: { type: 'integer', min: 1, max: 240 }, radiusY: { type: 'integer', min: 1, max: 160 }, target: { type: 'enum', options: ['background', 'actor'] }, actorId: { type: 'string' }, axis: { type: 'enum', options: ['x', 'y'] }, waveform: { type: 'enum', options: ['sine', 'triangle', 'saw', 'square'] }, amplitude: { type: 'integer', min: 0, max: 48 }, wavelength: { type: 'integer', min: 2, max: 160 }, phase: { type: 'integer', min: 0, max: 255 }, phaseSpeed: { type: 'integer', min: -32, max: 32 }, startLine: { type: 'integer', min: 0, max: 159 }, endLine: { type: 'integer', min: 0, max: 159 }, durationFrames: { type: 'integer', min: 0, max: 3600 } },
   EVENT_HBE_EFFECT_DISABLE: {},
-  EVENT_BLEND_ALPHA: { alpha: { type: 'integer', required: true, min: 0, max: 100 } },
+  EVENT_WINDOW_EFFECT_ENABLE: { intensity: { type: 'integer', required: true, min: 0, max: 16 }, centerX: { type: 'integer', min: 0, max: 239 }, centerY: { type: 'integer', min: 0, max: 159 }, radiusX: { type: 'integer', min: 1, max: 240 }, radiusY: { type: 'integer', min: 1, max: 160 }, edgeSoftness: { type: 'integer', min: 0, max: 32 }, followActor: { type: 'boolean' }, actorId: { type: 'string' }, deadZoneWidth: { type: 'integer', min: 0, max: 240 }, deadZoneHeight: { type: 'integer', min: 0, max: 160 } },
+  EVENT_WINDOW_EFFECT_DISABLE: {},
+  EVENT_BLEND_ALPHA: EVENT_CATALOG_BY_CODE.EVENT_BLEND_ALPHA.payload,
+  EVENT_ACTOR_SET_FLIP: EVENT_CATALOG_BY_CODE.EVENT_ACTOR_SET_FLIP.payload,
+  EVENT_ACTOR_COPY_PROPERTIES: EVENT_CATALOG_BY_CODE.EVENT_ACTOR_COPY_PROPERTIES.payload,
+  EVENT_ACTOR_SET_BLEND: EVENT_CATALOG_BY_CODE.EVENT_ACTOR_SET_BLEND.payload,
+  EVENT_BACKGROUND_FADE_IN: EVENT_CATALOG_BY_CODE.EVENT_BACKGROUND_FADE_IN.payload,
+  EVENT_BACKGROUND_FADE_OUT: EVENT_CATALOG_BY_CODE.EVENT_BACKGROUND_FADE_OUT.payload,
+  EVENT_BACKGROUND_SET_BLEND: EVENT_CATALOG_BY_CODE.EVENT_BACKGROUND_SET_BLEND.payload,
+  EVENT_SET_BACKGROUND_COLOR: EVENT_CATALOG_BY_CODE.EVENT_SET_BACKGROUND_COLOR.payload,
   EVENT_SHOOTER_START: { waveId: { type: 'string' } },
   EVENT_SHOOTER_SPAWN_WAVE: { waveId: { type: 'string' } },
   EVENT_SHOOTER_LOAD_STAGE: { waveId: { type: 'string' }, musicId: { type: 'string' }, musicVolume: { type: 'integer', min: 0, max: 100 }, backgroundId: { type: 'string' }, backgroundLayer: { type: 'integer', min: 0, max: 3 } },
@@ -109,20 +135,21 @@ const EVENT_VALIDATION_SCHEMA: Record<string, Record<string, { type: string; req
   EVENT_SHOOTER_SET_STAT: { stat: { type: 'enum', required: true, options: ['player_hit_points', 'default_damage', 'score', 'level', 'bombs', 'shield', 'experience', 'mode_flags'] }, value: { type: 'integer', required: true, min: 0, max: 9999 } },
   EVENT_SHOOTER_ADD_STAT: { stat: { type: 'enum', required: true, options: ['player_hit_points', 'default_damage', 'score', 'level', 'bombs', 'shield', 'experience', 'mode_flags'] }, value: { type: 'integer', required: true, min: -9999, max: 9999 } },
   EVENT_SHOOTER_SET_PLAYER_ENABLED: { enabled: { type: 'boolean', required: true } },
-  EVENT_DISPLAY_DIALOGUE: { text: { type: 'string', required: true }, dialogueFont: { type: 'enum', options: ['fixed8x8', 'fixed8x16'] }, showFrame: { type: 'boolean' }, horizontalAlign: { type: 'enum', options: ['left', 'center', 'right'] }, verticalAlign: { type: 'enum', options: ['top', 'center', 'bottom'] }, animate: { type: 'boolean' }, animationSpeed: { type: 'enum', options: ['slow', 'medium', 'fast'] }, portraitEnabled: { type: 'boolean' }, avatarImage: { type: 'string' }, avatarSize: { type: 'enum', options: ['16', '32'] }, avatarPlacement: { type: 'enum', options: ['inside', 'frame-top', 'above', 'free'] }, avatarAnchor: { type: 'enum', options: ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'left', 'center', 'right'] }, avatarX: { type: 'integer', min: 0, max: 240 }, avatarY: { type: 'integer', min: 0, max: 160 } },
-  EVENT_DIALOGUE_SHOW: { text: { type: 'string', required: true }, dialogueFont: { type: 'enum', options: ['fixed8x8', 'fixed8x16'] }, showFrame: { type: 'boolean' }, horizontalAlign: { type: 'enum', options: ['left', 'center', 'right'] }, verticalAlign: { type: 'enum', options: ['top', 'center', 'bottom'] }, animate: { type: 'boolean' }, animationSpeed: { type: 'enum', options: ['slow', 'medium', 'fast'] }, portraitEnabled: { type: 'boolean' }, avatarImage: { type: 'string' }, avatarSize: { type: 'enum', options: ['16', '32'] }, avatarPlacement: { type: 'enum', options: ['inside', 'frame-top', 'above', 'free'] }, avatarAnchor: { type: 'enum', options: ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'left', 'center', 'right'] }, avatarX: { type: 'integer', min: 0, max: 240 }, avatarY: { type: 'integer', min: 0, max: 160 } },
-  EVENT_TEXT_SCROLL: { text: { type: 'string', required: true }, dialogueFont: { type: 'enum', options: ['fixed8x8', 'fixed8x16'] }, showFrame: { type: 'boolean' }, horizontalAlign: { type: 'enum', options: ['left', 'center', 'right'] }, verticalAlign: { type: 'enum', options: ['top', 'center', 'bottom'] }, animate: { type: 'boolean' }, animationSpeed: { type: 'enum', options: ['slow', 'medium', 'fast'] } },
+  EVENT_DISPLAY_DIALOGUE: { text: { type: 'string', required: true }, dialogueFont: { type: 'enum', options: ['fixed8x8', 'fixed8x16'] }, showFrame: { type: 'boolean' }, rtl: { type: 'boolean' }, waitAction: { type: 'boolean' }, horizontalAlign: { type: 'enum', options: ['left', 'center', 'right'] }, verticalAlign: { type: 'enum', options: ['top', 'center', 'bottom'] }, animate: { type: 'boolean' }, animationSpeed: { type: 'enum', options: ['slow', 'medium', 'fast'] }, portraitEnabled: { type: 'boolean' }, avatarImage: { type: 'string' }, avatarSize: { type: 'enum', options: ['16', '32'] }, avatarPlacement: { type: 'enum', options: ['inside', 'frame-top', 'above', 'free'] }, avatarAnchor: { type: 'enum', options: ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'left', 'center', 'right'] }, avatarX: { type: 'integer', min: 0, max: 240 }, avatarY: { type: 'integer', min: 0, max: 160 }, overrideDirection: { type: 'boolean' }, direction: { type: 'enum', options: ['up', 'down', 'left', 'right', 'up-left', 'up-right', 'down-left', 'down-right'] }, animateOnShow: { type: 'boolean' }, initialStateId: { type: 'string' }, initialAnimationId: { type: 'string' }, initialAnimationMode: { type: 'enum', options: ['loop', 'once'] }, initialAnimationSpeed: { type: 'integer', min: 0, max: 60 }, initialAnimationReverse: { type: 'boolean' }, confirmEveryThreeLines: { type: 'boolean' } },
+  EVENT_DIALOGUE_SET_UI_IMAGES: EVENT_CATALOG_BY_CODE.EVENT_DIALOGUE_SET_UI_IMAGES.payload,
   EVENT_SAVE_WRITE: { slot: { type: 'integer', required: true, min: 0, max: 7 } },
   EVENT_SAVE_LOAD: { slot: { type: 'integer', required: true, min: 0, max: 7 } },
   EVENT_SAVE_REMOVE: { slot: { type: 'integer', required: true, min: 0, max: 7 } },
   EVENT_SAVE_ON_LOAD: {},
   EVENT_DISPLAY_VARIABLE_TEXT: { variableId: { type: 'string', required: true }, x: { type: 'integer', required: true, min: 0, max: 240 }, y: { type: 'integer', required: true, min: 0, max: 160 }, font: { type: 'enum', options: ['variable8x8', 'variable8x16', 'variable16x16'] } },
-  EVENT_DIALOGUE_CHOICE: { showTitle: { type: 'boolean' }, prompt: { type: 'string' }, optionA: { type: 'string', required: true }, optionB: { type: 'string', required: true }, initialSelection: { type: 'integer', min: 0, max: 1 }, resultVariable: { type: 'string', required: true }, dialogueFont: { type: 'enum', options: ['fixed8x8', 'fixed8x16'] }, showFrame: { type: 'boolean' }, horizontalAlign: { type: 'enum', options: ['left', 'center', 'right'] }, verticalAlign: { type: 'enum', options: ['top', 'center', 'bottom'] }, animate: { type: 'boolean' }, animationSpeed: { type: 'enum', options: ['slow', 'medium', 'fast'] }, allowCancel: { type: 'boolean' }, avatarImage: { type: 'string' }, avatarSize: { type: 'enum', options: ['16', '32'] }, avatarPlacement: { type: 'enum', options: ['inside', 'frame-top', 'above', 'free'] }, avatarAnchor: { type: 'enum', options: ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'left', 'center', 'right'] }, avatarX: { type: 'integer', min: 0, max: 240 }, avatarY: { type: 'integer', min: 0, max: 160 } },
-  EVENT_MENU_OPEN: { columns: { type: 'integer', min: 1, max: 4 }, optionOrder: { type: 'enum', options: ['rows', 'columns'] }, position: { type: 'enum', options: ['dialogue', 'full-screen', 'left', 'right'] }, initialSelection: { type: 'integer', min: 0, max: 31 }, showTitle: { type: 'boolean' }, prompt: { type: 'string' }, optionA: { type: 'string' }, optionB: { type: 'string' }, options: { type: 'array' }, resultVariable: { type: 'string', required: true }, dialogueFont: { type: 'enum', options: ['fixed8x8', 'fixed8x16'] }, showFrame: { type: 'boolean' }, horizontalAlign: { type: 'enum', options: ['left', 'center', 'right'] }, verticalAlign: { type: 'enum', options: ['top', 'center', 'bottom'] }, animate: { type: 'boolean' }, animationSpeed: { type: 'enum', options: ['slow', 'medium', 'fast'] }, allowCancel: { type: 'boolean' }, avatarImage: { type: 'string' }, avatarSize: { type: 'enum', options: ['16', '32'] }, avatarPlacement: { type: 'enum', options: ['inside', 'frame-top', 'above', 'free'] }, avatarAnchor: { type: 'enum', options: ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'left', 'center', 'right'] }, avatarX: { type: 'integer', min: 0, max: 240 }, avatarY: { type: 'integer', min: 0, max: 160 } },
+  EVENT_DIALOGUE_CHOICE: { showTitle: { type: 'boolean' }, prompt: { type: 'string' }, optionA: { type: 'string', required: true }, optionB: { type: 'string', required: true }, initialSelection: { type: 'integer', min: 0, max: 1 }, resultVariable: { type: 'string', required: true }, dialogueFont: { type: 'enum', options: ['fixed8x8', 'fixed8x16'] }, showFrame: { type: 'boolean' }, horizontalAlign: { type: 'enum', options: ['left', 'center', 'right'] }, verticalAlign: { type: 'enum', options: ['top', 'center', 'bottom'] }, animate: { type: 'boolean' }, animationSpeed: { type: 'enum', options: ['slow', 'medium', 'fast'] }, allowCancel: { type: 'boolean' }, avatarImage: { type: 'string' }, avatarSize: { type: 'enum', options: ['16', '32'] }, avatarPlacement: { type: 'enum', options: ['inside', 'frame-top', 'above', 'free'] }, avatarAnchor: { type: 'enum', options: ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'left', 'center', 'right'] }, avatarX: { type: 'integer', min: 0, max: 240 }, avatarY: { type: 'integer', min: 0, max: 160 }, overrideDirection: { type: 'boolean' }, direction: { type: 'enum', options: ['up', 'down', 'left', 'right', 'up-left', 'up-right', 'down-left', 'down-right'] } },
+  EVENT_MENU_OPEN: { columns: { type: 'integer', min: 1, max: 4 }, optionOrder: { type: 'enum', options: ['rows', 'columns'] }, position: { type: 'enum', options: ['dialogue', 'full-screen', 'left', 'right'] }, initialSelection: { type: 'integer', min: 0, max: 31 }, showTitle: { type: 'boolean' }, prompt: { type: 'string' }, optionA: { type: 'string' }, optionB: { type: 'string' }, options: { type: 'array' }, resultVariable: { type: 'string', required: true }, dialogueFont: { type: 'enum', options: ['fixed8x8', 'fixed8x16'] }, showFrame: { type: 'boolean' }, rtl: { type: 'boolean' }, horizontalAlign: { type: 'enum', options: ['left', 'center', 'right'] }, verticalAlign: { type: 'enum', options: ['top', 'center', 'bottom'] }, animate: { type: 'boolean' }, animationSpeed: { type: 'enum', options: ['slow', 'medium', 'fast'] }, allowCancel: { type: 'boolean' }, avatarImage: { type: 'string' }, avatarSize: { type: 'enum', options: ['16', '32'] }, avatarPlacement: { type: 'enum', options: ['inside', 'frame-top', 'above', 'free'] }, avatarAnchor: { type: 'enum', options: ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'left', 'center', 'right'] }, avatarX: { type: 'integer', min: 0, max: 240 }, avatarY: { type: 'integer', min: 0, max: 160 }, overrideDirection: { type: 'boolean' }, direction: { type: 'enum', options: ['up', 'down', 'left', 'right', 'up-left', 'up-right', 'down-left', 'down-right'] } },
   EVENT_DIALOGUE_CLOSE: {},
+  EVENT_UI_SET_IMAGE: EVENT_CATALOG_BY_CODE.EVENT_UI_SET_IMAGE.payload,
+  EVENT_UI_IMAGE_ANIMATION: EVENT_CATALOG_BY_CODE.EVENT_UI_IMAGE_ANIMATION.payload,
   EVENT_UI_SET_TEXT: { text: { type: 'string', required: true }, x: { type: 'integer', min: 0, max: 240 }, y: { type: 'integer', min: 0, max: 160 }, font: { type: 'enum', options: ['fixed8x8', 'fixed8x16', 'variable8x8', 'variable8x16', 'variable16x16'] } },
   EVENT_UI_SET_VALUE: { label: { type: 'string' }, value: { type: 'integer', min: -99999999, max: 99999999, required: true }, x: { type: 'integer', min: -240, max: 240 }, y: { type: 'integer', min: -160, max: 160 }, font: { type: 'enum', options: ['fixed8x8', 'fixed8x16', 'variable8x8', 'variable8x16', 'variable16x16'] } },
-  EVENT_UI_ANIMATE: { uiId: { type: 'string', required: true }, animation: { type: 'enum', options: ['move', 'blink'], required: true }, x: { type: 'integer', min: 0, max: 240 }, y: { type: 'integer', min: 0, max: 160 }, speed: { type: 'number', min: 0.0625, max: 10, required: true }, customSpeed: { type: 'boolean' }, durationFrames: { type: 'integer', min: 1, max: 600 } },
+  EVENT_UI_ANIMATE: { uiId: { type: 'string', required: true }, animation: { type: 'enum', options: ['move', 'blink', 'wave', 'fade'], required: true }, x: { type: 'integer', min: 0, max: 240 }, y: { type: 'integer', min: 0, max: 160 }, speed: { type: 'number', min: 0.0625, max: 10, required: true }, customSpeed: { type: 'boolean' }, durationFrames: { type: 'integer', min: 0, max: 600 } },
   EVENT_UI_ANIMATION_STOP: { uiId: { type: 'string', required: true } },
   EVENT_UI_DESTROY: { uiId: { type: 'string', required: true } },
   EVENT_UI_HIDE: { uiId: { type: 'string', required: true } },
@@ -174,6 +201,9 @@ const RESOURCE_HEADER_FIELDS: Readonly<Record<string, readonly string[]>> = {
 };
 
 export class ResourceBuilder {
+  public musicSymbols: ReadonlyMap<string, string> = new Map();
+  public soundSymbols: ReadonlyMap<string, string> = new Map();
+  public transitionMasks: ReadonlyMap<string, string> = new Map();
   private gameSaveHash(id: string): number {
     let hash = 2166136261;
     for(const byte of Buffer.from(id, 'utf8')) hash = Math.imul(hash ^ byte, 16777619) >>> 0;
@@ -184,13 +214,13 @@ export class ResourceBuilder {
   private readonly scriptSourceMaps: Record<string, Array<{ index: number; id: string; command: string; nextIndex: number; falseIndex: number; loopIndex: number }>> = {};
   public async writeScriptSourceMap(): Promise<void> {
     const programs = Object.fromEntries(Object.entries(this.scriptSourceMaps).sort(([left], [right]) => left.localeCompare(right, 'en')));
-    fs.writeFileSync(path.join(this.srcDir, '..', 'runtime-script-source-map.json'), JSON.stringify({ schemaVersion: 1, programs }, null, 2) + '\n');
+    writeBuildFileIfChanged(path.join(this.srcDir, '..', 'runtime-script-source-map.json'), JSON.stringify({ schemaVersion: 1, programs }, null, 2) + '\n');
   }
   private srcDir: string;
   private includeDir: string;
   private templateDir: string;
 
-  constructor(buildDir: string, templateDir: string) {
+  constructor(buildDir: string, templateDir: string, private cancellation?: BuildCancellation) {
     this.srcDir = path.join(buildDir, 'src');
     this.includeDir = path.join(buildDir, 'include');
     this.templateDir = templateDir;
@@ -220,6 +250,7 @@ export class ResourceBuilder {
 
       const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, 'en'));
       for (const entry of entries) {
+        await this.cancellation?.checkpoint();
         const fullPath = path.join(dir, entry.name);
 
         if (entry.isDirectory()) {
@@ -265,7 +296,7 @@ export class ResourceBuilder {
     this.validateShooterConfigResource(jsonObj, `resource ${jsonObj.id ?? jsonObj._resourceType}`);
 
     const headerContent = this.generateHeaderFromJson(headerFilename, jsonObj);
-    fs.writeFileSync(path.join(this.includeDir, newFilename), headerContent, 'utf8');
+    writeBuildFileIfChanged(path.join(this.includeDir, newFilename), headerContent, 'utf8');
     console.log('..: Generated in-memory resource header:', newFilename);
     return { resourceName: newFilename, resourceType: 'gbasres', headerContent: Buffer.from(headerContent, 'utf8'), jsonContent: jsonObj };
   }
@@ -429,9 +460,11 @@ export class ResourceBuilder {
     };
     const sceneId = typeof args?.sceneId === 'string' ? args.sceneId : '';
     const direction = ['left', 'right', 'up', 'down'].includes(args?.direction) ? args.direction : 'right';
-    const fadeSpeed = Math.max(1, Math.min(6, numberValue(args?.fadeSpeed ?? 2)));
+    const fadeSpeed = Math.min(6, numberValue(args?.fadeSpeed ?? 2));
     const escapedSceneId = sceneId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-    return `static const SceneChangeEventData ${name} = { "${escapedSceneId}", ${numberValue(args?.x)}, ${numberValue(args?.y)}, "${direction}", ${fadeSpeed} };\n`;
+    const mask = this.transitionMaskSymbol(args);
+    const declaration = mask ? `extern const TransitionMaskData ${mask};\n` : '';
+    return `${declaration}static const SceneChangeEventData ${name} = { "${escapedSceneId}", ${numberValue(args?.x)}, ${numberValue(args?.y)}, "${direction}", ${fadeSpeed}${mask ? `, &${mask}` : ''} };\n`;
   }
 
   private emitCameraArgs(name: string, args: any, command = 'EVENT_PAN_CAMERA'): string {
@@ -474,8 +507,17 @@ export class ResourceBuilder {
 
   private emitFadeArgs(name: string, args: any): string {
     const speedValue = Number(args?.speed ?? 2);
-    const speed = Number.isFinite(speedValue) ? Math.max(1, Math.min(6, Math.trunc(speedValue))) : 2;
+    const speed = Number.isFinite(speedValue) ? Math.max(0, Math.min(6, Math.trunc(speedValue))) : 2;
+    const mask = this.transitionMaskSymbol(args);
+    if (mask) return `extern const TransitionMaskData ${mask};\nstatic const FadeEventData ${name} = { ${speed}, &${mask} };\n`;
     return `static const FadeEventData ${name} = { ${speed} };\n`;
+  }
+
+  private transitionMaskSymbol(args: { transitionMask?: string; invertTransition?: boolean } | undefined): string | undefined {
+    if (!args?.transitionMask) return;
+    const symbol = this.transitionMasks.get(transitionMaskKey(args.transitionMask, args.invertTransition === true));
+    if (!symbol) throw new Error(`Unprepared transition mask: ${args.transitionMask}`);
+    return symbol;
   }
 
   private emitActorMoveArgs(name: string, args: any, command = 'EVENT_MOVE_ACTOR'): string {
@@ -488,15 +530,30 @@ export class ResourceBuilder {
     return `static const ActorMoveEventData ${name} = { ${actorId}, ${Number.isFinite(x) ? x : 0}, ${Number.isFinite(y) ? y : 0}${motion} };\n`;
   }
 
+  private initialImageAnimation(name: string, args: any): { declaration: string; pointer: string } {
+    if (args?.animateOnShow !== true) return { declaration: '', pointer: 'nullptr' };
+    if (!args.initialStateId || !args.initialAnimationId) throw new Error('Select a state and an initial animation');
+    const symbol = name + '_INITIAL_ANIMATION';
+    const declaration = `static const UiImageAnimationEventData ${symbol} = { nullptr, ${JSON.stringify(args.initialAnimationMode ?? 'loop')}, ${JSON.stringify(args.initialStateId)}, ${JSON.stringify(args.initialAnimationId)}, ${args.initialAnimationSpeed ?? 6}, 0, ${args.initialAnimationReverse === true} };\n`;
+    return { declaration, pointer: '&' + symbol };
+  }
+
   private emitActorArgs(name: string, command: string, args: any): string {
     const actorId = JSON.stringify(String(args?.actorId ?? args?.actor_id ?? ''));
-    if (command === 'EVENT_SHOW_EMOTE') return `static const ShowEmoteEventData ${name} = { ${actorId}, ${JSON.stringify(String(args?.emoteId ?? ''))}, ${args?.distance ?? 12} };\n`;
+    if (command === 'EVENT_SHOW_EMOTE') {
+      const animation = this.initialImageAnimation(name, args);
+      const direction = args?.overrideDirection === true ? JSON.stringify(args.direction ?? 'down') : 'nullptr';
+      const options = animation.declaration ? `, ${direction}, ${animation.pointer}` : direction === 'nullptr' ? '' : `, ${direction}`;
+      return `${animation.declaration}static const ShowEmoteEventData ${name} = { ${actorId}, ${JSON.stringify(String(args?.emoteId ?? ''))}, ${args?.distance ?? 12}, ${Number(args?.size) || 0}, ${args?.move !== false}, ${args?.durationFrames ?? 36}, ${args?.fadeIn === true}, ${args?.fadeOut === true}${options} };\n`;
+    }
     if (command === 'EVENT_ACTOR_SET_DIRECTION') {
       const directions: Record<string, number> = { up: 0, right: 1, down: 2, left: 3 };
       const direction = args?.direction ?? 'down';
       if(!Object.prototype.hasOwnProperty.call(directions, direction)) throw new Error('Invalid actor direction');
       return `static const ActorDirectionEventData ${name} = { ${actorId}, ${directions[direction]} };\n`;
     }
+    if (command === 'EVENT_ACTOR_CHANGE_PALETTE') return `static const ActorChangePaletteEventData ${name} = { ${actorId}, ${JSON.stringify(String(args?.paletteId ?? ''))} };\n`;
+    if (command === 'EVENT_ACTOR_CHANGE_SPRITE') return `static const ActorChangeSpriteEventData ${name} = { ${actorId}, ${JSON.stringify(String(args?.spriteId ?? ''))} };\n`;
     if (command === 'EVENT_ACTOR_SET_STATE') return `static const ActorStateEventData ${name} = { ${actorId}, ${JSON.stringify(String(args?.stateId ?? ''))} };\n`;
     if (command === 'EVENT_ACTOR_SET_ANIMATION') {
       const action = ['speed', 'loop', 'once', 'stop', 'frame'].includes(args?.action) ? args.action : 'speed';
@@ -590,7 +647,7 @@ export class ResourceBuilder {
       }
       const generated = generateSfx(parameters as SfxParameters);
       const id = this.projectSfxSoundId(name);
-      fs.writeFileSync(path.join(audioDir, `${id}.wav`), Buffer.from(encodePcm16Wav(generated.pcm, generated.parameters.sampleRate)));
+      writeBuildFileIfChanged(path.join(audioDir, `${id}.wav`), Buffer.from(encodePcm16Wav(generated.pcm, generated.parameters.sampleRate)));
     }
     return sources.size;
   }
@@ -626,7 +683,7 @@ export class ResourceBuilder {
       header.writeUInt16LE(1, 22); header.writeUInt32LE(sampleRate, 24);
       header.writeUInt32LE(sampleRate * 2, 28); header.writeUInt16LE(2, 32);
       header.writeUInt16LE(16, 34); header.write('data', 36); header.writeUInt32LE(data.length, 40);
-      fs.writeFileSync(path.join(audioDir, `${id}.wav`), Buffer.concat([header, data]));
+      writeBuildFileIfChanged(path.join(audioDir, `${id}.wav`), Buffer.concat([header, data]));
     }
     return sounds.size;
   }
@@ -642,22 +699,27 @@ export class ResourceBuilder {
     return `static const MusicFadeEventData ${name} = { ${target}, ${duration} };\n`;
   }
 
-  private emitDialogueArgs(name: string, args: any, supportsPortrait = false): string {
+  private emitDialogueArgs(name: string, args: any): string {
     const value = JSON.stringify(String(args?.text ?? args?.dialogue ?? ''));
     const horizontal = ['left', 'center', 'right'].includes(args?.horizontalAlign) ? args.horizontalAlign : 'center';
     const vertical = ['top', 'center', 'bottom'].includes(args?.verticalAlign) ? args.verticalAlign : 'bottom';
     const showFrame = args?.showFrame !== false ? 'true' : 'false';
+    const rtl = args?.rtl === true ? 'true' : 'false';
     const animate = args?.animate !== false ? 'true' : 'false';
     const animationSpeed = ['slow', 'medium', 'fast'].includes(args?.animationSpeed) ? args.animationSpeed : 'medium';
     const dialogueFont = ['fixed8x8', 'fixed8x16'].includes(args?.dialogueFont) ? args.dialogueFont : 'fixed8x16';
-    const avatar = !supportsPortrait || args?.portraitEnabled !== true ? '' : String(args?.avatarImage ?? '').split(/[\\/]/).pop()?.replace(/\.[^/.]+$/, '').normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/[^A-Za-z0-9_]/g, '_').toLowerCase().replace(/_+/g, '_') ?? '';
+    const avatar = args?.portraitEnabled !== true ? '' : String(args?.avatarImage ?? '').split(/[\\/]/).pop()?.replace(/\.[^/.]+$/, '').normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/[^A-Za-z0-9_]/g, '_').toLowerCase().replace(/_+/g, '_') ?? '';
     const avatarName = avatar ? `avatar_${avatar && !/^[a-z]/.test(avatar) ? `a_${avatar}` : avatar}` : '';
     const avatarSize = Number(args?.avatarSize) === 32 ? 32 : 16;
     const avatarPlacement = ['inside', 'frame-top', 'above', 'free'].includes(args?.avatarPlacement) ? args.avatarPlacement : 'inside';
     const avatarAnchor = ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'left', 'center', 'right'].includes(args?.avatarAnchor) ? args.avatarAnchor : 'top-left';
     const avatarX = Math.max(0, Math.min(240 - avatarSize, Math.trunc(Number(args?.avatarX) || 0)));
     const avatarY = Math.max(0, Math.min(160 - avatarSize, Math.trunc(Number(args?.avatarY) || 0)));
-    return `static const DialogueEventData ${name} = { ${value}, ${JSON.stringify(dialogueFont)}, ${showFrame}, ${JSON.stringify(horizontal)}, ${JSON.stringify(vertical)}, ${animate}, ${JSON.stringify(animationSpeed)}, ${JSON.stringify(avatarName)}, ${avatarSize}, ${JSON.stringify(avatarPlacement)}, ${JSON.stringify(avatarAnchor)}, ${avatarX}, ${avatarY} };\n`;
+    const paged = args?.confirmEveryThreeLines === true;
+    const animation = this.initialImageAnimation(name, avatar ? args : undefined);
+    const direction = args?.overrideDirection === true ? JSON.stringify(args.direction ?? 'down') : 'nullptr';
+    const options = paged || animation.declaration ? `, ${direction}, ${paged}, ${animation.pointer}` : direction === 'nullptr' ? '' : `, ${direction}`;
+    return `${animation.declaration}static const DialogueEventData ${name} = { ${value}, ${JSON.stringify(dialogueFont)}, ${showFrame}, ${rtl}, ${JSON.stringify(horizontal)}, ${JSON.stringify(vertical)}, ${animate}, ${JSON.stringify(animationSpeed)}, ${JSON.stringify(avatarName)}, ${avatarSize}, ${JSON.stringify(avatarPlacement)}, ${JSON.stringify(avatarAnchor)}, ${avatarX}, ${avatarY}, ${paged || args?.waitAction !== false}${options} };\n`;
   }
 
   private emitVariableTextArgs(name: string, args: any): string {
@@ -687,7 +749,8 @@ export class ResourceBuilder {
     const avatarY = Math.max(0, Math.min(160 - avatarSize, Math.trunc(Number(args?.avatarY) || 0)));
     const position = isMenu ? ({ 'full-screen': 1, left: 2, right: 3 } as Record<string, number>)[args?.position] ?? 0 : 0;
     const initialSelection = Math.max(0, Math.min(layout.options.length - 1, Math.trunc(Number(args?.initialSelection) || 0)));
-    return `static const DialogueChoiceEventData ${name} = { ${JSON.stringify(layout.prompt)}, ${value('optionA')}, ${value('optionB')}, ${value('resultVariable')}, ${JSON.stringify(optionText)}, ${JSON.stringify(font)}, ${args?.showFrame !== false ? 'true' : 'false'}, ${JSON.stringify(horizontal)}, ${JSON.stringify(vertical)}, ${args?.animate !== false ? 'true' : 'false'}, ${JSON.stringify(animationSpeed)}, ${args?.allowCancel !== false ? 'true' : 'false'}, ${JSON.stringify(avatarName)}, ${avatarSize}, ${JSON.stringify(avatarPlacement)}, ${JSON.stringify(avatarAnchor)}, ${avatarX}, ${avatarY}, ${layout.columns}, ${layout.columnMajor ? 'true' : 'false'}, ${initialSelection}, ${position} };\n`;
+    const rtl = isMenu && args?.rtl === true ? 'true' : 'false';
+    return `static const DialogueChoiceEventData ${name} = { ${JSON.stringify(layout.prompt)}, ${value('optionA')}, ${value('optionB')}, ${value('resultVariable')}, ${JSON.stringify(optionText)}, ${JSON.stringify(font)}, ${args?.showFrame !== false ? 'true' : 'false'}, ${rtl}, ${JSON.stringify(horizontal)}, ${JSON.stringify(vertical)}, ${args?.animate !== false ? 'true' : 'false'}, ${JSON.stringify(animationSpeed)}, ${args?.allowCancel !== false ? 'true' : 'false'}, ${JSON.stringify(avatarName)}, ${avatarSize}, ${JSON.stringify(avatarPlacement)}, ${JSON.stringify(avatarAnchor)}, ${avatarX}, ${avatarY}, ${layout.columns}, ${layout.columnMajor ? 'true' : 'false'}, ${initialSelection}, ${position}${args?.overrideDirection === true ? ', ' + JSON.stringify(args.direction ?? 'down') : ''} };\n`;
   }
 
   /**
@@ -762,7 +825,7 @@ export class ResourceBuilder {
     const numberValue = type === 'number' && !isVariable ? Number(value?.value ?? 0) : 0;
     const booleanValue = type === 'boolean' && !isVariable ? Boolean(value?.value ?? false) : false;
     const stringValue = type === 'string' && !isVariable ? JSON.stringify(String(value?.value ?? '')) : 'nullptr';
-    const button = value?.kind === 'button' && typeof value.button === 'string' ? JSON.stringify(value.button) : 'nullptr';
+    const button = value?.kind === 'input' ? JSON.stringify(value.inputId) : 'nullptr';
 
     return `static const ScriptValueData ${name} = { VariableType::${type}, ${isVariable}, ${variableId}, ${numberValue}, ${booleanValue}, ${stringValue}, ${button} };\n`;
   }
@@ -785,6 +848,10 @@ export class ResourceBuilder {
 
   private prepareNumericArgs(command: string, source: any, name: string) {
     const args = { ...(source ?? {}) };
+    if (command === 'EVENT_WINDOW_EFFECT_ENABLE' && args.followActor !== true) {
+      delete args.deadZoneWidth;
+      delete args.deadZoneHeight;
+    }
     if (['EVENT_DISPLAY_DIALOGUE', 'EVENT_DIALOGUE_SHOW', 'EVENT_DIALOGUE_CHOICE', 'EVENT_MENU_OPEN'].includes(command)) {
       for (const field of ['avatarX', 'avatarY']) {
         if (args[field + 'Unit'] === 'tiles') {
@@ -839,8 +906,8 @@ export class ResourceBuilder {
     return { args, code, metadata };
   }
 
-  private emitSceneScripts(baseName: string, scripts: any[]): string {
-    scripts = toRuntimeScripts(scripts);
+  private emitSceneScripts(baseName: string, scripts: any[], selfTriggerId?: string): string {
+    scripts = toRuntimeScripts(scripts, undefined, selfTriggerId);
     type FlatScript = {
       script: any;
       argsName: string;
@@ -855,7 +922,7 @@ export class ResourceBuilder {
       let nextIndex = continuation;
 
       for (let eventIndex = events.length - 1; eventIndex >= 0; eventIndex--) {
-        const sourceScript = events[eventIndex];
+        const sourceScript = normalizeLegacyDialogue(events[eventIndex]);
         const script = sourceScript?.command === 'EVENT_IF_ACTOR_FACING'
           ? { ...sourceScript, args: { actorId: '__SELF__', targetActorId: '__PLAYER__', ...sourceScript.args } }
           : sourceScript;
@@ -959,7 +1026,7 @@ export class ResourceBuilder {
       response += ['EVENT_IF', 'EVENT_WHILE'].includes(flatScript.script.command)
         ? this.emitScriptCondition(flatScript.argsName, args)
         : flatScript.script.command === 'EVENT_TRIGGER_SET_ENABLED'
-          ? (() => { const trigger = this.getRuntimeArgs(args) ?? {}; if(typeof trigger.triggerId !== 'string' || !trigger.triggerId.trim()) throw new Error('Select a trigger'); return `static const TriggerEnabledEventData ${flatScript.argsName} = { ${JSON.stringify(trigger.triggerId)}, ${trigger.enabled === false ? 'false' : 'true'} };\n`; })()
+          ? (() => { const trigger = this.getRuntimeArgs(args) ?? {}; if(typeof trigger.triggerId !== 'string' || !trigger.triggerId.trim()) throw new Error('Select a trigger'); if (trigger.triggerId === '__SELF__') throw new Error('Self requires a trigger script'); return `static const TriggerEnabledEventData ${flatScript.argsName} = { ${JSON.stringify(trigger.triggerId)}, ${trigger.enabled === false ? 'false' : 'true'} };\n`; })()
         : flatScript.script.command === 'EVENT_IF_ACTOR_FACING'
           ? this.emitActorFacingArgs(flatScript.argsName, this.getRuntimeArgs(args))
         : flatScript.script.command === 'EVENT_IF_BUTTON_HELD'
@@ -982,7 +1049,7 @@ export class ResourceBuilder {
           ? this.emitCameraShakeArgs(flatScript.argsName, this.getRuntimeArgs(args))
         : ['EVENT_MOVE_ACTOR', 'EVENT_ACTOR_MOVE_TO', 'EVENT_ACTOR_SET_POSITION'].includes(flatScript.script.command)
           ? this.emitActorMoveArgs(flatScript.argsName, this.getRuntimeArgs(args), flatScript.script.command)
-        : ['EVENT_ACTOR_SET_DIRECTION', 'EVENT_SHOW_EMOTE', 'EVENT_ACTOR_SET_STATE', 'EVENT_SPAWN_ACTOR', 'EVENT_ACTOR_SPAWN', 'EVENT_REMOVE_ACTOR', 'EVENT_ACTOR_DESPAWN', 'EVENT_VISIBLE_ACTOR', 'EVENT_ACTOR_SET_VISIBLE', 'EVENT_HIDE_ACTOR', 'EVENT_SHOW_ACTOR', 'EVENT_SET_ANIMATION_SPEED', 'EVENT_ACTOR_SET_ANIMATION', 'EVENT_SET_ACTOR_PRIORITY'].includes(flatScript.script.command)
+        : ['EVENT_ACTOR_CHANGE_PALETTE', 'EVENT_ACTOR_CHANGE_SPRITE', 'EVENT_ACTOR_SET_DIRECTION', 'EVENT_SHOW_EMOTE', 'EVENT_ACTOR_SET_STATE', 'EVENT_SPAWN_ACTOR', 'EVENT_ACTOR_SPAWN', 'EVENT_REMOVE_ACTOR', 'EVENT_ACTOR_DESPAWN', 'EVENT_VISIBLE_ACTOR', 'EVENT_ACTOR_SET_VISIBLE', 'EVENT_HIDE_ACTOR', 'EVENT_SHOW_ACTOR', 'EVENT_SET_ANIMATION_SPEED', 'EVENT_ACTOR_SET_ANIMATION', 'EVENT_SET_ACTOR_PRIORITY'].includes(flatScript.script.command)
           ? this.emitActorArgs(flatScript.argsName, flatScript.script.command, this.getRuntimeArgs(args))
         : ['EVENT_PLAY_MUSIC', 'EVENT_MUSIC_PLAY_JINGLE'].includes(flatScript.script.command)
           ? this.emitPlayMusicArgs(flatScript.argsName, this.getRuntimeArgs(args), flatScript.script.command === 'EVENT_MUSIC_PLAY_JINGLE')
@@ -998,11 +1065,47 @@ export class ResourceBuilder {
           ? this.emitMusicVolumeArgs(flatScript.argsName, this.getRuntimeArgs(args))
         : flatScript.script.command === 'EVENT_MUSIC_FADE'
           ? this.emitMusicFadeArgs(flatScript.argsName, this.getRuntimeArgs(args))
+        : flatScript.script.command === 'EVENT_SET_BACKGROUND_COLOR'
+          ? (() => { const data = this.getRuntimeArgs(args) ?? {}; return `static const BackgroundColorEventData ${flatScript.argsName} = { ${backgroundColorRgb555(data.mode ?? 'black', data.color)} };\n`; })()
+        : flatScript.script.command === 'EVENT_ACTOR_SET_FLIP'
+          ? (() => { const data = this.getRuntimeArgs(args) ?? {}; return `static const ActorFlipEventData ${flatScript.argsName} = { ${JSON.stringify(data.actorId)}, ${['horizontal', 'vertical', 'both'].indexOf(String(data.axis)) + 1}, ${['disable', 'enable', 'toggle'].indexOf(String(data.operation))} };\n`; })()
+        : flatScript.script.command === 'EVENT_ACTOR_COPY_PROPERTIES'
+          ? (() => { const data = this.getRuntimeArgs(args) ?? {}; const inversions = actorCopyInversions(data); return `static const ActorCopyPropertiesEventData ${flatScript.argsName} = { ${JSON.stringify(data.sourceActorId)}, ${JSON.stringify(data.actorId)}, ${actorCopyMask(data)}, false, ${inversions.direction}, ${inversions.animation}, ${inversions.mask} };\n`; })()
+        : flatScript.script.command === 'EVENT_ACTOR_SET_BLEND'
+          ? (() => { const data = this.getRuntimeArgs(args) ?? {}; return `static const ActorBlendEventData ${flatScript.argsName} = { ${JSON.stringify(data.actorId ?? '__PLAYER__')}, ${data.enabled !== false} };\n`; })()
+        : ['EVENT_BACKGROUND_FADE_IN', 'EVENT_BACKGROUND_FADE_OUT'].includes(flatScript.script.command)
+          ? (() => {
+              const fade = this.getRuntimeArgs(args) ?? {};
+              return `static const BackgroundFadeEventData ${flatScript.argsName} = { ${fade.layerId ?? 0}, ${fade.durationFrames ?? 60} };\n`;
+            })()
+        : flatScript.script.command === 'EVENT_BACKGROUND_SET_BLEND'
+          ? (() => { const data = this.getRuntimeArgs(args) ?? {}; return `static const BackgroundBlendEventData ${flatScript.argsName} = { ${data.layerId ?? 0}, ${data.top === true}, ${data.bottom !== false} };\n`; })()
         : flatScript.script.command === 'EVENT_BLEND_ALPHA'
-          ? `static const BlendAlphaEventData ${flatScript.argsName} = { ${Math.max(0, Math.min(100, Math.trunc(Number(this.getRuntimeArgs(args)?.alpha ?? 100) || 0)))} };
+          ? `static const BlendAlphaEventData ${flatScript.argsName} = { ${Math.max(0, Math.min(100, Math.trunc(Number(this.getRuntimeArgs(args)?.alpha ?? 100) || 0)))}, ${this.getRuntimeArgs(args)?.bottomAlpha ?? -1} };
 `
-        : ['EVENT_HBE_EFFECT_ENABLE', 'EVENT_HBE_EFFECT_DISABLE'].includes(flatScript.script.command)
-          ? `static const HbeEffectEventData ${flatScript.argsName} = { ${JSON.stringify(String(this.getRuntimeArgs(args)?.preset ?? 'mosaic_wave'))}, ${Math.max(0, Math.min(16, Math.trunc(Number(this.getRuntimeArgs(args)?.intensity ?? 8) || 0)))}, ${Math.max(0, Math.min(3, Math.trunc(Number(this.getRuntimeArgs(args)?.layerId ?? 0) || 0)))}, ${flatScript.script.command === 'EVENT_HBE_EFFECT_ENABLE' ? 'true' : 'false'} };\n`
+        : ['EVENT_HBE_EFFECT_ENABLE', 'EVENT_HBE_EFFECT_DISABLE', 'EVENT_WINDOW_EFFECT_ENABLE', 'EVENT_WINDOW_EFFECT_DISABLE'].includes(flatScript.script.command)
+          ? (() => {
+              const hbe = this.getRuntimeArgs(args) ?? {};
+              const windowEffect = flatScript.script.command.startsWith('EVENT_WINDOW_EFFECT_');
+              const enabled = flatScript.script.command.endsWith('_ENABLE');
+              const color = (value: unknown, fallback: number) => {
+                if (value == null) return fallback;
+                if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value)) throw new Error('H-Blank colors must use #RRGGBB');
+                return parseInt(value.slice(1), 16);
+              };
+              const positionWave = !windowEffect && enabled && hbe.preset === 'position_wave';
+              const ranged = positionWave || (!windowEffect && enabled && hbe.preset === 'backdrop_gradient');
+              const follow = windowEffect && enabled && hbe.followActor === true;
+              const actor = follow || (positionWave && hbe.target === 'actor') ? JSON.stringify(hbe.actorId || '__PLAYER__') : 'nullptr';
+              const lines = ranged ? `, ${Number(hbe.startLine ?? 0)}, ${Number(hbe.endLine ?? 159)}` : '';
+              const wave = positionWave
+                ? `, ${Number(hbe.amplitude ?? 8)}, ${Number(hbe.wavelength ?? 32)}, ${Number(hbe.phase ?? 0)}, ${Number(hbe.phaseSpeed ?? 4)}, ${Number(hbe.durationFrames ?? 0)}, ${['sine', 'triangle', 'saw', 'square'].indexOf(hbe.waveform ?? 'sine')}, ${hbe.axis === 'y'}`
+                : '';
+              const deadZone = follow && (hbe.deadZoneWidth || hbe.deadZoneHeight)
+                ? `, 0, 159, 8, 32, 0, 4, 0, 0, false, ${Number(hbe.deadZoneWidth ?? 0)}, ${Number(hbe.deadZoneHeight ?? 0)}`
+                : '';
+              return `static const HbeEffectEventData ${flatScript.argsName} = { ${JSON.stringify(windowEffect ? 'spotlight' : String(hbe.preset ?? 'mosaic_wave'))}, ${Number(hbe.intensity ?? 8)}, ${Number(hbe.layerId ?? 0)}, ${enabled}, ${color(hbe.colorStart, 0x0000ff)}, ${color(hbe.colorEnd, 0xff0000)}, ${Number(hbe.centerX ?? 120)}, ${Number(hbe.centerY ?? 80)}, ${Number(hbe.radiusX ?? 56)}, ${Number(hbe.radiusY ?? 48)}, ${windowEffect ? Number(hbe.edgeSoftness ?? 0) : 0}, ${actor}${lines}${wave}${deadZone} };\n`;
+            })()
         : ['EVENT_SHOOTER_START', 'EVENT_SHOOTER_SPAWN_WAVE'].includes(flatScript.script.command)
           ? `static const ShooterStartEventData ${flatScript.argsName} = { ${JSON.stringify(String(this.getRuntimeArgs(args)?.waveId ?? ''))} };\n`
         : flatScript.script.command === 'EVENT_SHOOTER_LOAD_STAGE'
@@ -1025,20 +1128,48 @@ export class ResourceBuilder {
           ? `static const ShooterStatEventData ${flatScript.argsName} = { ${JSON.stringify(String(this.getRuntimeArgs(args)?.stat ?? 'player_hit_points'))}, ${Math.max(-9999, Math.min(9999, Math.trunc(Number(this.getRuntimeArgs(args)?.value ?? 0) || 0)))}, ${flatScript.script.command === 'EVENT_SHOOTER_ADD_STAT' ? 'true' : 'false'} };\n`
         : flatScript.script.command === 'EVENT_SHOOTER_SET_PLAYER_ENABLED'
           ? `static const ShooterPlayerEnabledEventData ${flatScript.argsName} = { ${this.getRuntimeArgs(args)?.enabled === true ? 'true' : 'false'} };\n`
-        : ['EVENT_DISPLAY_DIALOGUE', 'EVENT_DIALOGUE_SHOW', 'EVENT_TEXT_SCROLL'].includes(flatScript.script.command)
-          ? this.emitDialogueArgs(flatScript.argsName, this.getRuntimeArgs(args), ['EVENT_DISPLAY_DIALOGUE', 'EVENT_DIALOGUE_SHOW'].includes(flatScript.script.command))
+        : flatScript.script.command === 'EVENT_DISPLAY_DIALOGUE'
+          ? this.emitDialogueArgs(flatScript.argsName, this.getRuntimeArgs(args))
+        : flatScript.script.command === 'EVENT_DIALOGUE_SET_UI_IMAGES'
+          ? (() => {
+            const skin = this.getRuntimeArgs(args) ?? {};
+            const resolveImage = (field: 'cursor' | 'frame') => {
+              const source = skin[`${field}Source`];
+              const image = String(skin[`${field}Image`] ?? '');
+              if (image === '__DEFAULT__' || source === 'original' && !image) return field === 'cursor' ? DIALOGUE_UI_ORIGINAL : 'dialogue_frame_original';
+              if (image === '__CONFIGURED__' || source === 'configured' && !image || !image) return DIALOGUE_UI_CONFIGURED;
+              return field === 'cursor' ? dialogueGraphicsName(image) : dialogueFrameGraphicsPrefix(image);
+            };
+            const cursor = resolveImage('cursor');
+            const frame = resolveImage('frame');
+            return `static const DialogueSkinEventData ${flatScript.argsName} = { ${skin.changeCursor === true ? 'true' : 'false'}, ${JSON.stringify(cursor)}, ${skin.changeFrame === true ? 'true' : 'false'}, ${JSON.stringify(frame)} };\n`;
+          })()
+        : flatScript.script.command === 'EVENT_UI_SET_IMAGE'
+          ? (() => {
+              const ui = this.getRuntimeArgs(args) ?? {};
+              return `static const UiSetImageEventData ${flatScript.argsName} = { ${JSON.stringify(flatScript.script.id)}, ${JSON.stringify(ui.spriteId)}, ${ui.x ?? 0}, ${ui.y ?? 0} };\n`;
+            })()
+        : ['EVENT_UI_IMAGE_ANIMATION', 'EVENT_EMOTE_ANIMATION', 'EVENT_AVATAR_ANIMATION'].includes(flatScript.script.command)
+          ? (() => {
+              const ui = this.getRuntimeArgs(args) ?? {};
+              const target = flatScript.script.command === 'EVENT_EMOTE_ANIMATION' ? ui.emoteId
+                : flatScript.script.command === 'EVENT_AVATAR_ANIMATION' ? `avatar_${imageAssetSymbol(String(ui.avatarImage ?? '').split(/[\\/]/).pop() ?? '')}` : ui.uiId;
+              return `static const UiImageAnimationEventData ${flatScript.argsName} = { ${JSON.stringify(target)}, ${JSON.stringify(ui.action)}, ${JSON.stringify(ui.stateId ?? '')}, ${JSON.stringify(ui.animationId ?? '')}, ${ui.speed ?? 6}, ${ui.frame ?? 0}, ${ui.reverse === true}${ui.actorId ? `, ${JSON.stringify(ui.actorId)}` : ''} };\n`;
+            })()
         : flatScript.script.command === 'EVENT_UI_SET_TEXT'
           ? (() => { const ui = this.getRuntimeArgs(args) ?? {}; return `static const UiSetTextEventData ${flatScript.argsName} = { ${JSON.stringify(String(flatScript.script.id))}, ${JSON.stringify(String(ui.text ?? ''))}, ${Math.max(0, Math.min(240, Math.trunc(Number(ui.x ?? 0) || 0)))}, ${Math.max(0, Math.min(160, Math.trunc(Number(ui.y ?? 0) || 0)))}, ${JSON.stringify(String(ui.font ?? 'fixed8x16'))} };\n`; })()
         : flatScript.script.command === 'EVENT_UI_SET_VALUE'
           ? (() => { const ui = this.getRuntimeArgs(args) ?? {}; return `static const UiSetValueEventData ${flatScript.argsName} = { ${JSON.stringify(String(flatScript.script.id))}, ${JSON.stringify(String(ui.label ?? ''))}, ${Math.max(-99999999, Math.min(99999999, Math.trunc(Number(ui.value ?? 0) || 0)))}, ${Math.max(-240, Math.min(240, Math.trunc(Number(ui.x ?? 0) || 0)))}, ${Math.max(-160, Math.min(160, Math.trunc(Number(ui.y ?? 0) || 0)))}, ${JSON.stringify(String(ui.font ?? 'fixed8x16'))} };\n`; })()
         : flatScript.script.command === 'EVENT_UI_ANIMATE'
-          ? (() => { const ui = this.getRuntimeArgs(args) ?? {}; const duration = ui.animation !== 'blink' || ui.durationFrames == null ? 0 : Math.max(1, Math.min(600, Math.trunc(Number(ui.durationFrames) || 1))); const speedUnits = Math.max(1, Math.min(160, Math.round(Number(ui.speed ?? 2) * 16))); return `static const UiAnimateEventData ${flatScript.argsName} = { ${JSON.stringify(String(ui.uiId ?? ''))}, ${JSON.stringify(String(ui.animation ?? 'move'))}, ${Math.max(0, Math.min(240, Math.trunc(Number(ui.x ?? 0) || 0)))}, ${Math.max(0, Math.min(160, Math.trunc(Number(ui.y ?? 0) || 0)))}, ${speedUnits}, ${duration} };\n`; })()
+          ? (() => { const ui = this.getRuntimeArgs(args) ?? {}; const duration = ui.animation === 'move' || ui.durationFrames == null ? 0 : Math.max(0, Math.min(600, Math.trunc(Number(ui.durationFrames) || 0))); const speedUnits = Math.max(1, Math.min(160, Math.round(Number(ui.speed ?? 2) * 16))); return `static const UiAnimateEventData ${flatScript.argsName} = { ${JSON.stringify(String(ui.uiId ?? ''))}, ${JSON.stringify(String(ui.animation ?? 'move'))}, ${Math.max(0, Math.min(240, Math.trunc(Number(ui.x ?? 0) || 0)))}, ${Math.max(0, Math.min(160, Math.trunc(Number(ui.y ?? 0) || 0)))}, ${speedUnits}, ${duration} };\n`; })()
         : ['EVENT_UI_DESTROY', 'EVENT_UI_HIDE', 'EVENT_UI_SHOW'].includes(flatScript.script.command)
           ? `static const UiTargetEventData ${flatScript.argsName} = { ${JSON.stringify(String(this.getRuntimeArgs(args)?.uiId ?? ''))} };\n`
         : flatScript.script.command === 'EVENT_UI_ANIMATION_STOP'
           ? `static const UiAnimationStopEventData ${flatScript.argsName} = { ${JSON.stringify(String(this.getRuntimeArgs(args)?.uiId ?? ''))} };\n`
+        : ['EVENT_ACTOR_FADE_IN', 'EVENT_ACTOR_FADE_OUT'].includes(flatScript.script.command)
+          ? (() => { const fade = this.getRuntimeArgs(args) ?? {}; return `static const ActorFadeEventData ${flatScript.argsName} = { ${JSON.stringify(String(fade.actorId ?? '__PLAYER__'))}, ${Number(fade.durationFrames ?? 60)} };\n`; })()
         : ['EVENT_ACTOR_SET_ROTATION', 'EVENT_ACTOR_SET_SCALE'].includes(flatScript.script.command)
-          ? (() => { const effect = this.getRuntimeArgs(args) ?? {}; const rotation = flatScript.script.command === 'EVENT_ACTOR_SET_ROTATION'; return `static const ActorTransformEventData ${flatScript.argsName} = { ${JSON.stringify(String(effect.actorId ?? '__PLAYER__'))}, ${Number(rotation ? effect.angle ?? 0 : effect.scale ?? 100)}, ${Number(effect.durationFrames ?? 1)} };\n`; })()
+          ? (() => { const effect = this.getRuntimeArgs(args) ?? {}; const rotation = flatScript.script.command === 'EVENT_ACTOR_SET_ROTATION'; const scale = Number(effect.scale ?? 100); return `static const ActorTransformEventData ${flatScript.argsName} = { ${JSON.stringify(String(effect.actorId ?? '__PLAYER__'))}, ${Number(rotation ? effect.angle ?? 0 : effect.scaleX ?? scale)}, ${Number(rotation ? 0 : effect.scaleY ?? scale)}, ${Number(effect.durationFrames ?? 1)} };\n`; })()
         : flatScript.script.command === 'EVENT_SPRITE_EFFECT'
           ? (() => { const effect = this.getRuntimeArgs(args) ?? {}; return `static const SpriteEffectEventData ${flatScript.argsName} = { ${JSON.stringify(String(effect.actorId ?? ''))}, ${Math.max(-180, Math.min(180, Math.trunc(Number(effect.rotation ?? 0) || 0)))}, ${Math.max(10, Math.min(400, Math.trunc(Number(effect.scale ?? 100) || 100)))}, ${effect.visible !== false ? 'true' : 'false'}, ${JSON.stringify(String(effect.fadeColor ?? 'none'))}, ${Math.max(0, Math.min(100, Math.trunc(Number(effect.fadeIntensity ?? 0) || 0)))}, ${Math.max(1, Math.min(600, Math.trunc(Number(effect.durationFrames ?? 1) || 1)))} };\n`; })()
         : ['EVENT_ACTOR_SET_TINT', 'EVENT_ACTOR_SET_SATURATION', 'EVENT_ACTOR_SET_BRIGHTNESS', 'EVENT_ACTOR_SET_OPACITY'].includes(flatScript.script.command)
@@ -1080,6 +1211,10 @@ export class ResourceBuilder {
               const overrideButton = this.getRuntimeArgs(args)?.overrideButton === true ? 'true' : 'false';
               return `static const char* const ${flatScript.argsName}_BUTTONS[] = { ${values} };\nstatic const ButtonWaitEventData ${flatScript.argsName} = { ${flatScript.argsName}_BUTTONS, ${buttons.length}, ${overrideButton} };\n`;
             })()
+        : flatScript.script.command === 'EVENT_PAUSE_EXECUTION'
+          ? this.emitExecutionPauseArgs(flatScript.argsName, this.getRuntimeArgs(args))
+        : flatScript.script.command === 'EVENT_RESUME_EXECUTION'
+          ? `static const void* ${flatScript.argsName} = nullptr;\n`
         : flatScript.script.command === 'EVENT_REMOVE_BUTTON_SCRIPT'
           ? (() => {
               const selected = Array.isArray(this.getRuntimeArgs(args)?.buttons)
@@ -1142,24 +1277,26 @@ export class ResourceBuilder {
 
     response += `static const ScriptCommandData ${baseName}_SCRIPTS[] = {\n`;
     const typedPayloadCommands = new Set([
+      'EVENT_SET_BACKGROUND_COLOR',
       'EVENT_TRIGGER_SET_ENABLED',
       'EVENT_BACKGROUND_ANIMATE',
-      'EVENT_ACTOR_SET_TINT', 'EVENT_ACTOR_SET_SATURATION', 'EVENT_ACTOR_SET_BRIGHTNESS', 'EVENT_ACTOR_SET_OPACITY',
+      'EVENT_ACTOR_FADE_IN', 'EVENT_ACTOR_FADE_OUT', 'EVENT_ACTOR_SET_TINT', 'EVENT_ACTOR_SET_SATURATION', 'EVENT_ACTOR_SET_BRIGHTNESS', 'EVENT_ACTOR_SET_OPACITY',
       'EVENT_BACKGROUND_SET_SCALE', 'EVENT_BACKGROUND_SET_ROTATION', 'EVENT_BACKGROUND_SET_SHEAR',
       ...PHYSICS_EVENT_CODES,
-      'EVENT_ACTOR_SET_DIRECTION', 'EVENT_ACTOR_SET_STATE',
-      'EVENT_SHOW_EMOTE',
-      'EVENT_WAIT', 'EVENT_FADE_IN', 'EVENT_FADE_OUT', 'EVENT_CHANGE_SCENE',
+      'EVENT_ACTOR_CHANGE_PALETTE', 'EVENT_ACTOR_CHANGE_SPRITE', 'EVENT_ACTOR_SET_DIRECTION', 'EVENT_ACTOR_SET_STATE',
+      'EVENT_SHOW_EMOTE', 'EVENT_EMOTE_ANIMATION', 'EVENT_AVATAR_ANIMATION',
+      'EVENT_WAIT', 'EVENT_FADE_IN', 'EVENT_FADE_OUT', 'EVENT_CHANGE_SCENE', 'EVENT_PAUSE_EXECUTION',
       'EVENT_CAMERA_FOLLOW', 'EVENT_CAMERA_SHAKE', 'EVENT_MUSIC_FADE',
       'EVENT_PAN_CAMERA', 'EVENT_CAMERA_MOVE_TO', 'EVENT_MOVE_ACTOR', 'EVENT_ACTOR_MOVE_TO', 'EVENT_ACTOR_SET_POSITION', 'EVENT_SPAWN_ACTOR', 'EVENT_ACTOR_SPAWN',
       'EVENT_REMOVE_ACTOR', 'EVENT_ACTOR_DESPAWN', 'EVENT_VISIBLE_ACTOR', 'EVENT_ACTOR_SET_VISIBLE', 'EVENT_HIDE_ACTOR', 'EVENT_SHOW_ACTOR', 'EVENT_SET_ANIMATION_SPEED', 'EVENT_ACTOR_SET_ANIMATION', 'EVENT_SET_ACTOR_PRIORITY',
-      'EVENT_PLAY_MUSIC', 'EVENT_MUSIC_PLAY_JINGLE', 'EVENT_SET_MUSIC_VOLUME', 'EVENT_HBE_EFFECT_ENABLE', 'EVENT_HBE_EFFECT_DISABLE', 'EVENT_BLEND_ALPHA', 'EVENT_DISPLAY_DIALOGUE', 'EVENT_DIALOGUE_SHOW', 'EVENT_TEXT_SCROLL', 'EVENT_SAVE_WRITE', 'EVENT_SAVE_LOAD', 'EVENT_SAVE_REMOVE', 'EVENT_SAVE_ON_LOAD', 'EVENT_DISPLAY_VARIABLE_TEXT',
+      'EVENT_PLAY_MUSIC', 'EVENT_MUSIC_PLAY_JINGLE', 'EVENT_SET_MUSIC_VOLUME', 'EVENT_HBE_EFFECT_ENABLE', 'EVENT_HBE_EFFECT_DISABLE', 'EVENT_WINDOW_EFFECT_ENABLE', 'EVENT_WINDOW_EFFECT_DISABLE', 'EVENT_ACTOR_SET_FLIP', 'EVENT_ACTOR_COPY_PROPERTIES', 'EVENT_ACTOR_SET_BLEND', 'EVENT_BACKGROUND_SET_BLEND', 'EVENT_BACKGROUND_FADE_IN', 'EVENT_BACKGROUND_FADE_OUT', 'EVENT_BLEND_ALPHA', 'EVENT_DISPLAY_DIALOGUE', 'EVENT_DIALOGUE_SHOW', 'EVENT_SAVE_WRITE', 'EVENT_SAVE_LOAD', 'EVENT_SAVE_REMOVE', 'EVENT_SAVE_ON_LOAD', 'EVENT_DISPLAY_VARIABLE_TEXT',
       'EVENT_PLAY_SOUND',
       'EVENT_RUMBLE',
       'EVENT_SHOOTER_START', 'EVENT_SHOOTER_SPAWN_WAVE', 'EVENT_SHOOTER_LOAD_STAGE', 'EVENT_SHOOTER_SET_BACKGROUND_MODE', 'EVENT_SHOOTER_PAUSE', 'EVENT_SHOOTER_SET_PLAYER_ENABLED', 'EVENT_SHOOTER_SPAWN_BOSS', 'EVENT_SHOOTER_SET_BOSS_PHASE', 'EVENT_SHOOTER_WAIT_SIGNAL', 'EVENT_SHOOTER_GRANT', 'EVENT_SHOOTER_SET_STAT', 'EVENT_SHOOTER_ADD_STAT',
       'EVENT_DIALOGUE_CHOICE', 'EVENT_MENU_OPEN',
+      'EVENT_DIALOGUE_SET_UI_IMAGES',
       'EVENT_RUN_BUTTON_ACTION', 'EVENT_CALL_SCRIPT', 'EVENT_FOR', 'EVENT_WAIT_FOR_BUTTON', 'EVENT_REMOVE_BUTTON_SCRIPT', 'EVENT_PAUSE_UNTIL_BUTTON_PRESSED', 'EVENT_WAIT_INPUT',
-      'EVENT_CHANGE_LAYER', 'EVENT_VISIBLE_BACKGROUND', 'EVENT_BACKGROUND_SCROLL', 'EVENT_BACKGROUND_SET_PARALLAX', 'EVENT_UI_SET_TEXT', 'EVENT_UI_SET_VALUE', 'EVENT_UI_ANIMATE', 'EVENT_UI_ANIMATION_STOP', 'EVENT_UI_DESTROY', 'EVENT_UI_HIDE', 'EVENT_UI_SHOW', 'EVENT_SPRITE_EFFECT', 'EVENT_ACTOR_SET_ROTATION', 'EVENT_ACTOR_SET_SCALE',
+      'EVENT_CHANGE_LAYER', 'EVENT_VISIBLE_BACKGROUND', 'EVENT_BACKGROUND_SCROLL', 'EVENT_BACKGROUND_SET_PARALLAX', 'EVENT_UI_SET_IMAGE', 'EVENT_UI_IMAGE_ANIMATION', 'EVENT_UI_SET_TEXT', 'EVENT_UI_SET_VALUE', 'EVENT_UI_ANIMATE', 'EVENT_UI_ANIMATION_STOP', 'EVENT_UI_DESTROY', 'EVENT_UI_HIDE', 'EVENT_UI_SHOW', 'EVENT_SPRITE_EFFECT', 'EVENT_ACTOR_SET_ROTATION', 'EVENT_ACTOR_SET_SCALE',
       'EVENT_CHANGE_PALETTE_BACKGROUND', 'EVENT_CHANGE_DEFAULT_PALETTES',
       'EVENT_LOCAL_VARIABLE_RESET', 'EVENT_INPUT_ENABLE', 'EVENT_INPUT_DISABLE', 'EVENT_VARIABLES_SAVE', 'EVENT_VARIABLES_LOAD',
     ]);
@@ -1183,6 +1320,10 @@ export class ResourceBuilder {
     return response;
   }
 
+  private emitExecutionPauseArgs(name: string, args: { actors?: boolean; triggers?: boolean; world?: boolean }): string {
+    return `static const ExecutionPauseEventData ${name} = { ${args?.actors !== false}, ${args?.triggers !== false}, ${args?.world === true} };\n`;
+  }
+
   private emitActorFacingArgs(name: string, args: any): string {
     for (const field of ['actorId', 'targetActorId']) {
       if (typeof args?.[field] !== 'string' || !args[field].trim()) throw new Error(`Actor facing requires ${field}`);
@@ -1201,9 +1342,9 @@ export class ResourceBuilder {
   public processRuntimeResource(resource: RuntimeResource): RuntimeResourceFile {
     const fields: Record<RuntimeResource['_resourceType'], readonly string[]> = {
       background: ['id', 'graphicsName', 'imageWidth', 'imageHeight', 'slotPaletteBindings'],
-      scene: ['id', 'name', 'width', 'height', 'sceneType', 'cameraPosition', 'backgrounds', 'script', 'actors', 'triggers', 'collisions', 'tileAnimations', 'spawnerTimelines'],
-      settings: ['id', 'startSceneId', 'startX', 'startY', 'startMoveSpeed', 'startAnimSpeed', 'startDirection', 'fadeDirection', 'playerSpriteId', 'uiCursorImage', 'inputMap', 'inputMapsBySceneType', 'inputGroups', 'combatConfig', 'shooterConfig', 'colorPaletteIds'],
-      sprite: ['id', 'name', 'graphicsName', 'playerFrameWidth', 'playerFrameHeight', 'playerCanvasWidth', 'playerCanvasHeight', 'compositeColumns', 'compositeRows', 'playerAnimSpeed', 'playerIdleFrame', 'playerCanvasOriginX', 'playerCanvasOriginY', 'playerCollisionX', 'playerCollisionY', 'playerCollisionWidth', 'playerCollisionHeight', 'animations'],
+      scene: ['id', 'name', 'width', 'height', 'sceneType', 'playerSpriteId', 'cameraPosition', 'backgrounds', 'script', 'actors', 'triggers', 'collisions', 'tileAnimations', 'spawnerTimelines'],
+      settings: ['id', 'startSceneId', 'startX', 'startY', 'startMoveSpeed', 'startAnimSpeed', 'startDirection', 'fadeDirection', 'backgroundColorRgb555', 'playerSpriteId', 'uiCursorImage', 'uiDialoguePauseImage', 'inputMap', 'inputMapsBySceneType', 'inputGroups', 'combatConfig', 'shooterConfig', 'colorPaletteIds'],
+      sprite: ['id', 'name', 'graphicsName', 'playerFrameWidth', 'playerFrameHeight', 'playerCanvasWidth', 'playerCanvasHeight', 'compositeColumns', 'compositeRows', 'playerAnimSpeed', 'playerIdleFrame', 'playerCanvasOriginX', 'playerCanvasOriginY', 'playerCollisionX', 'playerCollisionY', 'playerCollisionWidth', 'playerCollisionHeight', 'animations', 'imageAsset', 'portraitAsset', 'uiAsset'],
       palette: ['id', 'colors'], variables: ['id', 'variables'], scripts: ['id', 'scripts'],
     };
     const allowed = fields[resource._resourceType];
@@ -1265,7 +1406,15 @@ export class ResourceBuilder {
       throw new Error(`Invalid ${script.command} ${script.id ?? '<unknown>'}: unsupported schema version ${script.version}`);
     }
     const args = script?.args && typeof script.args === 'object' ? script.args : {};
-    if (['EVENT_ACTOR_SET_DIRECTION', 'EVENT_ACTOR_SET_ROTATION', 'EVENT_ACTOR_SET_SCALE', 'EVENT_ACTOR_SET_TINT', 'EVENT_ACTOR_SET_SATURATION', 'EVENT_ACTOR_SET_BRIGHTNESS', 'EVENT_ACTOR_SET_OPACITY'].includes(script.command) &&
+    if (script.command === 'EVENT_DIALOGUE_SET_UI_IMAGES') {
+      if (args.changeCursor === true && args.cursorSource === 'custom' && (typeof args.cursorImage !== 'string' || !args.cursorImage.trim())) throw new Error(`Invalid ${script.command} ${script.id}: choose a cursor image`);
+      if (args.changeFrame === true && args.frameSource === 'custom' && (typeof args.frameImage !== 'string' || !args.frameImage.trim())) throw new Error(`Invalid ${script.command} ${script.id}: choose a frame image`);
+    }
+    if (script.command === 'EVENT_ACTOR_COPY_PROPERTIES') {
+      for (const field of ['sourceActorId', 'actorId']) if (typeof args[field] !== 'string' || !args[field].trim()) throw new Error(`Invalid ${script.command}: ${field} must select an actor`);
+      actorCopyMask(args);
+    }
+    if (['EVENT_ACTOR_FADE_IN', 'EVENT_ACTOR_FADE_OUT', 'EVENT_ACTOR_SET_FLIP', 'EVENT_ACTOR_SET_BLEND', 'EVENT_ACTOR_SET_DIRECTION', 'EVENT_ACTOR_SET_ROTATION', 'EVENT_ACTOR_SET_SCALE', 'EVENT_ACTOR_SET_TINT', 'EVENT_ACTOR_SET_SATURATION', 'EVENT_ACTOR_SET_BRIGHTNESS', 'EVENT_ACTOR_SET_OPACITY'].includes(script.command) &&
         (typeof args.actorId !== 'string' || !args.actorId.trim())) throw new Error(`Invalid ${script.command} ${script.id}: actorId must select an actor`);
     if (['EVENT_SPAWN_ACTOR', 'EVENT_ACTOR_SPAWN', 'EVENT_REMOVE_ACTOR', 'EVENT_ACTOR_DESPAWN'].includes(script.command)) {
       const field = args.source === 'prefab' ? 'prefabId' : 'actorId';
@@ -1276,6 +1425,14 @@ export class ResourceBuilder {
         args.actorId !== undefined && (typeof args.actorId !== 'string' || !args.actorId.trim())) {
       throw new Error(`Invalid ${script.command} ${script.id}: actorId must select an actor`);
     }
+    if(script.command === 'EVENT_UI_SET_IMAGE' && (typeof args.spriteId !== 'string' || !args.spriteId.trim())) throw new Error('Set UI Image requires a sprite');
+    if(script.command === 'EVENT_UI_IMAGE_ANIMATION') {
+      if(typeof args.uiId !== 'string' || !args.uiId.trim()) throw new Error(`Invalid ${script.command} ${script.id}: uiId must select a UI image`);
+      if(['loop', 'once', 'frame'].includes(args.action) && ['stateId', 'animationId'].some(field => typeof args[field] !== 'string' || !args[field].trim())) {
+        throw new Error(`Invalid ${script.command} ${script.id}: select a state and animation for ${args.action}`);
+      }
+    }
+    if(script.command === 'EVENT_ACTOR_CHANGE_SPRITE' && ['actorId', 'spriteId'].some(field => typeof args[field] !== 'string' || !args[field].trim())) throw new Error(`Invalid ${script.command}: select an actor and sprite`);
     if(script.command === 'EVENT_ACTOR_SET_STATE' && ['actorId', 'stateId'].some(field => typeof args[field] !== 'string' || !args[field].trim())) {
       throw new Error(`Invalid ${script.command} ${script.id}: actorId and stateId must select an actor and state`);
     }
@@ -1322,8 +1479,9 @@ export class ResourceBuilder {
       if (schema.type === 'string' && typeof value !== 'string') {
         throw new Error(`Invalid ${script.command} ${script.id}: ${field} must be string`);
       }
-      if (schema.type === 'string' && typeof value === 'string' && Buffer.byteLength(field === 'text' && ['EVENT_DISPLAY_DIALOGUE', 'EVENT_DIALOGUE_SHOW', 'EVENT_UI_SET_TEXT'].includes(script.command) ? textTemplateLiterals(value) : value, 'utf8') > 255) {
-        throw new Error(`Invalid ${script.command} ${script.id}: ${field} exceeds 255 UTF-8 bytes`);
+      const textLimit = field === 'text' && script.command === 'EVENT_DISPLAY_DIALOGUE' && args.confirmEveryThreeLines === true ? LONG_DIALOGUE_MAX_BYTES : 255;
+      if (schema.type === 'string' && typeof value === 'string' && Buffer.byteLength(field === 'text' && ['EVENT_DISPLAY_DIALOGUE', 'EVENT_DIALOGUE_SHOW', 'EVENT_UI_SET_TEXT'].includes(script.command) ? textTemplateLiterals(value) : value, 'utf8') > textLimit) {
+        throw new Error(`Invalid ${script.command} ${script.id}: ${field} exceeds ${textLimit} UTF-8 bytes`);
       }
       const numeric = typeof value === 'object' ? value.value : value;
       if (schema.options && !schema.options.includes(String(numeric))) {
@@ -1495,10 +1653,10 @@ export class ResourceBuilder {
               mapOverrideDeclarations += `static const RegularBgMapCellOverride ${overrideSymbol}[] = { ${overrideValues.join(', ')} };\n`;
             }
             const overridePointer = overrideValues.length ? overrideSymbol : 'nullptr';
-            sceneBackgroundsLayerTemplate = sceneBackgroundsLayerTemplate.replace("{{BACKGROUNDS_LAYERS_CONTENT}}", `\n    { ${layerId}, "${bg.backgroundId ?? ''}", ${paletteId}, ${x}, ${y}, ${zOrder}, ${overridePointer}, ${overrideValues.length}, ${bg.affine === true ? 'true' : 'false'}, ${bg.affineGraphicsName ? JSON.stringify(bg.affineGraphicsName) : 'nullptr'} },{{BACKGROUNDS_LAYERS_CONTENT}}`);
+            sceneBackgroundsLayerTemplate = sceneBackgroundsLayerTemplate.replace("{{BACKGROUNDS_LAYERS_CONTENT}}", `\n    { ${layerId}, "${bg.backgroundId ?? ''}", ${paletteId}, ${x}, ${y}, ${zOrder}, ${overridePointer}, ${overrideValues.length}, ${bg.affine === true ? 'true' : 'false'}, ${bg.affineGraphicsName ? JSON.stringify(bg.affineGraphicsName) : 'nullptr'}, ${bg.streamedGraphicsName ? '&' + bg.streamedGraphicsName + '_stream' : 'nullptr'} },{{BACKGROUNDS_LAYERS_CONTENT}}`);
           });
 
-          response += mapOverrideDeclarations + sceneBackgroundsLayerTemplate.replaceAll("{{BACKGROUNDS_LAYERS_CONTENT}}", '\n');
+          response += val.filter((bg: any) => bg.streamedGraphicsName).map((bg: any) => `#include \"bn_regular_bg_items_${bg.streamedGraphicsName}.h\"\n`).join('') + mapOverrideDeclarations + sceneBackgroundsLayerTemplate.replaceAll("{{BACKGROUNDS_LAYERS_CONTENT}}", '\n');
         }
         if (key === 'tileAnimations' && val && Array.isArray(val)) {
           if (val.length > 32) throw new Error(`Scene ${baseName} exceeds the runtime limit of 32 tile animations`);
@@ -1507,8 +1665,9 @@ export class ResourceBuilder {
           const declarations = val.map((animation: any, index: number) => {
             const layerId = Number.isFinite(Number(animation?.layerId)) ? Math.max(0, Math.min(3, Math.trunc(Number(animation.layerId)))) : 0;
             const target = Number(animation?.targetTileIndex);
-            if (!Number.isInteger(target) || target < 0 || target > 1023) {
-              throw new Error(`Invalid tile animation ${animation?.id ?? index}: targetTileIndex must be between 0 and 1023`);
+            const tileLimit = resource?.backgrounds?.some((layer: any) => layer.layerId === layerId && layer.streamedGraphicsName) ? 65535 : 1023;
+            if (!Number.isInteger(target) || target < 0 || target > tileLimit) {
+              throw new Error(`Invalid tile animation ${animation?.id ?? index}: targetTileIndex must be between 0 and ${tileLimit}`);
             }
             const targetKey = `${layerId}:${animation?.targetTilesetId ?? ''}:${target}`;
             const previousTarget = targetTiles.get(targetKey);
@@ -1517,8 +1676,8 @@ export class ResourceBuilder {
             }
             targetTiles.set(targetKey, index);
             const frames = Array.isArray(animation?.frameTileIndices) ? animation.frameTileIndices : [];
-            if (frames.length < 1 || frames.length > 32 || frames.some((frame: unknown) => !Number.isInteger(Number(frame)) || Number(frame) < 0 || Number(frame) > 1023)) {
-              throw new Error(`Invalid tile animation ${animation?.id ?? index}: frameTileIndices must contain 1..32 tile indices between 0 and 1023`);
+            if (frames.length < 1 || frames.length > 32 || frames.some((frame: unknown) => !Number.isInteger(Number(frame)) || Number(frame) < 0 || Number(frame) > tileLimit)) {
+              throw new Error(`Invalid tile animation ${animation?.id ?? index}: frameTileIndices must contain 1..32 tile indices between 0 and ${tileLimit}`);
             }
             const duration = Number(animation?.durationFrames ?? 1);
             if (!Number.isInteger(duration) || duration < 1) throw new Error(`Invalid tile animation ${animation?.id ?? index}: durationFrames must be a positive integer`);
@@ -1575,19 +1734,31 @@ export class ResourceBuilder {
             return allowed.includes(String(value)) ? `TriggerActivation::${String(value)}` : 'TriggerActivation::enter';
           };
           let declarations = '';
+          const exclusivityGroups = new Map<string, number>();
           const records = val.map((trigger: any, index: number) => {
+            const groupName = typeof trigger.exclusivityGroup === 'string' ? trigger.exclusivityGroup.trim() : '';
+            if (groupName && !exclusivityGroups.has(groupName)) exclusivityGroups.set(groupName, exclusivityGroups.size);
+            const group = exclusivityGroups.get(groupName);
+            const activators = trigger.activatedBy === 'any' || trigger.activatedBy === 'selected' ? trigger.activatedBy : 'player';
+            const activatorIds: string[] = activators === 'selected' && Array.isArray(trigger.activatorIds)
+              ? [...new Set<string>(trigger.activatorIds.filter((id: unknown) => typeof id === 'string' && id.trim()))] : [];
+            const activatorSymbol = `${triggerBase}_TRIGGER_${index}_ACTIVATORS`;
+            if (activatorIds.length) declarations += `static const char* const ${activatorSymbol}[] = { ${activatorIds.map(id => JSON.stringify(id)).join(', ')} };\n`;
             const enter = Array.isArray(trigger.onEnterScript) ? trigger.onEnterScript : [];
             const leave = Array.isArray(trigger.onLeaveScript) ? trigger.onLeaveScript : [];
             const enterSymbol = `${triggerBase}_TRIGGER_${index}_ENTER`;
             const leaveSymbol = `${triggerBase}_TRIGGER_${index}_LEAVE`;
-            const enterCode = enter.length ? this.emitSceneScripts(enterSymbol, enter) : '';
-            const leaveCode = leave.length ? this.emitSceneScripts(leaveSymbol, leave) : '';
+            const enterCode = enter.length ? this.emitSceneScripts(enterSymbol, enter, String(trigger.id ?? index)) : '';
+            const leaveCode = leave.length ? this.emitSceneScripts(leaveSymbol, leave, String(trigger.id ?? index)) : '';
             declarations += enterCode + leaveCode;
             const enterPtr = enter.length ? `${enterSymbol}_SCRIPTS` : 'nullptr';
             const leavePtr = leave.length ? `${leaveSymbol}_SCRIPTS` : 'nullptr';
             const enterCount = enter.length ? `${enterSymbol}_SCRIPTS_COUNT` : '0';
             const leaveCount = leave.length ? `${leaveSymbol}_SCRIPTS_COUNT` : '0';
-            return `    { ${Number(trigger.x) || 0}, ${Number(trigger.y) || 0}, ${Number(trigger.width) || 0}, ${Number(trigger.height) || 0}, ${activation(trigger.activation)}, ${trigger.enabled !== false ? 'true' : 'false'}, ${trigger.once === true ? 'true' : 'false'}, ${Math.max(0, Number(trigger.cooldownFrames) || 0)}, ${enterPtr}, ${enterCount}, ${leavePtr}, ${leaveCount}, ${JSON.stringify(String(trigger.id ?? index))} },\n`;
+            const groupIndex = group !== undefined && group < 64 ? group : -1;
+            const policy = activators === 'player' ? (groupIndex < 0 ? '' : `, ${groupIndex}`)
+              : `, ${groupIndex}, TriggerActivators::${activators}, ${activatorIds.length ? activatorSymbol : 'nullptr'}, ${activatorIds.length}`;
+            return `    { ${Number(trigger.x) || 0}, ${Number(trigger.y) || 0}, ${Number(trigger.width) || 0}, ${Number(trigger.height) || 0}, ${activation(trigger.activation)}, ${trigger.enabled !== false ? 'true' : 'false'}, ${trigger.once === true ? 'true' : 'false'}, ${Math.max(0, Number(trigger.cooldownFrames) || 0)}, ${enterPtr}, ${enterCount}, ${leavePtr}, ${leaveCount}, ${JSON.stringify(String(trigger.id ?? index))}${policy} },\n`;
           }).join('');
           response += `${declarations}${records ? `static const ScriptTrigger ${triggerBase}_TRIGGERS[] = {\n${records}};\n` : ''}static const int ${triggerBase}_TRIGGERS_COUNT = ${val.length};\n`;
         }
@@ -1624,7 +1795,7 @@ export class ResourceBuilder {
             const interactPtr = interact.length ? `${interactSymbol}_SCRIPTS` : 'nullptr';
             const interactCount = interact.length ? `${interactSymbol}_SCRIPTS_COUNT` : '0';
             const animationSpeed = Math.max(0, Math.min(7, Math.trunc(Number(actor?.animationSpeed ?? 6))));
-            return `    { ${id}, ${spriteId}, ${Math.round(runtimeX)}, ${Math.round(runtimeY)}, ${JSON.stringify(direction)}, ${animationSpeed}, ${initPtr}, ${initCount}, ${interactPtr}, ${interactCount}, ${updatePtr}, ${updateCount}, ${actor.spawnPrefabId ? JSON.stringify(actor.spawnPrefabId) : 'nullptr'}, ${actor.keepRunningWhileOffscreen === true ? 'true' : 'false'} },\n`;
+            return `    { ${id}, ${spriteId}, ${Math.round(runtimeX)}, ${Math.round(runtimeY)}, ${JSON.stringify(direction)}, ${animationSpeed}, ${initPtr}, ${initCount}, ${interactPtr}, ${interactCount}, ${updatePtr}, ${updateCount}, ${actor.spawnPrefabId ? JSON.stringify(actor.spawnPrefabId) : 'nullptr'}, ${actor.keepRunningWhileOffscreen === true ? 'true' : 'false'}, ${actor.collideActors !== false ? 'true' : 'false'} },\n`;
           }).join('');
           response += `${declarations}static const SceneActor ${actorBase}_ACTORS[] = {\n${records}};\nstatic const int ${actorBase}_ACTORS_COUNT = ${val.length};\n`;
         }
@@ -1767,7 +1938,7 @@ export class ResourceBuilder {
           header += `static const int ${cleanKey} = ${val ? 1 : 0};\n`;
         } else if (Array.isArray(val) && val.length > 0 && val.every(v => typeof v === 'number')) {
           if (val.length > 0) {
-            // Array 1D de nÃƒÆ’Ã‚Âºmeros -> gera como int[]
+            // Array 1D de nÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Âºmeros -> gera como int[]
             const values = val.join(', ');
             header += `static const int ${cleanKey}[] = { ${values} };\n`;
             header += `static const int ${cleanKey}_SIZE = sizeof(${cleanKey}) / sizeof(int);\n`;
@@ -1790,14 +1961,15 @@ export class ResourceBuilder {
 
   private generateSpriteAnimationsHeader(baseName: string, resource: any): string {
     const states = Array.isArray(resource.playerAnimationStates) ? resource.playerAnimationStates : [];
-    const animations: Array<{ stateId: string; stateType: string; id: string; type: string; frames: number[]; flipRightToCreateLeftFrames: boolean }> = [];
+    const animations: Array<{ stateId: string; stateName?: string; stateType: string; id: string; key?: string; type: string; frames: number[]; flipRightToCreateLeftFrames: boolean }> = [];
     const frameWidth = Number(resource.playerFrameWidth) || 16;
     const frameHeight = Number(resource.playerFrameHeight) || 16;
     const sheetColumns = Math.max(1, Math.floor((Number(resource.imageWidth) || frameWidth) / frameWidth));
 
     if (resource.__spriteCanvas) animations.push(...resource.__spriteCanvas.animations.map((animation: any) => ({ ...animation })));
     for (const state of resource.__spriteCanvas ? [] : states) {
-      for (const animation of Array.isArray(state.animations) ? state.animations : []) {
+      for (const sourceAnimation of Array.isArray(state.animations) ? state.animations : []) {
+        const animation = normalizeCursorAnimation(state.type, sourceAnimation);
         const indexedFrames = Array.isArray(animation.frames)
           ? animation.frames.filter((frame: unknown): frame is number =>
             typeof frame === 'number' && Number.isInteger(frame) && frame >= 0)
@@ -1811,8 +1983,8 @@ export class ResourceBuilder {
             return [Math.floor(piece.sourceY / frameHeight) * sheetColumns + Math.floor(piece.sourceX / frameWidth)];
           });
         if (frames.length > 0) {
-          animations.push({ stateId: String(state.id ?? ''), stateType: String(state.type ?? ''),
-            id: String(animation.id ?? ''), type: String(animation.type ?? ''), frames,
+          animations.push({ stateId: String(state.id ?? ''), stateName: String(state.name ?? ''), stateType: String(state.type ?? ''),
+            id: String(animation.id ?? ''), key: String(animation.key ?? animation.id ?? ''), type: String(animation.type ?? ''), frames,
             flipRightToCreateLeftFrames: state.flipRightToCreateLeftFacingFrames !== false });
         }
       }
@@ -1828,7 +2000,7 @@ export class ResourceBuilder {
     });
     header += `static const SpriteAnimationDefinition ${symbol}_ANIMATIONS[] = {\n`;
     header += animations.map((animation, index) =>
-      `    { "${escape(animation.stateId)}", "${escape(animation.id)}", "${escape(animation.type)}", ${symbol}_ANIMATION_${index}_FRAMES, ${animation.frames.length}, ${animation.flipRightToCreateLeftFrames} }`
+      `    { "${escape(animation.stateId)}", "${escape(animation.id)}", "${escape(animation.type)}", ${symbol}_ANIMATION_${index}_FRAMES, ${animation.frames.length}, ${animation.flipRightToCreateLeftFrames}, "${escape(animation.key ?? animation.id)}", ${animation.stateName ? JSON.stringify(animation.stateName) : 'nullptr'} }`
     ).join(',\n');
     header += `\n};\nstatic const int ${symbol}_ANIMATIONS_COUNT = ${animations.length};\n\n`;
     return header;
@@ -1908,6 +2080,10 @@ export class ResourceBuilder {
     
     for (const entry of entries) {
       if (!entry.isFile() || !entry.name.endsWith(".h")) continue;
+      // Butano creates its bundled font items during Make, after preparation.
+      // They are included by the font API and must not leak into the project's
+      // registry merely because a previous Make has already run.
+      if (/^bn_sprite_items_common_(?:fixed|variable)_\d+x\d+_font\.h$/.test(entry.name)) continue;
 
       if (prefixes.some(prefix => entry.name.startsWith(prefix))) {
         headerFileContent += `#include "${entry.name}"\n`;
@@ -1941,7 +2117,7 @@ export class ResourceBuilder {
         }
       }
     }
-    fs.writeFileSync(headerPath, headerContent, 'utf8');
+    writeBuildFileIfChanged(headerPath, headerContent, 'utf8');
     console.log('..: Generated resources header:', headerPath);
   }
 
@@ -1951,7 +2127,7 @@ export class ResourceBuilder {
   public async writeGraphicsHeader(buildDir: string): Promise<string[]> {
     const {headerFileContent, headersIncluded} = await this.generateGraphicsHeader(buildDir);
     const headerPath = path.join(this.includeDir, 'graphics_items.h');
-    fs.writeFileSync(headerPath, headerFileContent, 'utf8');
+    writeBuildFileIfChanged(headerPath, headerFileContent, 'utf8');
     console.log('..: Generated graphics items header:', headerPath);
     return headersIncluded;
   }
@@ -1988,7 +2164,7 @@ export class ResourceBuilder {
       throw new Error(`Music assets missing: music events reference ${[...ids].join(', ')}`);
     }
     const header = fs.readFileSync(headerPath, 'utf8');
-    const symbol = musicAssetSymbol;
+    const symbol = (id: string) => this.musicSymbols.get(id) ?? musicAssetSymbol(id);
     const missing = [...ids].filter(id => !new RegExp(`\\b${symbol(id)}\\s*\\(`).test(header));
     if (missing.length) {
       throw new Error(`Music assets not found for music events: ${missing.join(', ')}`);
@@ -2042,8 +2218,10 @@ export class ResourceBuilder {
       if (!fs.existsSync(headerPath)) {
         throw new Error(`Tile animation background asset missing: ${backgroundId} (expected ${path.basename(headerPath)})`);
       }
-      const header = fs.readFileSync(headerPath, 'utf8');
-      const tilesMatch = header.match(new RegExp(`regular_bg_tiles_item\\(span<const tile>\\(${itemSymbol}_bn_gfxTiles,\\s*(\\d+)\\),\\s*bpp_mode::(BPP_[48]),\\s*compression_type::([A-Z_]+)`));
+      const declaration = fs.readFileSync(headerPath, 'utf8');
+      const itemSource = declaration.match(/^\/\/ GBA_STUDIO_AUTOMATIC_BG_SOURCE (auto_bg_[a-zA-Z0-9_]+_items\.cpp)$/m)?.[1];
+      const header = itemSource ? fs.readFileSync(path.join(buildDir, '..', 'src', itemSource), 'utf8') : declaration;
+      const tilesMatch = header.match(/regular_bg_tiles_item\(span<const tile>\([A-Za-z_][A-Za-z0-9_]*,\s*(\d+)\),\s*(?:bn::)?bpp_mode::(BPP_[48]),\s*compression_type::([A-Z_]+)/);
       if (!tilesMatch) throw new Error(`Tile animation background metadata unavailable: ${backgroundId}`);
       const mapMatch = header.match(/regular_bg_map_item\([\s\S]*?compression_type::([A-Z_]+)/);
       const bpp = tilesMatch[2];
@@ -2065,6 +2243,7 @@ export class ResourceBuilder {
         const layer = (Array.isArray(scene.backgrounds) ? scene.backgrounds : []).find((candidate: any) => Number(candidate?.layerId) === layerId);
         const backgroundId = typeof layer?.backgroundId === 'string' ? layer.backgroundId : '';
         if (!backgroundId) throw new Error(`Invalid tile animation ${scene.id ?? '<scene>'}:${index}: layer ${layerId} has no regular background`);
+        if (layer.streamedGraphicsName) continue;
         const metadata = readHeader(backgroundId, layer.affineGraphicsName);
         const indices = [animation?.targetTileIndex, ...(Array.isArray(animation?.frameTileIndices) ? animation.frameTileIndices : [])];
         const invalid = indices.find(value => !Number.isInteger(Number(value)) || Number(value) < 0 || Number(value) >= metadata.logicalTiles);
@@ -2130,7 +2309,7 @@ export class ResourceBuilder {
     // Definitions may exceed OAM: offscreen residents need no native sprite.
     const definitions = Math.max(1, ...resourceFiles.filter(file => file.jsonContent?._resourceType === 'scene')
       .map(file => ((file.jsonContent as any).actors ?? []).filter((actor: any) => actorSpriteId(actor)).length));
-    fs.writeFileSync(path.join(this.includeDir, 'runtime_capacity.h'),
+    writeBuildFileIfChanged(path.join(this.includeDir, 'runtime_capacity.h'),
       `#ifndef GBA_STUDIO_RUNTIME_CAPACITY_H\n#define GBA_STUDIO_RUNTIME_CAPACITY_H\n#define GBA_STUDIO_MAX_ACTORS ${Math.min(128, definitions)}\n#define GBA_STUDIO_MAX_ACTOR_DEFINITIONS ${definitions}\n#endif\n`);
     this.requireExportedRuntimeFiles(resourceFiles);
     this.validateNumericReferences(resourceFiles);
@@ -2191,6 +2370,18 @@ export class ResourceBuilder {
         const channel = (part: string) => Math.round(parseInt(part, 16) * 31 / 255);
         return `bn::color(${channel(match[1])}, ${channel(match[2])}, ${channel(match[3])})`;
       };
+      const validateActorPalettes = (events: any[]) => {
+        for (const event of events ?? []) {
+          if (!event || event.args?.__comment === true || event.disabled === true || event.enabled === false) continue;
+          if (event.command === 'EVENT_ACTOR_CHANGE_PALETTE' && !paletteDefinitions.has(event.args?.paletteId)) {
+            throw new Error(`Unknown actor palette '${event.args?.paletteId}'`);
+          }
+          for (const branch of Object.values(event.children ?? {})) {
+            if (Array.isArray(branch)) validateActorPalettes(branch);
+          }
+        }
+      };
+      for (const events of this.resourcePrograms(resourceFiles)) validateActorPalettes(events);
       const paletteConstants = [...paletteDefinitions.entries()].map(([id, colors], index) => {
         const symbol = `BACKGROUND_PALETTE_${index}_COLORS`;
         const normalized = [...colors];
@@ -2235,7 +2426,7 @@ export class ResourceBuilder {
       if (!settings.trim()) settings = "{}";
       const musicSymbol = musicAssetSymbol;
       const resolverBranches = [...musicIds].map(id =>
-        `    if (bn::string<64>(id) == ${JSON.stringify(id)}) return bn::music_items::${musicSymbol(id)};`
+        `    if (bn::string<64>(id) == ${JSON.stringify(id)}) return bn::music_items::${this.musicSymbols.get(id) ?? musicSymbol(id)};`
       ).join('\n') || '    (void) id;';
       const soundIds = new Set<string>();
       const collectSoundIds = (events: any[]) => {
@@ -2254,10 +2445,10 @@ export class ResourceBuilder {
       };
       for (const events of this.resourcePrograms(resourceFiles)) collectSoundIds(events);
       const soundBranches = [...soundIds].map(id =>
-        `    if (bn::string<64>(id) == ${JSON.stringify(id)}) return bn::sound_items::${musicSymbol(id)};`
+        `    if (bn::string<64>(id) == ${JSON.stringify(id)}) return bn::sound_items::${this.soundSymbols.get(id) ?? musicSymbol(id)};`
       ).join('\n') || '    (void) id;';
       const audioRegistry = `#ifndef GENERATED_AUDIO_REGISTRY_H\n#define GENERATED_AUDIO_REGISTRY_H\n#include "bn_optional.h"\n#include "bn_string.h"\n#include "bn_music_item.h"\n#include "bn_sound_item.h"\n#if __has_include("bn_music_items.h")\n#include "bn_music_items.h"\n#endif\n#if __has_include("bn_sound_items.h")\n#include "bn_sound_items.h"\n#endif\ninline bn::optional<bn::music_item> resolve_music_item(const bn::string<64>& id)\n{\n#if __has_include("bn_music_items.h")\n${resolverBranches}\n#else\n    (void) id;\n#endif\n    return bn::nullopt;\n}\ninline bn::optional<bn::sound_item> resolve_sound_item(const bn::string<64>& id)\n{\n#if __has_include("bn_sound_items.h")\n${soundBranches}\n#else\n    (void) id;\n#endif\n    return bn::nullopt;\n}\n#endif\n`;
-      fs.writeFileSync(path.join(this.includeDir, 'audio_registry.h'), audioRegistry, 'utf8');
+      writeBuildFileIfChanged(path.join(this.includeDir, 'audio_registry.h'), audioRegistry, 'utf8');
 
       registry_template = registry_template.replace("{{PROJECT_NAME}}", config.projectName);
       registry_template = registry_template.replace("{{AUTHOR}}", config.authorName || '');
@@ -2286,7 +2477,7 @@ export class ResourceBuilder {
       registry_template = registry_template.replace('{{GAME_SAVE_LOOKUPS}}', saveLookups.join('\n'));
 
       const registryPath = path.join(this.srcDir, 'resource_registry.cpp');
-      fs.writeFileSync(registryPath, registry_template, 'utf8');
+      writeBuildFileIfChanged(registryPath, registry_template, 'utf8');
       console.log('..: Tempalte resource registry completed:', registryPath);
     }
   }
@@ -2310,11 +2501,11 @@ export class ResourceBuilder {
       .filter(file => file.jsonContent?._resourceType === 'background')
       .map(file => file.jsonContent?.id)
       .filter((id): id is string => typeof id === 'string' && id.length > 0));
-    const visit = (events: any[], owner: string): void => {
+    const visit = (events: any[], owner: string, selfTriggerId?: string): void => {
       for (const event of events) {
         if (!event || typeof event !== 'object') continue;
         const args = event.args ?? {};
-        if(event.command === 'EVENT_TRIGGER_SET_ENABLED' && !((scenesById.get(owner) as any)?.triggers ?? []).some((trigger: any) => trigger.id === args.triggerId)) {
+        if(event.command === 'EVENT_TRIGGER_SET_ENABLED' && !((scenesById.get(owner) as any)?.triggers ?? []).some((trigger: any) => trigger.id === (args.triggerId === '__SELF__' ? selfTriggerId : args.triggerId))) {
           throw new Error(`Invalid EVENT_TRIGGER_SET_ENABLED ${event.id ?? '<unknown>'}: trigger '${args.triggerId}' does not exist in scene '${owner}'`);
         }
         if (event.command === 'EVENT_CHANGE_SCENE' && typeof args.sceneId === 'string' && args.sceneId && !sceneIds.has(args.sceneId)) {
@@ -2335,8 +2526,8 @@ export class ResourceBuilder {
         if (event.command === 'EVENT_CHANGE_LAYER' && typeof args.backgroundId === 'string' && args.backgroundId && !backgrounds.has(args.backgroundId)) {
           throw new Error(`Invalid EVENT_CHANGE_LAYER ${event.id ?? '<unknown>'}: background '${args.backgroundId}' does not exist`);
         }
-        visit(Array.isArray(event.children?.then) ? event.children.then : [], owner);
-        visit(Array.isArray(event.children?.else) ? event.children.else : [], owner);
+        visit(Array.isArray(event.children?.then) ? event.children.then : [], owner, selfTriggerId);
+        visit(Array.isArray(event.children?.else) ? event.children.else : [], owner, selfTriggerId);
       }
     };
     for (const file of resourceFiles) {
@@ -2355,8 +2546,8 @@ export class ResourceBuilder {
       registerNested(scene.collisions, 'collision');
       visit(Array.isArray(scene.script) ? scene.script : [], String(scene.id ?? 'scene'));
       for (const trigger of Array.isArray(scene.triggers) ? scene.triggers : []) {
-        visit(Array.isArray(trigger?.onEnterScript) ? trigger.onEnterScript : [], String(scene.id ?? 'scene'));
-        visit(Array.isArray(trigger?.onLeaveScript) ? trigger.onLeaveScript : [], String(scene.id ?? 'scene'));
+        visit(Array.isArray(trigger?.onEnterScript) ? trigger.onEnterScript : [], String(scene.id ?? 'scene'), trigger.id);
+        visit(Array.isArray(trigger?.onLeaveScript) ? trigger.onLeaveScript : [], String(scene.id ?? 'scene'), trigger.id);
       }
       for (const actor of Array.isArray(scene.actors) ? scene.actors : []) {
         visit(Array.isArray(actor?.onInitScript) ? actor.onInitScript : [], String(scene.id ?? 'scene'));
@@ -2367,13 +2558,13 @@ export class ResourceBuilder {
   }
 }
 
-// FunÃƒÆ’Ã‚Â§ÃƒÆ’Ã‚Â£o auxiliar para analisar o conteÃƒÆ’Ã‚Âºdo do arquivo de recurso e gerar a linha apropriada
+// FunÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â§ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â£o auxiliar para analisar o conteÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Âºdo do arquivo de recurso e gerar a linha apropriada
 function parseResourceFile(file: ResourceFile): string {
   const baseName = file.resourceName.replace('_res.h', '');
   const baseNameUpper = baseName.toUpperCase();
   const headerContent = file.headerContent.toString('utf8');
 
-  // Detecta tipo de recurso no jsonContent se disponÃƒÆ’Ã‚Â­vel
+  // Detecta tipo de recurso no jsonContent se disponÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â­vel
   let type = "unknown";
   let name;
   if(file.jsonContent?._resourceType) {
@@ -2385,7 +2576,7 @@ function parseResourceFile(file: ResourceFile): string {
     name = file.jsonContent.name;
   }
 
-  // Helper: verifica existÃƒÆ’Ã‚Âªncia de sÃƒÆ’Ã‚Â­mbolo (escapa metacaracteres para regex)
+  // Helper: verifica existÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Âªncia de sÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â­mbolo (escapa metacaracteres para regex)
   const escapeForRegExp = (s: string) => s.replace(/[-\\/\\^$*+?.()|[\]{}]/g, '\\$&');
   const hasSymbol = (sym: string) => new RegExp(`\\b${escapeForRegExp(sym)}\\b`).test(headerContent);
   const toButanoGraphicsName = (filename: string): string => {
@@ -2408,8 +2599,9 @@ function parseResourceFile(file: ResourceFile): string {
       `${settingsSymbolBase}_STARTDIRECTION`,
     ];
     const fadeDirection = Number(file.jsonContent?.fadeDirection) === 1 ? 1 : 0;
+    const backgroundColor = settingsBackgroundColorRgb555(file.jsonContent ?? {});
     const playerSpriteId = file.jsonContent?.playerSpriteId ? `${settingsSymbolBase}_PLAYERSPRITEID` : 'nullptr';
-    const uiCursorImage = JSON.stringify(toButanoGraphicsName(String(file.jsonContent?.uiCursorImage || 'cursor.png')));
+    const uiCursorImage = JSON.stringify(toButanoGraphicsName(String(file.jsonContent?.uiCursorImage || 'common_cursor.png')));
     // The source frame is converted to a full-width regular background during
     // transcoding, preserving its 8px border without sprite scaling.
     const uiFrameImage = JSON.stringify('dialogue_frame_sprite');
@@ -2424,7 +2616,7 @@ function parseResourceFile(file: ResourceFile): string {
     const shooterConfig = hasSymbol(shooterConfigSymbol) ? `&${shooterConfigSymbol}` : 'nullptr';
 
     if (required.every(hasSymbol)) {
-      return ` { ${settingsSymbolBase}_STARTSCENEID, ${settingsSymbolBase}_STARTX, ${settingsSymbolBase}_STARTY, ${settingsSymbolBase}_STARTMOVESPEED, ${settingsSymbolBase}_STARTANIMSPEED, ${settingsSymbolBase}_STARTDIRECTION, ${fadeDirection}, ${playerSpriteId}, ${uiCursorImage}, ${uiFrameImage}, ${inputBindings}, ${inputBindingsCount}, ${combatConfig}, ${shooterConfig}, { ${inputGroupMasks(file.jsonContent?.inputGroups).join(", ")} }, ${sceneMaps}, ${sceneMapsCount} }`;
+      return ` { ${settingsSymbolBase}_STARTSCENEID, ${settingsSymbolBase}_STARTX, ${settingsSymbolBase}_STARTY, ${settingsSymbolBase}_STARTMOVESPEED, ${settingsSymbolBase}_STARTANIMSPEED, ${settingsSymbolBase}_STARTDIRECTION, ${fadeDirection}, ${playerSpriteId}, ${uiCursorImage}, ${uiFrameImage}, ${inputBindings}, ${inputBindingsCount}, ${combatConfig}, ${shooterConfig}, { ${inputGroupMasks(file.jsonContent?.inputGroups).join(", ")} }, ${sceneMaps}, ${sceneMapsCount}, ${backgroundColor}${file.jsonContent?.uiDialoguePauseImage ? ', ' + JSON.stringify(toButanoGraphicsName(file.jsonContent.uiDialoguePauseImage)) : ''} }`;
     }
   } else if (type === "sprite") {
     const required = [
@@ -2445,7 +2637,9 @@ function parseResourceFile(file: ResourceFile): string {
     if (required.every(hasSymbol)) {
       const frameWidth = baked?.frameWidth ?? file.jsonContent?.playerFrameWidth ?? 16;
       const frameHeight = baked?.frameHeight ?? file.jsonContent?.playerFrameHeight ?? 16;
-      return `    { ${baseNameUpper}_ID, ${baseNameUpper}_NAME, "${graphicsName}", ${frameWidth}, ${frameHeight}, ${file.jsonContent?.playerAnimSpeed ?? 6}, ${baked?.idleFrame ?? file.jsonContent?.playerIdleFrame ?? 0}, ${file.jsonContent?.playerCanvasOriginX ?? 0}, ${file.jsonContent?.playerCanvasOriginY ?? 8}, ${file.jsonContent?.playerCollisionX ?? 0}, ${file.jsonContent?.playerCollisionY ?? 0}, ${file.jsonContent?.playerCollisionWidth ?? 16}, ${file.jsonContent?.playerCollisionHeight ?? 8}, ${animationDefinitions}, ${animationDefinitionsCount}, ${baked?.canvasWidth ?? frameWidth}, ${baked?.canvasHeight ?? frameHeight}, ${baked?.partsColumns ?? 1}, ${baked?.partsRows ?? 1} },`;
+      const portrait = file.jsonContent?.portraitAsset === true;
+      const asset = file.jsonContent?.imageAsset ? JSON.stringify(file.jsonContent.imageAsset) : 'nullptr';
+      return `    { ${baseNameUpper}_ID, ${baseNameUpper}_NAME, "${graphicsName}", ${frameWidth}, ${frameHeight}, ${file.jsonContent?.playerAnimSpeed ?? 6}, ${baked?.idleFrame ?? file.jsonContent?.playerIdleFrame ?? 0}, ${file.jsonContent?.playerCanvasOriginX ?? 0}, ${file.jsonContent?.playerCanvasOriginY ?? 8}, ${file.jsonContent?.playerCollisionX ?? 0}, ${file.jsonContent?.playerCollisionY ?? 0}, ${file.jsonContent?.playerCollisionWidth ?? 16}, ${file.jsonContent?.playerCollisionHeight ?? 8}, ${animationDefinitions}, ${animationDefinitionsCount}, ${baked?.canvasWidth ?? frameWidth}, ${baked?.canvasHeight ?? frameHeight}, ${baked?.partsColumns ?? 1}, ${baked?.partsRows ?? 1}, ${asset}, ${portrait}, ${file.jsonContent?.uiAsset === true} },`;
     }
   } else if (type === "background") {
     const required = [
@@ -2490,7 +2684,7 @@ function parseResourceFile(file: ResourceFile): string {
       const spawnerTimelineCount = Array.isArray(sceneConfig.spawnerTimelines) ? sceneConfig.spawnerTimelines.length : 0;
       const spawnerTimelines = spawnerTimelineCount > 0 ? `${baseNameUpper}_SPAWNER_TIMELINES` : 'nullptr';
       const spawnerTimelinesCount = spawnerTimelineCount > 0 ? `${baseNameUpper}_SPAWNER_TIMELINES_COUNT` : '0';
-      return `    { ResourceType::${type}, ${baseNameUpper}_ID, ${baseNameUpper}_NAME, ${script}, ${scriptCount}, ${baseNameUpper}_BACKGROUNDS_LAYERS, ${backgroundLayerCount}, ${baseNameUpper}_WIDTH, ${baseNameUpper}_HEIGHT, ${cameraX}, ${cameraY}, ${baseNameUpper}_SCENETYPE, ${triggers}, ${triggersCount}, ${actors}, ${actorsCount}, ${collisions}, ${collisionsCount}, ${tileAnimations}, ${tileAnimationsCount}, ${spawnerTimelines}, ${spawnerTimelinesCount} },`;
+      return `    { ResourceType::${type}, ${baseNameUpper}_ID, ${baseNameUpper}_NAME, ${script}, ${scriptCount}, ${baseNameUpper}_BACKGROUNDS_LAYERS, ${backgroundLayerCount}, ${baseNameUpper}_WIDTH, ${baseNameUpper}_HEIGHT, ${cameraX}, ${cameraY}, ${baseNameUpper}_SCENETYPE, ${triggers}, ${triggersCount}, ${actors}, ${actorsCount}, ${collisions}, ${collisionsCount}, ${tileAnimations}, ${tileAnimationsCount}, ${spawnerTimelines}, ${spawnerTimelinesCount}, ${file.jsonContent?.playerSpriteId ? JSON.stringify(file.jsonContent.playerSpriteId) : 'nullptr'} },`;
     } else {
       const backgroundLayerCount = file.jsonContent?.backgrounds ? file.jsonContent.backgrounds.length : 0;
       const triggerCount = Array.isArray(sceneConfig.triggers) ? sceneConfig.triggers.length : 0;
@@ -2506,11 +2700,11 @@ function parseResourceFile(file: ResourceFile): string {
       const spawnerTimelineCount = Array.isArray(sceneConfig.spawnerTimelines) ? sceneConfig.spawnerTimelines.length : 0;
       const spawnerTimelines = spawnerTimelineCount > 0 ? `${baseNameUpper}_SPAWNER_TIMELINES` : 'nullptr';
       const spawnerTimelinesCount = spawnerTimelineCount > 0 ? `${baseNameUpper}_SPAWNER_TIMELINES_COUNT` : '0';
-      return `    { ResourceType::${type}, ${baseNameUpper}_ID, "${name}", nullptr, 0, nullptr, ${backgroundLayerCount}, 0, 0, 0, 0, ${baseNameUpper}_SCENETYPE, ${triggers}, ${triggersCount}, nullptr, 0, ${collisions}, ${collisionsCount}, ${tileAnimations}, ${tileAnimationsCount}, ${spawnerTimelines}, ${spawnerTimelinesCount} },`;
+      return `    { ResourceType::${type}, ${baseNameUpper}_ID, "${name}", nullptr, 0, nullptr, ${backgroundLayerCount}, 0, 0, 0, 0, ${baseNameUpper}_SCENETYPE, ${triggers}, ${triggersCount}, nullptr, 0, ${collisions}, ${collisionsCount}, ${tileAnimations}, ${tileAnimationsCount}, ${spawnerTimelines}, ${spawnerTimelinesCount}, ${file.jsonContent?.playerSpriteId ? JSON.stringify(file.jsonContent.playerSpriteId) : 'nullptr'} },`;
     }
   }
 
-  // Fallback genÃƒÆ’Ã‚Â©rico
+  // Fallback genÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â©rico
   return ``;
 }
 

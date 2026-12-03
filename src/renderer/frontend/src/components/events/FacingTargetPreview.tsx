@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useI18n } from '@/i18n/I18n';
 import useAppContexts from '@/providers/contexts/AppContexts';
 import type { IScriptsElement } from '@/providers/contexts/interfaces/ISceneElement';
-import { floatingPreviewTop } from '@/utils/floatingPreviewPosition';
+import useEventPreviewPosition from './useEventPreviewPosition';
 import useEventPreviewArea from './useEventPreviewArea';
 import useActorSelf from './useActorSelf';
 import { facingTargetPreview, type FacingPreviewActor } from './facingTargetPreviewModel';
@@ -18,8 +18,7 @@ export default function FacingTargetPreview({ event, children }: { event: IScrip
   const area = useEventPreviewArea(body, event.id, element => {
     window.dispatchEvent(new CustomEvent('gba-studio:event-preview-open', { detail: { eventId: event.id } }));
     setAnchor(element.getBoundingClientRect());
-  }, close, event.args?.__collapse);
-  useEffect(() => { close(); }, [event.id, event.args?.__collapse, elementSelected?.id]);
+  }, close, event.args?.__collapse, elementSelected?.id);
   useEffect(() => {
     const opened = (value: Event) => { if ((value as CustomEvent).detail?.eventId !== event.id) close(); };
     window.addEventListener('gba-studio:event-preview-open', opened);
@@ -52,10 +51,11 @@ export default function FacingTargetPreview({ event, children }: { event: IScrip
   const color = model.matches === false ? '#ff7875' : model.matches === true ? '#95de64' : '#91caff';
   const status = model.dynamic ? 'dynamic' : model.matches === null ? 'unavailable' : model.matches ? 'matches' : 'misses';
   const grid = Math.max(8, 16 * model.scale);
+  const placement = useEventPreviewPosition(anchor, 240, 260);
   const limit = (enabled: boolean, value: number | null) => !enabled ? '—' : value === null ? '?' : value === 0 ? '∞' : `${value} px`;
   return <div ref={body}>{children}{anchor && createPortal(
-    <div role="region" aria-label={t('events.facing.preview')} data-testid="facing-preview" data-result={status}
-      style={{ position: 'fixed', left: Math.max(8, anchor.left - 252), top: floatingPreviewTop(anchor.top, 260), width: 240, pointerEvents: 'none', zIndex: 2000, background: '#202833', color: '#fff', boxShadow: '0 2px 12px #0008' }}>
+    placement && <div role="region" aria-label={t('events.facing.preview')} data-testid="facing-preview" data-result={status}
+      style={{ position: 'fixed', left: placement.left, top: placement.top, width: 240, pointerEvents: 'none', zIndex: 2000, background: '#202833', color: '#fff', boxShadow: '0 2px 12px #0008' }}>
       <div style={{ padding: '6px 8px', fontSize: 12 }}>{t('events.facing.preview')}</div>
       <div style={{ padding: '0 8px 6px', fontSize: 10 }}>X: {limit(args.lookX !== false, model.distanceX)} · Y: {limit(args.lookY !== false, model.distanceY)}</div>
       <svg width="240" height="160" viewBox="0 0 240 160" aria-label={t('events.facing.area')}

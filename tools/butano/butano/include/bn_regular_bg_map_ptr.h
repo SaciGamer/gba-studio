@@ -397,6 +397,13 @@ public:
     void reload_cells_ref();
 
     /**
+     * @brief Uploads selected complete rows and columns from a 32x32 regular map.
+     * @param columns_mask Bit mask of columns to upload.
+     * @param rows_mask Bit mask of rows to upload.
+     */
+    void reload_cells_ref_partial(uint32_t columns_mask, uint32_t rows_mask);
+
+    /**
      * @brief Returns the referenced tiles.
      */
     [[nodiscard]] const regular_bg_tiles_ptr& tiles() const;

@@ -1,5 +1,6 @@
 import { EVENT_CATALOG_BY_CODE, EVENT_DEFAULTS } from './eventCatalog';
 import { NUMERIC_OPERATIONS } from '../numericValues';
+import { actorCopyMask } from './actorCopy';
 
 const isBlank = (value: unknown): boolean => value == null || (typeof value === 'string' && !value.trim());
 
@@ -38,6 +39,7 @@ export function getEventPendingFields(command: string, args: Record<string, unkn
   if (!definition) return [];
   const values = { ...(EVENT_DEFAULTS[command] as Record<string, unknown> | undefined), ...args };
   const pending = Object.entries(definition.payload).filter(([field, schema]) => {
+    if (command === 'EVENT_ACTOR_COPY_PROPERTIES' && field === 'properties') return false;
     if (command === 'EVENT_CAMERA_FOLLOW' && field === 'actorId') return isBlank(args.actorId);
     // Multi-selection replaces the legacy single-selection field.
     if (field === 'variableId' && ['EVENT_SAVE_WRITE', 'EVENT_SAVE_LOAD'].includes(command) &&
@@ -49,5 +51,8 @@ export function getEventPendingFields(command: string, args: Record<string, unkn
   }).map(([field]) => field);
   if (command === 'EVENT_CALL_SCRIPT' && Array.isArray(args.arguments)
     && args.arguments.some(argument => !argument || isIncompleteValue(argument.value))) pending.push('arguments');
+  if (command === 'EVENT_ACTOR_COPY_PROPERTIES') {
+    try { actorCopyMask(args); } catch { pending.push('properties'); }
+  }
   return [...new Set(pending)];
 }

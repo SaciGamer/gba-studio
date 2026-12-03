@@ -1,12 +1,18 @@
 import { AntdToken } from "@/components/common/AntDToken";
-import { normalizeDemoControls } from '@/utils/demoControls';
+import { emulatorPresentation } from '../../../../../../shared/emulatorPresentation';
 import { useI18n } from '@/i18n/I18n';
 import { parseRuntimeSnapshot } from '@/utils/runtimeMonitor';
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { APP_LANGUAGES } from '../../../../../../shared/i18n/languages';
+import { applyEmulatorLanguage } from '@/utils/emulatorLanguage';
 
 const Emulator: React.FC = () => {
   const { token } = AntdToken();
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const languageRef = useRef(language);
+  languageRef.current = language;
+  const translateRef = useRef(t);
+  translateRef.current = t;
   const [cpuSample, setCpuSample] = useState<{ average: number; peak: number } | null>(null);
   const [fps, setFps] = useState<number | null>(null);
 
@@ -27,11 +33,14 @@ const Emulator: React.FC = () => {
     console.warn('Unable to read emulator preview settings:', error);
   }
 
-  const controlsConfig = normalizeDemoControls(localSettings?.controls);
-  const showBottomMenu = (localSettings as any)?.demoShowMenu ?? false;
+  const presentation = emulatorPresentation(localSettings ?? {}, { colorPrimary: token.colorPrimary, colorBgContainer: token.colorBgContainer });
+  const controlsConfig = presentation.controls;
+  const showBottomMenu = presentation.showMenu;
   const showCpuMonitor = (localSettings as any)?.demoShowCPU === true;
   const showFps = (localSettings as any)?.demoShowFPS === true;
   const rightClickToLicense = (localSettings as any)?.demoShowLicense ?? false;
+  const useThreadedCore = (localSettings as any)?.useThreadedCore === true;
+  const pauseWhenHidden = (localSettings as any)?.emulatorPauseWhenHidden !== false;
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.hash.split("?")[1]);
@@ -42,12 +51,42 @@ const Emulator: React.FC = () => {
     // emulatorJs.EJS_alignStartButton = "center"; // top | center | bottom // StartButtom
     emulatorJs.EJS_player = "#root-demo-game";
     emulatorJs.EJS_core = "gba";
-    emulatorJs.EJS_color = token.colorPrimary;
-    emulatorJs.EJS_backgroundColor = token.colorBgContainer;
+    emulatorJs.EJS_threads = useThreadedCore && typeof SharedArrayBuffer === 'function';
+    emulatorJs.EJS_color = presentation.color;
+    emulatorJs.EJS_backgroundColor = presentation.backgroundColor;
     emulatorJs.EJS_pathtodata = "http://localhost:3000/emulatorjs-data/";
     emulatorJs.EJS_gameUrl = romPath;
     emulatorJs.EJS_startOnLoaded = true;
-    emulatorJs.EJS_hideSettings = [/*'fps',*/ 'videoRotation', 'vsync', 'webgl2Enabled'];
+    emulatorJs.EJS_hideSettings = [...presentation.hideSettings, 'ejs_threads'];
+    const setMonitoring = (enabled: boolean) => {
+      emulatorJs.EJS_emulator?.setRuntimeMonitorEnabled?.(enabled);
+    };
+    const monitorChanged = (_event: unknown, enabled: boolean) => setMonitoring(showCpuMonitor || enabled);
+    window.electronAPI.on('runtime-monitor-enabled', monitorChanged);
+    let pausedByVisibility = false;
+    let windowVisible = true;
+    const visibilityChanged = (_event: unknown, visible: boolean) => {
+      windowVisible = visible;
+      const emulator = emulatorJs.EJS_emulator;
+      if (!pauseWhenHidden || !emulator?.gameManager) return;
+      if (!visible && !emulator.paused) {
+        emulator.pause();
+        pausedByVisibility = true;
+      } else if (visible && pausedByVisibility) {
+        emulator.play();
+        pausedByVisibility = false;
+      }
+    };
+    window.electronAPI.on('emulator-visibility', visibilityChanged);
+    emulatorJs.EJS_onGameStart = () => {
+      visibilityChanged(undefined, windowVisible);
+      applyEmulatorLanguage(emulatorJs.EJS_emulator, languageRef.current, { 'Resource Monitor': translateRef.current('monitor.title') });
+    };
+    const monitoringTimer = window.setInterval(() => {
+      if (!emulatorJs.EJS_emulator) return;
+      setMonitoring(showCpuMonitor);
+      window.clearInterval(monitoringTimer);
+    }, 100);
     const publishMetrics = (event: Event) => {
       const message = (event as CustomEvent).detail;
       window.electronAPI.send('runtime-monitor-metrics', message);
@@ -70,41 +109,14 @@ const Emulator: React.FC = () => {
     }, 1000) : undefined;
     emulatorJs.EJS_Buttons = {
       resourceMonitor: {
-        visible: showBottomMenu || showCpuMonitor,
+        ...presentation.resourceMonitor,
         displayName: t('monitor.title'),
-        icon: '<svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0-9 9 9 9 0 0 0 18 0 9 9 0 0 0-9-9zm0 2a7 7 0 0 1 7 7c0 1.6-.5 3.1-1.4 4.3H6.4A7 7 0 0 1 12 5zm4.1 2.8-5.3 3.5a1.8 1.8 0 1 0 2.5 2.5l2.8-6z"/></svg>',
-        callback: () => window.electronAPI.send('open-runtime-monitor', t('monitor.title')),
+        callback: () => {
+          setMonitoring(true);
+          window.electronAPI.send('open-runtime-monitor', t('monitor.title'));
+        },
       },
-      // restart: false,
-      // playPause: false,
-      screenshot: false,
-      screenRecord: false,
-      quickSave: false,
-      quickLoad: false,
-      
-      saveState: false,
-      loadState: false,
-      
-      gamepad: false,
-      cheat: false,
-      cacheManager: false,
-      saveSavFiles: false,
-      loadSavFiles: false,
-      volume: false,
-
-      // netplay: false,
-      // diskButton: false,
-
-      // mute: false,
-      // unmute: false,
-      // volumeSlider: false,
-      // volume: false,
-      
-      contextMenu: false,
-      settings: false, // TODO Ver outras funções para parametrizar
-      fullscreen: false,
-      rightClick: rightClickToLicense,
-      // exitEmulation: false,
+      ...presentation.buttons,
       exitEmulation: {
         visible: true,
         displayName: "Exit Demo - " + gameId,
@@ -117,12 +129,9 @@ const Emulator: React.FC = () => {
     };
     emulatorJs.EJS_askBeforeExit = false;
     emulatorJs.EJS_gameID = gameId;        // evita conflito de saves e netplay
-    const configuredVolume = Number(localSettings?.demoAudioVolume);
-    emulatorJs.EJS_volume = Number.isFinite(configuredVolume)
-      ? Math.min(1, Math.max(0, configuredVolume))
-      : 1;
-    emulatorJs.EJS_muted = localSettings?.demoAudioMuted === true;
-    // emulatorJs.EJS_language = "pt";        // força idioma correto
+    emulatorJs.EJS_volume = presentation.volume;
+    emulatorJs.EJS_muted = presentation.muted;
+    emulatorJs.EJS_language = APP_LANGUAGES[languageRef.current].emulatorLocale;
     emulatorJs.EJS_DEBUG_XX = true;        // força usar emulator.js em vez de minificado
     // Project settings own the demo audio defaults. EmulatorJS local storage is
     // disabled so old per-game values cannot override the configured defaults.
@@ -140,16 +149,12 @@ const Emulator: React.FC = () => {
     // };
 
     emulatorJs.EJS_defaultOptions = {
-      'shader': localSettings?.demoFilter ? localSettings?.demoFilter : '',
-      // Draw FPS with the same screen-space font as the CPU overlay.
-      'fps': "hide",
-      // The custom EmulatorJS build only creates the F2 rewind control when
-      // this RetroArch option is enabled before the core starts.
-      'rewindEnabled': 'enabled',
+      ...presentation.defaultOptions,
+      ejs_threads: emulatorJs.EJS_threads ? 'enabled' : 'disabled',
     };
 
     emulatorJs.EJS_defaultControls = controlsConfig;
-    emulatorJs.EJS_gbaStudioGamepad = localSettings?.demoJoystick ?? null;
+    emulatorJs.EJS_gbaStudioGamepad = presentation.joystick;
     emulatorJs.EJS_showBottomMenu = showBottomMenu;
 
     // React StrictMode replays effects in development. EmulatorJS declares
@@ -168,11 +173,21 @@ const Emulator: React.FC = () => {
     return () => {
       window.removeEventListener('gba-studio:runtime-monitor', publishMetrics);
       window.clearInterval(fpsTimer);
+      window.clearInterval(monitoringTimer);
+      window.electronAPI.removeListener('runtime-monitor-enabled', monitorChanged);
+      window.electronAPI.removeListener('emulator-visibility', visibilityChanged);
     };
   }, []);
 
+  useEffect(() => {
+    const emulatorJs = window as any;
+    emulatorJs.EJS_language = APP_LANGUAGES[language].emulatorLocale;
+    if (emulatorJs.EJS_Buttons?.resourceMonitor) emulatorJs.EJS_Buttons.resourceMonitor.displayName = t('monitor.title');
+    applyEmulatorLanguage(emulatorJs.EJS_emulator, language, { 'Resource Monitor': t('monitor.title') });
+  }, [language, t]);
+
   return <div style={{ position: 'relative', width: '100vw', height: '100vh', overflow: 'hidden' }}>
-    <div id="root-demo-game" style={{ width: '100%', height: '100%' }} />
+    <div dir="ltr" id="root-demo-game" style={{ width: '100%', height: '100%' }} />
     {((showFps && fps !== null) || (showCpuMonitor && cpuSample !== null)) && <div aria-live="off" style={{ position: 'absolute', top: 4, left: 4, zIndex: 20, padding: '2px 5px', borderRadius: 3, background: 'rgba(0, 0, 0, 0.78)', color: '#fff', font: '11px/1.3 monospace', pointerEvents: 'none' }}>
       {showFps && fps !== null && <div>FPS: {fps.toFixed(1)}</div>}
       {showCpuMonitor && cpuSample && <div>{t('monitor.cpuValue', { average: cpuSample.average.toFixed(1), peak: cpuSample.peak.toFixed(1) })}</div>}

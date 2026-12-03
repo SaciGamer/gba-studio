@@ -28,6 +28,7 @@ namespace bn {
 template<int N> using string = std::string;
 using string_view = std::string_view;
 template<class T> using optional = std::optional<T>;
+template<class T> using unique_ptr = std::unique_ptr<T>;
 template<class T, int N> class vector : public std::vector<T> {
 public:
   void push_back(const T& value) { assert(this->size() < N); std::vector<T>::push_back(value); }
@@ -71,6 +72,7 @@ struct sp_direct_bitmap_bg_painter {
 }
 struct Scenes { const char* scene_type; };
 struct Backgrounds { const char* id; const char* name; int image_width; int image_height; };
+struct BackgroundTileStreamState {};
 const Backgrounds backgrounds[] = {{"old", "old", 256, 256}, {"new", "new", 512, 256}, {"missing-item", "missing", 256, 256}};
 const Backgrounds* get_background_by_id(const bn::string<64>& id) {
   for(const auto& background : backgrounds) if(id == background.id) return &background;
@@ -92,6 +94,7 @@ public:
   bn::vector<bn::string<64>, 4> current_bgs_id;
   bn::vector<int, 4> current_bgs_x, current_bgs_y, current_bgs_parallax_x, current_bgs_parallax_y;
   bn::optional<bn::sp_direct_bitmap_bg_ptr> current_bitmap_bgs;
+  bn::unique_ptr<BackgroundTileStreamState> tile_streams[4];
   int bitmap_paint_x = 0, bitmap_paint_y = 0;
   int camera_x = 20, camera_y = 12, whole_scene_loads = 0;
   void change_single_layer(int, const bn::string<64>&, bool, bool=false);

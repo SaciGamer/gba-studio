@@ -216,7 +216,7 @@
           "version": 1,
           "command": "EVENT_PLAY_SOUND",
           "args": {
-            "soundId": "death",
+            "soundId": "981a86cc-b91b-4e38-944b-d1975e183817",
             "soundSource": "asset",
             "effect": "tone",
             "pitch": 60,
@@ -491,7 +491,7 @@
           "version": 1,
           "command": "EVENT_PLAY_SOUND",
           "args": {
-            "soundId": "death",
+            "soundId": "981a86cc-b91b-4e38-944b-d1975e183817",
             "soundSource": "asset",
             "effect": "tone",
             "pitch": 60,
@@ -1037,6 +1037,7 @@
             "then": [
               {
                 "id": "4ade8504-4b83-4d63-a7aa-75b37eaba896",
+                "version": 1,
                 "command": "EVENT_SWITCH_CASE",
                 "args": {
                   "value": {
@@ -1073,11 +1074,11 @@
                     }
                   ],
                   "else": []
-                },
-                "version": 1
+                }
               },
               {
                 "id": "34c649e8-a4d3-4e05-9042-1c5154ac95ae",
+                "version": 1,
                 "command": "EVENT_SWITCH_CASE",
                 "args": {
                   "value": {
@@ -1112,11 +1113,11 @@
                     }
                   ],
                   "else": []
-                },
-                "version": 1
+                }
               },
               {
                 "id": "4a1f02f2-7391-43b0-abd9-2e0b388286b5",
+                "version": 1,
                 "command": "EVENT_SWITCH_CASE",
                 "args": {
                   "value": {
@@ -1151,11 +1152,11 @@
                     }
                   ],
                   "else": []
-                },
-                "version": 1
+                }
               },
               {
                 "id": "3ef28622-3a49-40bf-a9e5-2638f3f69569",
+                "version": 1,
                 "command": "EVENT_SWITCH_CASE",
                 "args": {
                   "value": {
@@ -1190,11 +1191,11 @@
                     }
                   ],
                   "else": []
-                },
-                "version": 1
+                }
               },
               {
                 "id": "354cf38b-b1b0-4397-bdca-e6ab7147f52e",
+                "version": 1,
                 "command": "EVENT_SWITCH_CASE",
                 "args": {
                   "value": {
@@ -1229,11 +1230,11 @@
                     }
                   ],
                   "else": []
-                },
-                "version": 1
+                }
               },
               {
                 "id": "399cd211-a66b-4b19-bc1a-083a0c4bfed7",
+                "version": 1,
                 "command": "EVENT_SWITCH_CASE",
                 "args": {
                   "value": {
@@ -1268,11 +1269,11 @@
                     }
                   ],
                   "else": []
-                },
-                "version": 1
+                }
               },
               {
                 "id": "80790a21-c638-467e-ad35-6a535b3b59a3",
+                "version": 1,
                 "command": "EVENT_SWITCH_CASE",
                 "args": {
                   "value": {
@@ -1307,11 +1308,11 @@
                     }
                   ],
                   "else": []
-                },
-                "version": 1
+                }
               },
               {
                 "id": "560c9a22-c21a-444f-bc77-0e6694fe57bd",
+                "version": 1,
                 "command": "EVENT_SWITCH_CASE",
                 "args": {
                   "value": {
@@ -1346,11 +1347,11 @@
                     }
                   ],
                   "else": []
-                },
-                "version": 1
+                }
               },
               {
                 "id": "42c8c02c-0887-4520-9f7e-9504ae118d29",
+                "version": 1,
                 "command": "EVENT_SWITCH_CASE",
                 "args": {
                   "value": {
@@ -1386,8 +1387,7 @@
                     }
                   ],
                   "else": []
-                },
-                "version": 1
+                }
               }
             ],
             "else": [
@@ -1437,6 +1437,7 @@
             "then": [
               {
                 "id": "4ade8504-4b83-4d63-a7aa-75b37eaba896",
+                "version": 1,
                 "command": "EVENT_SWITCH_CASE",
                 "args": {
                   "value": {
@@ -1473,11 +1474,11 @@
                     }
                   ],
                   "else": []
-                },
-                "version": 1
+                }
               },
               {
                 "id": "34c649e8-a4d3-4e05-9042-1c5154ac95ae",
+                "version": 1,
                 "command": "EVENT_SWITCH_CASE",
                 "args": {
                   "value": {
@@ -1512,11 +1513,11 @@
                     }
                   ],
                   "else": []
-                },
-                "version": 1
+                }
               },
               {
                 "id": "4a1f02f2-7391-43b0-abd9-2e0b388286b5",
+                "version": 1,
                 "command": "EVENT_SWITCH_CASE",
                 "args": {
                   "value": {
@@ -1551,11 +1552,11 @@
                     }
                   ],
                   "else": []
-                },
-                "version": 1
+                }
               },
               {
                 "id": "3ef28622-3a49-40bf-a9e5-2638f3f69569",
+                "version": 1,
                 "command": "EVENT_SWITCH_CASE",
                 "args": {
                   "value": {
@@ -1590,11 +1591,11 @@
                     }
                   ],
                   "else": []
-                },
-                "version": 1
+                }
               },
               {
                 "id": "354cf38b-b1b0-4397-bdca-e6ab7147f52e",
+                "version": 1,
                 "command": "EVENT_SWITCH_CASE",
                 "args": {
                   "value": {
@@ -1629,11 +1630,11 @@
                     }
                   ],
                   "else": []
-                },
-                "version": 1
+                }
               },
               {
                 "id": "399cd211-a66b-4b19-bc1a-083a0c4bfed7",
+                "version": 1,
                 "command": "EVENT_SWITCH_CASE",
                 "args": {
                   "value": {
@@ -1668,11 +1669,11 @@
                     }
                   ],
                   "else": []
-                },
-                "version": 1
+                }
               },
               {
                 "id": "80790a21-c638-467e-ad35-6a535b3b59a3",
+                "version": 1,
                 "command": "EVENT_SWITCH_CASE",
                 "args": {
                   "value": {
@@ -1707,11 +1708,11 @@
                     }
                   ],
                   "else": []
-                },
-                "version": 1
+                }
               },
               {
                 "id": "560c9a22-c21a-444f-bc77-0e6694fe57bd",
+                "version": 1,
                 "command": "EVENT_SWITCH_CASE",
                 "args": {
                   "value": {
@@ -1746,11 +1747,11 @@
                     }
                   ],
                   "else": []
-                },
-                "version": 1
+                }
               },
               {
                 "id": "42c8c02c-0887-4520-9f7e-9504ae118d29",
+                "version": 1,
                 "command": "EVENT_SWITCH_CASE",
                 "args": {
                   "value": {
@@ -1786,8 +1787,7 @@
                     }
                   ],
                   "else": []
-                },
-                "version": 1
+                }
               }
             ],
             "else": [

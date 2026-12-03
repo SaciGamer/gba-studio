@@ -1,4 +1,4 @@
-import { InboxOutlined } from '@ant-design/icons';
+import { InboxOutlined } from '@/components/common/EditorIcons';
 import { Flex, theme, Typography } from 'antd';
 import React, { ReactNode, useRef, useState } from 'react';
 

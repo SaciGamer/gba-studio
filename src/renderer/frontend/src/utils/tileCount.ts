@@ -4,14 +4,17 @@ export function addCanvasTiles(canvas: HTMLCanvasElement, keys: Set<string>, til
   if (!context || !canvas.width || !canvas.height) return;
   // Read the canvas once. Calling getImageData for every 8x8 tile makes scenes
   // with large tile maps spend most of their load time crossing the canvas API.
-  const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-  for(let y = 0; y < canvas.height; y += tileSize) {
-    for(let x = 0; x < canvas.width; x += tileSize) {
-      const width = Math.min(tileSize, canvas.width - x);
-      const height = Math.min(tileSize, canvas.height - y);
+  addPixelTiles(context.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height, keys, tileSize);
+}
+
+export function addPixelTiles(pixels: Uint8ClampedArray, imageWidth: number, imageHeight: number, keys: Set<string>, tileSize = 8): void {
+  for(let y = 0; y < imageHeight; y += tileSize) {
+    for(let x = 0; x < imageWidth; x += tileSize) {
+      const width = Math.min(tileSize, imageWidth - x);
+      const height = Math.min(tileSize, imageHeight - y);
       let signature = `${width}x${height}:`;
       for (let row = 0; row < height; row += 1) {
-        const start = ((y + row) * canvas.width + x) * 4;
+        const start = ((y + row) * imageWidth + x) * 4;
         signature += String.fromCharCode(...pixels.subarray(start, start + width * 4));
       }
       keys.add(signature);

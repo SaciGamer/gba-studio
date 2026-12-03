@@ -1,6 +1,14 @@
+import type { BuildCancellation } from '../../services/BuildCancellation';
+import { readProjectIdentity } from '../../services/projectIdentity';
+import { restoreAutomaticBackgrounds, prepareAutomaticBackgrounds, emitAutomaticBackgrounds, configureBackgroundTileUploads } from '../builders/automaticBackgrounds';
+import { readImageAssetCatalog } from '../../services/imageAssetCatalog';
+import { mapImageAssetReferences } from '../../../shared/imageAssetIdentity';
 import { prepareBackgroundAnimationSheets } from '../builders/BackgroundAnimationAssets';
 import fs from 'fs';
+import { prepareSharedBackgroundPalettes } from '../builders/sharedBackgroundPalette';
+import { restoreSharedBackgroundTiles, prepareSharedBackgroundTiles } from '../builders/sharedBackgroundTiles';
 import { prepareAffineBackgrounds, materializeAffineBackgrounds } from '../builders/AffineBackgroundAssets';
+import { emitComposedScaleAssets } from '../builders/emitComposedScaleAssets';
 import path from 'path';
 import os from 'os';
 import { spawn, type ChildProcess } from 'child_process';
@@ -9,9 +17,16 @@ import { GameConfig, ResourceFile, TranscodeOptions, TranscodeResult } from '../
 import TemplateBuilder from '../builders/TemplateBuilder';
 import ResourceBuilder from '../builders/ResourceBuilder';
 import AssetBuilder from '../builders/AssetBuilder';
+import { prepareTransitionMasks } from '../builders/TransitionMasks';
+import { transitionPresetDirectory } from '../../services/transitionPresetAssets';
 import { toRuntimeResource, validateRuntimeReferences, type RuntimeResource } from '../types/RuntimeResources';
 import { preparePrefabSpawns } from '../builders/PrefabSpawns';
+import { collectRomAssetUsage } from '../builders/RomAssetUsage';
 import { createRuntimeFeatureManifest, selectNativeRuntime } from '../builders/RuntimeFeatureManifest';
+import { preparationFingerprint, restoreBuildPreparation, invalidateBuildPreparation, storeBuildPreparation } from '../builders/BuildPreparationCache';
+import { BuildFileSnapshot } from '../builders/BuildFileSnapshot';
+import { BuildTimings } from '../builders/BuildTimings';
+import { dialogueFrameGraphicsPrefix } from '../../../shared/dialogueSkinAssets';
 
 let activeAssetProcess: ChildProcess | null = null;
 let activeAssetDone: Promise<void> | null = null;
@@ -57,10 +72,17 @@ const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
  * @returns Result indicating success/failure and paths to generated files
  */
 export async function transcodeProject(options: TranscodeOptions): Promise<TranscodeResult> {
+  const timings = new BuildTimings();
   let describeFailure = (error: unknown) => String(error);
-  const progress = (message: string, key: string, params?: Record<string, string | number>) => options.onProgress?.(`>> ${message}\n`, `compiler.${key}`, params);
+  const checkCancelled = () => { if (options.shouldCancel?.()) throw Object.assign(new Error('Build cancelled'), { name: 'BuildCancelledError' }); };
+  const progress = async (message: string, key: string, params?: Record<string, string | number>) => {
+    await options.cancellation?.checkpoint();
+    checkCancelled();
+    timings.next(key);
+    options.onProgress?.(`>> ${message}\n`, `compiler.${key}`, params);
+  };
   try {
-    progress('Validando projeto e preparando transcodificação...', 'validate');
+    await progress('Validando projeto e preparando transcodificação...', 'validate');
     console.log('..: transcodeProject starting with options:', {
       projectDir: options.projectDir,
       outputDir: options.outputDir,
@@ -75,6 +97,7 @@ export async function transcodeProject(options: TranscodeOptions): Promise<Trans
 
     // Setup paths
     const projectDir = options.projectDir;
+    const imageAssets = readImageAssetCatalog(projectDir);
     const outputDir = options.outputDir || path.join(os.tmpdir(), 'gba-studio-temp', 'gba-studio-build');
     const includeAssets = options.includeAssets !== false;
 
@@ -97,8 +120,30 @@ export async function transcodeProject(options: TranscodeOptions): Promise<Trans
     console.log('..: Using template from:', templateDir);
     
     // Valid path and clean if same project
-    progress('Preparando diretório de build e template...', 'template');
-    prepareBuildDir(options.markerProjectDir || projectDir, outputDir);
+    await progress('Preparando diretório de build e template...', 'template');
+    const projectId = readProjectIdentity(projectDir);
+    prepareBuildDir(options.markerProjectDir || projectDir, outputDir, projectId);
+    const distribution = path.resolve(__dirname, '..', '..', '..');
+    const projectTransitionDir = path.join(projectDir, 'assets', 'transitions');
+    const transitionAssetDir = path.resolve(options.transitionAssetDir ?? projectTransitionDir);
+    const signature = preparationFingerprint([
+      path.join(projectDir, 'project'), path.join(projectDir, 'assets'),
+      ...(transitionAssetDir === path.resolve(projectTransitionDir) ? [] : [transitionAssetDir]),
+      ...fs.readdirSync(projectDir).filter(name => name.endsWith('.gbaproj')).map(name => path.join(projectDir, name)),
+      templateDir, transitionPresetDirectory(), path.join(toolsRoot, 'butano', 'butano', 'tools'),
+      path.join(distribution, 'main'), path.join(distribution, 'shared'),
+      path.join(distribution, 'renderer', 'frontend', 'src', 'utils'),
+      path.join(toolsRoot, '..', 'image-magick'), path.resolve(__dirname, '..', '..', '..', '..', 'bin', 'image-magick'), packageJsonPath,
+      path.resolve(__dirname, '..', '..', '..', '..', 'src', 'renderer', 'frontend', 'src', 'img'),
+    ], { version: 3, projectDir: projectId || path.resolve(projectDir), outputDir: path.resolve(outputDir), projectName, includeAssets, runtimeMode: options.runtimeMode, python: process.env.PYTHON }, path.join(outputDir, '.build-input-fingerprints.json'), projectId ? projectDir : undefined);
+    const cachedPreparation = restoreBuildPreparation(outputDir, signature);
+    if (cachedPreparation) {
+      console.log('..: Reusing verified build preparation from disk; project inputs unchanged');
+      timings.finish(outputDir, true);
+      return cachedPreparation;
+    }
+    const stableFiles = new BuildFileSnapshot(outputDir);
+    invalidateBuildPreparation(outputDir);
 
     // Initialize template builder
     const templateBuilder = new TemplateBuilder({
@@ -117,10 +162,11 @@ export async function transcodeProject(options: TranscodeOptions): Promise<Trans
       romCode: 'GBAS',
     }, { deferNativeFiles: true });
 
+    restoreAutomaticBackgrounds(outputDir);
     console.log('..: Template build directory initialized');
 
     // Process resources (.gbasres files)
-    const resourceBuilder = new ResourceBuilder(outputDir, templateDir);
+    const resourceBuilder = new ResourceBuilder(outputDir, templateDir, options.cancellation);
     describeFailure = error => resourceBuilder.describeEventFailure(error);
     const projectResourceDir = path.join(projectDir, 'project');
     const gameConfig: GameConfig = {
@@ -134,53 +180,64 @@ export async function transcodeProject(options: TranscodeOptions): Promise<Trans
 
     let resourceFiles: ResourceFile[] = [];
     if (fs.existsSync(projectResourceDir)) {
-      progress('Lendo recursos e preparando headers de cenas, scripts e configurações...', 'resources');
+      await progress('Lendo recursos e preparando headers de cenas, scripts e configurações...', 'resources');
       resourceFiles = await resourceBuilder.processResourceFiles(projectResourceDir);
       console.log('..: Processed', resourceFiles.length, 'resource files');
 
     }
 
+    resourceFiles = resourceFiles.map(file => file.jsonContent ? { ...file, jsonContent: mapImageAssetReferences(file.jsonContent, imageAssets, 'filename') } : file);
     preparePrefabSpawns(resourceFiles);
+    const assetUsage = collectRomAssetUsage(resourceFiles);
+    resourceFiles = assetUsage.resources;
     prepareBackgroundAnimationSheets(resourceFiles);
 
     // Copy assets if enabled
     let assetStats = { copiedCount: 0, skippedCount: 0 };
-    const assetBuilder = new AssetBuilder(path.resolve(__dirname, '..', '..', '..'), outputDir);
+    const assetBuilder = new AssetBuilder(path.resolve(__dirname, '..', '..', '..'), outputDir, undefined, options.cancellation);
     if (includeAssets) {
-      progress('Convertendo imagens e preparando assets de áudio...', 'assets');
+      await progress('Convertendo imagens e preparando assets de áudio...', 'assets');
       const projectAssetsDir = path.join(projectDir, 'assets');
 
       // Missing defaults belong to preparation, never to the saved project.
-      const projectRoot = path.resolve(__dirname, '..', '..', '..', '..');
-      const defaultUiDir = path.join(projectRoot, 'src', 'renderer', 'frontend', 'src', 'img');
-      const migratedSampleRoot = path.join(projectRoot, 'templateEngineGame', 'sample_project_example');
-      const sampleRoot = fs.existsSync(migratedSampleRoot)
-        ? migratedSampleRoot
-        : path.join(projectRoot, 'sample_project_example');
-      const sampleUiDir = path.join(sampleRoot, 'assets', 'ui');
+      const defaultUiDir = toolsRoot === localToolsRoot
+        ? path.resolve(__dirname, '..', '..', '..', '..', 'src', 'renderer', 'frontend', 'src', 'img')
+        : path.join(process.resourcesPath, 'bin', 'ui');
 
-      if (fs.existsSync(projectAssetsDir)) {
-        assetStats = await assetBuilder.copyAssets(projectAssetsDir, resourceFiles,
-          {
-            overwrite: true,
-            preserveStructure: false, // Estrutura de pastas
-            verbose: false,
-            onProgress: (message, key, name) => progress(message, key, { name }),
-          }
-        );
-
-        console.log('..: Copied', assetStats.copiedCount, 'assets');
-      }
-      const trackerProjects = assetBuilder.materializeTrackerProjects(path.join(projectDir, 'project', 'musics'));
+      assetStats = await assetBuilder.copyAssets(projectAssetsDir, resourceFiles, {
+        usage: assetUsage,
+        overwrite: true,
+        preserveStructure: false,
+        onProgress: (message, key, name) => { checkCancelled(); options.onProgress?.(message, `compiler.${key}`, { name }); },
+      });
+      console.log('..: Copied', assetStats.copiedCount, 'assets');
+      resourceBuilder.musicSymbols = assetBuilder.musicSymbols;
+      resourceBuilder.soundSymbols = assetBuilder.soundSymbols;
+      const trackerProjects = assetBuilder.materializeTrackerProjects(path.join(projectDir, 'project', 'musics'), assetUsage.music);
+      assetBuilder.retireUnusedRomAudio(assetUsage);
       assetStats.copiedCount += trackerProjects;
-      if (trackerProjects) progress(`Preparando ${trackerProjects} música(s) .gbatracker para Butano...`, 'assets');
-      // Game defaults have GBA sprite dimensions; editor icons can be 24x24.
-      await assetBuilder.prepareUiDefaults(projectAssetsDir, [sampleUiDir, defaultUiDir]);
+      if (trackerProjects) await progress(`Preparando ${trackerProjects} música(s) .gbatracker para Butano...`, 'assets');
+      // Editor and runtime defaults share src/img; packaged builds include those same files in bin/ui.
       const projectSettings = resourceFiles.find(file => file.jsonContent?._resourceType === 'settings')?.jsonContent;
-      progress('Gerando fontes e imagens de diálogo...', 'fonts');
+      await assetBuilder.prepareUiDefaults([defaultUiDir], projectSettings);
+      const graphicsDir = path.join(templateBuilder.getProjectBuildDir(), 'graphics');
+      const defaultFrame = path.join(defaultUiDir, 'frame.png');
+      if (!fs.existsSync(defaultFrame)) throw new Error('Default UI asset not found: frame.png');
+      fs.copyFileSync(defaultFrame, path.join(graphicsDir, 'common_frame_original.png'));
+      await assetBuilder.materializeOriginalUiCursor([defaultUiDir]);
+      assetBuilder.materializeDialoguePauseIndicator(assetUsage.paginateDialogue);
+      await progress('Gerando fontes e imagens de diálogo...', 'fonts');
       await assetBuilder.applyFontOverrides(projectAssetsDir, projectSettings);
-      await assetBuilder.materializeDialogueFrame(projectSettings?.uiFrameImage || 'frame.png');
-      progress('Gerando imagens das camadas e aplicando edições de tiles...', 'layers');
+      await assetBuilder.materializeDialogueFrame('common_frame_original.png', 'dialogue_frame_original');
+      await assetBuilder.materializeDialogueFrame(projectSettings?.uiFrameImage || 'common_frame.png');
+      const framePrefixes = new Set<string>();
+      for (const filename of assetUsage.dialogueFrames) {
+        const prefix = dialogueFrameGraphicsPrefix(filename);
+        framePrefixes.add(prefix);
+        await assetBuilder.materializeDialogueFrame(filename, prefix);
+      }
+      assetBuilder.retireUnusedDialogueFrames(framePrefixes);
+      await progress('Gerando imagens das camadas e aplicando edições de tiles...', 'layers');
       const derivedResources = await assetBuilder.materializeTileLayerEdits(resourceFiles, options.parallel);
       resourceFiles.push(...derivedResources.map(jsonContent => ({ resourceName: '', resourceType: 'gbasres', headerContent: Buffer.alloc(0), jsonContent })));
       if (derivedResources.length) console.log('..: Materialized', derivedResources.length, 'edited background layer(s)');
@@ -192,13 +249,13 @@ export async function transcodeProject(options: TranscodeOptions): Promise<Trans
       resourceFiles,
       path.join(templateBuilder.getProjectBuildDir(), 'audio'),
     );
-    if (generatedSoundCount) progress(`Gerando ${generatedSoundCount} efeito(s) sonoro(s) dos eventos...`, 'audio');
+    if (generatedSoundCount) await progress(`Gerando ${generatedSoundCount} efeito(s) sonoro(s) dos eventos...`, 'audio');
     const projectSfxCount = resourceBuilder.prepareProjectSfxSounds(
       resourceFiles,
       path.join(projectDir, 'project', 'sounds'),
       path.join(templateBuilder.getProjectBuildDir(), 'audio'),
     );
-    if (projectSfxCount) progress(`Preparando ${projectSfxCount} projeto(s) .gbasfx para Butano...`, 'audio');
+    if (projectSfxCount) await progress(`Preparando ${projectSfxCount} projeto(s) .gbasfx para Butano...`, 'audio');
 
     const animationSheets = await assetBuilder.materializeBackgroundAnimations(resourceFiles, path.join(projectDir, 'assets'));
     resourceFiles.push(...animationSheets.map(jsonContent => ({ resourceName: '', resourceType: 'gbasres', headerContent: Buffer.alloc(0), jsonContent })));
@@ -214,19 +271,28 @@ export async function transcodeProject(options: TranscodeOptions): Promise<Trans
       }
     }
 
+    // Only verified current inputs may seed packing; old output files are not
+    // evidence that a resource was prepared in this build.
+    const automaticBackgrounds = prepareAutomaticBackgrounds(resourceFiles, outputDir, assetBuilder.getTileAnimationPlans());
+    prepareSharedBackgroundPalettes(resourceFiles, path.join(outputDir, 'graphics'));
+
     // Resolve composed image cells against Butano's optimized tile table before
     // projecting editor recipes to runtime resources and emitting their headers.
     const buildDir = templateBuilder.getProjectBuildDir();
     const outputBuildDir = templateBuilder.getOutputBuildDir();
+    restoreSharedBackgroundTiles(outputBuildDir);
+    stableFiles.restore(['graphics', 'audio', 'dmg_audio', 'common']);
     if (fs.existsSync(buildDir)) {
-      progress('Gerando gráficos, áudio e headers do Butano...', 'butano');
-      await generateButanoAssetHeaders(buildDir, outputBuildDir, toolsRoot, options.onProgress);
-      assetBuilder.finalizeTileAnimations(resourceFiles, outputBuildDir);
+      await progress('Gerando gráficos, áudio e headers do Butano...', 'butano');
+      await generateButanoAssetHeaders(buildDir, outputBuildDir, toolsRoot, options.onProgress, options.cancellation);
+      assetBuilder.finalizeTileAnimations(resourceFiles, outputBuildDir, automaticBackgrounds.handledAnimations);
       materializeAffineBackgrounds(affineBackgroundPlans, outputBuildDir);
+      prepareSharedBackgroundTiles(resourceFiles, outputBuildDir, new Set(automaticBackgrounds.scenes.flatMap(item => item.names)));
+      emitAutomaticBackgrounds(automaticBackgrounds, outputBuildDir);
     }
 
     // Preparation (including all parallel layer jobs) is complete. Emit once.
-    progress('Atualizando headers com os frames e imagens gerados...', 'updateHeaders');
+    await progress('Atualizando headers com os frames e imagens gerados...', 'updateHeaders');
     for (const file of resourceFiles) {
       const scene = file.jsonContent as any;
       if (scene?._resourceType !== 'scene' || !Array.isArray(scene.tileAnimations)) continue;
@@ -240,29 +306,36 @@ export async function transcodeProject(options: TranscodeOptions): Promise<Trans
     validateRuntimeReferences(runtimeResources);
     const selection = selectNativeRuntime(createRuntimeFeatureManifest(runtimeResources, options.runtimeMode));
     templateBuilder.copyNativeRuntime(selection.manifest, selection.featureHeader);
+    resourceBuilder.transitionMasks = await prepareTransitionMasks(runtimeResources, transitionAssetDir, path.join(outputDir, 'src', 'transition_masks.cpp'), assetBuilder);
+    if (resourceBuilder.transitionMasks.size === 0) {
+      for (const extension of ['.o', '.d']) fs.rmSync(path.join(outputBuildDir, 'transition_masks' + extension), { force: true });
+    }
+    emitComposedScaleAssets(runtimeResources, buildDir);
     fs.writeFileSync(path.join(outputDir, 'runtime-feature-manifest.json'), JSON.stringify(selection.manifest, null, 2) + '\n');
     const runtimeFiles = runtimeResources.map(resource => resourceBuilder.processRuntimeResource(resource));
     resourceFiles = runtimeFiles;
     await resourceBuilder.writeScriptSourceMap();
     // The registry must be emitted after derived layer resources have been added.
-    progress('Preparando headers de recursos e registro do projeto...', 'registry');
+    await progress('Preparando headers de recursos e registro do projeto...', 'registry');
     await resourceBuilder.writeResourceHeader(runtimeFiles);
     await resourceBuilder.generateResourceRegistryClass(runtimeFiles, gameConfig);
 
-    progress('Validando referências de animações e músicas...', 'references');
+    await progress('Validando referências de animações e músicas...', 'references');
     resourceBuilder.validateTileAnimationReferences(resourceFiles, outputBuildDir);
     resourceBuilder.validateMusicReferences(resourceFiles, outputBuildDir);
 
     let graphicHeaderGeneratedByButano: string[] = [];
     if (fs.existsSync(outputBuildDir)) {
-      progress('Preparando header de itens gráficos...', 'graphicsHeader');
+      await progress('Preparando header de itens gráficos...', 'graphicsHeader');
       graphicHeaderGeneratedByButano = await resourceBuilder.writeGraphicsHeader(outputBuildDir);
     }
 
     // Generate C++ base project structure using CppBuilder
     const cppBuilder = new CppBuilder(outputDir, templateDir, graphicHeaderGeneratedByButano);
-    progress('Gerando código C++ e preparando compilação da ROM...', 'cpp');
+    await progress('Gerando código C++ e preparando compilação da ROM...', 'cpp');
     await cppBuilder.generateProjectStructure(gameConfig, selection.manifest.sourceFiles);
+    configureBackgroundTileUploads(outputDir, automaticBackgrounds.maxUploads);
+    stableFiles.restore();
     console.log('..: Generated C++ project structure with base Game class and managers');
 
     console.log('..: Transcode completed successfully');
@@ -271,14 +344,20 @@ export async function transcodeProject(options: TranscodeOptions): Promise<Trans
     console.log('  - Resource headers:', resourceFiles.length);
     console.log('  - Assets copied:', assetStats.copiedCount);
 
-    return {
+    const result: TranscodeResult = {
       success: true,
       message: '>> Transcode complete',
       outputDir: outputDir,
       buildDir: outputDir,
       sourceFiles: selection.manifest.sourceFiles.map(file => path.join(outputDir, file)),
     };
+    await options.cancellation?.checkpoint();
+    checkCancelled();
+    storeBuildPreparation(outputDir, signature, result);
+    timings.finish(outputDir, false);
+    return result;
   } catch (err) {
+    if (options.shouldCancel?.()) return { success: false, message: 'Build cancelled', outputDir: options.outputDir };
     console.error('..: transcodeProject error:', err);
     return {
       success: false,
@@ -366,7 +445,7 @@ function resolveToolExecutable(toolName: string): string {
  * @param toolsRoot - The toolsRoot directory where have the butano tools
  * @returns 
  */
-async function generateButanoAssetHeaders(buildDir: string, outputBuildDir: string, toolsRoot: string, onProgress?: (message: string) => void): Promise<void> {
+async function generateButanoAssetHeaders(buildDir: string, outputBuildDir: string, toolsRoot: string, onProgress?: (message: string) => void, cancellation?: BuildCancellation): Promise<void> {
   const assetToolPath = path.join(toolsRoot, 'butano', 'butano', 'tools', 'butano_assets_tool.py');
   const graphicsDir = path.join(buildDir, 'graphics');
   const audioDir = path.join(buildDir, 'audio');
@@ -377,10 +456,8 @@ async function generateButanoAssetHeaders(buildDir: string, outputBuildDir: stri
     return;
   }
 
-  // The output directory contains both project artifacts and Butano library
-  // objects. Clean only artifacts owned by the project so unchanged library
-  // objects remain incremental between builds.
-  cleanProjectBuildArtifacts(outputBuildDir);
+  // Asset ownership caches retire removed inputs. Keep generated headers,
+  // dependency files and objects here so Butano can rebuild only changed inputs.
 
   for (const dir of [outputBuildDir, buildDir, graphicsDir, audioDir, dmgAudioDir]) {
     if (!fs.existsSync(dir)) {
@@ -395,15 +472,18 @@ async function generateButanoAssetHeaders(buildDir: string, outputBuildDir: stri
   const args = [
     '-u', '-B', assetToolPath,
     '--grit', gritExecutable,
-    '--audio', audioDir,
+    // Match Make's relative paths: Butano stores path strings in its audio
+    // manifest, so absolute paths would rebuild the soundbank again in Make.
+    '--audio', 'audio',
     '--audio_backend', 'maxmod',
     '--audio_tool', audioToolExecutable,
-    '--dmg_audio', dmgAudioDir,
+    '--dmg_audio', 'dmg_audio',
     '--dmg_audio_backend', 'default',
-    '--graphics', graphicsDir,
+    '--graphics', 'graphics',
     '--build', outputBuildDir,
   ];
 
+  await cancellation?.checkpoint();
   const exitCode = await new Promise<number>((resolve, reject) => {
     const proc = spawn(pythonExecutable, args, {
       cwd: buildDir,
@@ -411,12 +491,14 @@ async function generateButanoAssetHeaders(buildDir: string, outputBuildDir: stri
       windowsHide: true,
       stdio: 'pipe',
     });
+    cancellation?.track(proc);
     activeAssetProcess = proc;
     activeAssetCancelled = false;
     activeAssetDone = new Promise<void>((done) => { resolveActiveAssetDone = done; });
     proc.stdout?.on('data', (data) => { const message = data.toString(); console.log(message); onProgress?.(message); });
     proc.stderr?.on('data', (data) => { const message = data.toString(); console.warn(message); onProgress?.(message); });
-    proc.once('error', reject);
+    // Always settle on close, after all stdio and child handles are released.
+    proc.once('error', error => console.warn('Asset process failed:', error));
     proc.once('close', (code) => {
       activeAssetProcess = null;
       resolveActiveAssetDone?.();
@@ -426,25 +508,12 @@ async function generateButanoAssetHeaders(buildDir: string, outputBuildDir: stri
     });
   });
 
-  if (activeAssetCancelled) throw new Error('Butano asset generation cancelled.');
+  if (activeAssetCancelled) throw Object.assign(new Error('Build cancelled'), { name: 'BuildCancelledError' });
   if (exitCode !== 0) {
     throw new Error(`Butano asset generation failed with exit code ${exitCode}.`);
   }
 
   console.log('..: Butano asset generation completed for:', buildDir);
-}
-
-function cleanProjectBuildArtifacts(outputBuildDir: string): void {
-  if (!fs.existsSync(outputBuildDir)) return;
-
-  const projectArtifact = /(?:_bn_gfx\.(?:s|o|d)|_bn_[^/]+_graphics_file_info\.txt$|^bn_ofiles\.txt$|bn_(?:regular_bg_items|direct_bitmap_items|sprite_items|palette_bitmap_items)_[^/]+\.h$|^(?:event_[^/]+|game|graphics_manager|main|resource_registry|script_[^/]+|startup)\.(?:o|d|cpp|h|txt)$)/i;
-  const projectAudioArtifact = /^(?:bn_(?:audio_soundbank|sound_items|music_items)(?:\.|_|$)|_bn_(?:maxmod|aas)_audio_files_info\.txt$)/i;
-
-  for (const entry of fs.readdirSync(outputBuildDir, { withFileTypes: true })) {
-    if (!entry.isFile()) continue;
-    if (!projectArtifact.test(entry.name) && !projectAudioArtifact.test(entry.name)) continue;
-    fs.rmSync(path.join(outputBuildDir, entry.name), { force: true });
-  }
 }
 
 /**
@@ -456,7 +525,7 @@ function cleanProjectBuildArtifacts(outputBuildDir: string): void {
  * This function checks if the output directory already exists and if it corresponds to the same project.
  * If it is a different project, it will clean the output directory before proceeding.
  */
-function prepareBuildDir(projectDir: string, outputDir: string) {
+function prepareBuildDir(projectDir: string, outputDir: string, projectId?: string) {
   const markerFile = path.join(outputDir, '.project.json');
 
   // Se já existe buildDir, validar se é do mesmo projeto
@@ -466,12 +535,18 @@ function prepareBuildDir(projectDir: string, outputDir: string) {
     if (fs.existsSync(markerFile)) {
       try {
         const marker = JSON.parse(fs.readFileSync(markerFile, 'utf8'));
-        if (marker.projectDir === projectDir) {
+        if ((projectId ? marker.projectId === projectId : !marker.projectId && marker.projectDir === projectDir) && marker.cacheVersion === 1) {
           sameProject = true;
+          if (fs.existsSync(path.join(projectDir, 'assets'))) {
+            for (const name of ['.asset-copy-cache.json', '.generated-graphics-cache.json']) {
+              const cache = JSON.parse(fs.readFileSync(path.join(outputDir, name), 'utf8'));
+              if (cache.version !== 1 || !cache.entries || typeof cache.entries !== 'object') sameProject = false;
+            }
+          }
         }
       } catch {
-        // se não conseguir ler, assume que não é o mesmo projeto
-        // sameProject ainda estará false
+        // Missing/corrupt ownership manifests require a safe cold build.
+        sameProject = false;
       }
     }
 
@@ -506,10 +581,8 @@ function prepareBuildDir(projectDir: string, outputDir: string) {
   }
 
   // Atualiza marcador
-  fs.writeFileSync(markerFile, JSON.stringify({
-    projectDir,
-    lastBuild: new Date().toISOString()
-  }, null, 2));
+  const marker = JSON.stringify({ cacheVersion: 1, projectId, projectDir }, null, 2);
+  if (!fs.existsSync(markerFile) || fs.readFileSync(markerFile, 'utf8') !== marker) fs.writeFileSync(markerFile, marker);
 }
 
 function checkDevkitPro() {

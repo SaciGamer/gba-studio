@@ -5,6 +5,8 @@ export interface IPreferences {
     tempBuildPath?: string;
     tempProjectBackupLimit?: number;
     historyLimit?: number;
+    imageEditorPath?: string;
+    emulatorPauseWhenHidden?: boolean;
     gameWorldPanInertia?: boolean;
     gameWorldMovementMode?: 'free' | 'grid';
     sceneObjectSnapSize?: 8 | 16;

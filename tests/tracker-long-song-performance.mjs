@@ -13,7 +13,11 @@ globalThis.registerProcessor ??= () => {};
 
 const root = path.resolve('.');
 const templateSource = fs.readFileSync(path.join(root, 'src/renderer/frontend/src/utils/xmBeatTemplate.ts'), 'utf8');
-const templateCompiled = ts.transpileModule(templateSource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+const instrumentSource = fs.readFileSync(path.join(root, 'src/renderer/frontend/src/utils/trackerInstrumentLibrary.ts'), 'utf8');
+const instrumentCompiled = ts.transpileModule(instrumentSource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+const instrumentUrl = `data:text/javascript;base64,${Buffer.from(instrumentCompiled).toString('base64')}`;
+const templateCompiled = ts.transpileModule(templateSource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
+  .replaceAll("from './trackerInstrumentLibrary';", `from '${instrumentUrl}';`);
 const templateUrl = `data:text/javascript;base64,${Buffer.from(templateCompiled).toString('base64')}`;
 const compatibilitySource = fs.readFileSync(path.join(root, 'src/shared/trackerItBuildCompatibility.ts'), 'utf8');
 const compatibilityCompiled = ts.transpileModule(compatibilitySource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -22,6 +26,7 @@ const templateJs = await import(templateUrl);
 const trackerSource = fs.readFileSync(path.join(root, 'src/renderer/frontend/src/utils/trackerModule.ts'), 'utf8');
 const trackerCompiled = inlineTrackerIdentity(ts.transpileModule(trackerSource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText)
   .replace("from './xmBeatTemplate';", `from '${templateUrl}';`)
+  .replaceAll("from './trackerInstrumentLibrary';", `from '${instrumentUrl}';`)
   .replace("from '../../../../shared/trackerItBuildCompatibility';", `from '${compatibilityUrl}';`);
 const trackerJs = await import(`data:text/javascript;base64,${Buffer.from(trackerCompiled).toString('base64')}`);
 const previewBundleDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'gba-studio-long-song-'));

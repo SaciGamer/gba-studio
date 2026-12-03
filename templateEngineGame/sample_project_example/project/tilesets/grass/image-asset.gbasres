@@ -1,0 +1,16 @@
+{
+  "id": "8b85c235-2a8f-4781-8ded-512248979bd9",
+  "_resourceType": "image-asset",
+  "folder": "tilesets",
+  "filename": "Grass.png",
+  "sourceFilename": "Grass.png",
+  "aliases": [
+    "Grass.png",
+    "Grass",
+    "grass"
+  ],
+  "fingerprint": "f94c20f2f8c03ff99fab5c083b553e0d13a1136d5b396b299b55044a09cbb539",
+  "sourceSize": 521,
+  "sourceModifiedAt": 1697461408000,
+  "sourceFileId": "1090506678:8725724278218106"
+}

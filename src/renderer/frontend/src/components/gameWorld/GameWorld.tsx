@@ -1,3 +1,10 @@
+import { initialPlayerSpriteId } from '../../../../../shared/playerSprite';
+import { fetchCachedProjectImages } from '@/utils/projectAssetCache';
+import { collectGbaTileCells, type LayerVramTiles } from '@/utils/sceneVramTiles';
+import { isTextEditingTarget } from '@/utils/isTextEditingTarget';
+import { loadCachedGbaImage } from '@/utils/imageCache';
+import { calculateSceneVram, emptySceneVramBudget } from '@/utils/sceneVramBudget';
+import { useSceneColorBudget } from '@/utils/sceneColorBudgets';
 import useWorldOverlayPosition from './useWorldOverlayPosition';
 import { createSceneFadeIn } from '@/utils/createSceneFadeIn';
 import { suspendInspectorHover } from '../../utils/sceneDragInteraction';
@@ -10,7 +17,8 @@ import { v4 as uuidv4 } from 'uuid';
 import { AntdToken } from '../common/AntDToken';
 import GameElement from './GameElement';
 
-import { AimOutlined, AppstoreAddOutlined, ArrowDownOutlined, ArrowLeftOutlined, ArrowRightOutlined, ArrowUpOutlined, AuditOutlined, BgColorsOutlined, BlockOutlined, BorderInnerOutlined, ClearOutlined, CloseSquareOutlined, EditOutlined, EyeInvisibleOutlined, EyeOutlined, ExpandOutlined, ExperimentOutlined, FormatPainterFilled, FormatPainterOutlined, InsertRowAboveOutlined, LayoutOutlined, PicLeftOutlined, PictureFilled, PlusSquareFilled, SelectOutlined, SwapOutlined, VerticalAlignMiddleOutlined } from '@ant-design/icons';
+import { AimOutlined, PictureFilled } from '@/components/common/EditorIcons';
+import { ArrowDown, ArrowDownUp, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, BrickWall, Brush, Eraser, Eye, EyeOff, FlaskConical, Grid2X2, Image as ImageIcon, Layers, MousePointer2, PaintBucket, PaintRoller, PanelLeft, Pencil, Plus, Scan, ScanLine, SquareX, UserRound, Zap } from 'lucide-react';
 import { Content } from 'antd/es/layout/layout';
 import { ReactZoomPanPinchRef, TransformComponent, TransformWrapper } from 'react-zoom-pan-pinch';
 import FloatButttons from '../FloatButtons';
@@ -23,7 +31,7 @@ import { IScriptsElement } from '@/providers/contexts/interfaces/ISceneElement';
 import { Spin } from 'antd/lib';
 import { joinLocalAssetPath } from '@/utils/localAssetUrl';
 import { countDistinctImageTiles } from '@/utils/tileCount';
-import { useI18n } from '@/i18n/I18n';
+import { getLanguageDirection, useI18n } from '@/i18n/I18n';
 import { matchesSceneSearch, sceneSearchAfterSelection } from '@/utils/sceneSearch';
 import { deleteCachedSceneCanvas } from '@/utils/sceneRenderCache';
 import { clearDeletedEventReferences, clearDeletedSceneReferences, disableDeletedActorReferences } from '../../../../../shared/events/sceneReferenceCleanup';
@@ -99,7 +107,6 @@ interface CameraPreview {
 }
 
 const ROM_LIMIT_BYTES = 32 * 1024 * 1024;
-const VRAM_LIMIT_BYTES = 96 * 1024;
 
 interface ResourceUsage {
   binary: number;
@@ -112,74 +119,6 @@ interface ResourceUsage {
 }
 
 const formatBytes = (bytes: number) => bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(2)} MB` : `${(bytes / 1024).toFixed(1)} KB`;
-
-const calculateSceneVram = (scene: ISceneSettings, backgrounds: any[], sprites: any[], playerSpriteId?: string | null, distinctBackgroundTiles = new Map<string, number>()): number => {
-  // A sprite instance keeps one frame's tiles in VRAM. Count every actor and
-  // the configured player, rounded to 8x8 GBA tiles (4bpp = 32 bytes/tile).
-  const spriteIds = (scene.actors ?? []).map(actor => actor.spriteId ?? actor.actorId).filter((id): id is string => Boolean(id));
-  if (playerSpriteId) spriteIds.push(playerSpriteId);
-  const spriteBytes = spriteIds.reduce((total, id) => {
-    const sprite = sprites.find(item => !item._deleted && item.id === id);
-    if (!sprite) return total;
-    const frameWidth = Number(sprite.playerFrameWidth) || 16;
-    const frameHeight = Number(sprite.playerFrameHeight) || 16;
-    return total + Math.ceil(frameWidth / 8) * Math.ceil(frameHeight / 8) * 32;
-  }, 0);
-  const isBitmapScene = scene.renderMode === 'direct_bitmap' || scene.sceneType === ETypeScene.LOGO || scene.sceneType === ETypeScene.POINTNCLICK;
-  if (isBitmapScene) {
-    // The template owns a single `current_bitmap_bgs` pointer. Change Layer
-    // releases/reuses that allocation before painting the next bitmap, so the
-    // correct editor warning is the peak bitmap size, never their sum.
-    const bitmapBytes = (backgroundId?: string | null) => {
-      const background = backgrounds.find(item => !item._deleted && item.id === backgroundId);
-      if (!background?.imageWidth || !background?.imageHeight) return 0;
-      return Math.ceil(background.imageWidth / 8) * Math.ceil(background.imageHeight / 8) * 64;
-    };
-    const candidates = [scene.backgrounds?.find(layer => layer.layerId === 2)?.backgroundId];
-    const visited = new Set<string>();
-    const walk = (events: IScriptsElement[] | undefined) => events?.forEach(event => {
-      if (visited.has(event.id)) return;
-      visited.add(event.id);
-      if (event.command === 'EVENT_CHANGE_LAYER' && (event.args as { layerId?: number })?.layerId === 2) candidates.push((event.args as { backgroundId?: string | null }).backgroundId);
-      walk(event.children?.then);
-      walk(event.children?.else);
-    });
-    walk(scene.script);
-    scene.triggers?.forEach(trigger => { const item = trigger as typeof trigger & { script?: IScriptsElement[]; onEnterScript?: IScriptsElement[]; onLeaveScript?: IScriptsElement[] }; walk(item.script); walk(item.onEnterScript); walk(item.onLeaveScript); });
-    walk(scene.playerHit1Script);
-    walk(scene.playerHit2Script);
-    walk(scene.playerHit3Script);
-    Object.values(scene.eventGraphs ?? {}).forEach(graph => walk(graph.nodes));
-    return Math.max(0, ...candidates.map(bitmapBytes)) + spriteBytes + 512 + 512;
-  }
-  const grid = scene.gridSize ?? 8;
-  const columns = Math.max(1, Math.ceil(scene.width / grid));
-  const rows = Math.max(1, Math.ceil(scene.height / grid));
-  const layers = scene.backgrounds ?? [];
-  const bytesPerTile = 32;
-  const graphicTiles = new Set<string>();
-  let mapTiles = 0;
-  layers.forEach(layer => {
-    const background = backgrounds.find(item => !item._deleted && item.id === layer.backgroundId);
-    // A background resource only allocates one copy of each distinct 8×8
-    // graphic. Repeated pixels/tiles inside the same image do not consume
-    // additional character blocks.
-    const imageTiles = background
-      ? distinctBackgroundTiles.get(background.id) ?? (background.imageWidth && background.imageHeight ? Math.ceil(background.imageWidth / 8) * Math.ceil(background.imageHeight / 8) : 0)
-      : 0;
-    for (let index = 0; index < imageTiles; index += 1) graphicTiles.add(`background:${layer.backgroundId}:${index}`);
-    const map = layer.tileMap;
-    if (map?.length) {
-      mapTiles += map.reduce((total, line) => total + line.length, 0);
-      map.forEach((line, rowIndex) => line.forEach((tile, colIndex) => { if (Number.isInteger(tile) && tile >= 0) graphicTiles.add(`tileset:${layer.tileMapTilesetIds?.[rowIndex]?.[colIndex] ?? layer.selectedTilesetId ?? scene.selectedTilesetId ?? 'default'}:${tile}`); }));
-    } else if (layer.backgroundId || layer.selectedTilesetId) mapTiles += columns * rows;
-  });
-  if (!layers.length && scene.tileMap?.length) {
-    mapTiles = scene.tileMap.reduce((total, line) => total + line.length, 0);
-    scene.tileMap.forEach(line => line.forEach(tile => { if (Number.isInteger(tile) && tile >= 0) graphicTiles.add(`tileset:${scene.selectedTilesetId ?? 'default'}:${tile}`); }));
-  }
-  return graphicTiles.size * bytesPerTile + mapTiles * 2 + spriteBytes + 512 + 512;
-};
 
 const getChangeSceneTracePath = (source: ISceneSettings, target: ISceneSettings, preview: ChangeScenePreview, marker = getChangeSceneMarkerPosition(target, preview)): string => {
   const startX = source.x;
@@ -209,6 +148,7 @@ const getTileCoordinate = (value: unknown, allowNegative = false): number => {
 };
 
 const triggerPreviewScriptKeys = ['script', 'onEnterScript', 'onLeaveScript', 'onInteractScript', 'onInitScript', 'onUpdateScript'] as const;
+const actorPreviewScriptKeys = ['onInitScript', 'onInteractScript', 'onUpdateScript'] as const;
 
 const collectChangeScenePreviews = (scene: ISceneSettings): ChangeScenePreview[] => {
   const previews: ChangeScenePreview[] = [];
@@ -240,6 +180,7 @@ const collectChangeScenePreviews = (scene: ISceneSettings): ChangeScenePreview[]
 
   walk(scene.script);
   scene.triggers?.forEach(trigger => triggerPreviewScriptKeys.forEach(key => walk(trigger[key])));
+  scene.actors?.forEach(actor => actorPreviewScriptKeys.forEach(key => walk(actor[key])));
   walk(scene.playerHit1Script);
   walk(scene.playerHit2Script);
   walk(scene.playerHit3Script);
@@ -312,6 +253,13 @@ const moveChangeScenePreview = (
     });
     return updated;
   }),
+  actors: scene.actors?.map(actor => {
+    const updated = { ...actor };
+    actorPreviewScriptKeys.forEach(key => {
+      updated[key] = updateChangeSceneEvent(actor[key], eventId, targetSceneId, x, y);
+    });
+    return updated;
+  }),
   playerHit1Script: updateChangeSceneEvent(scene.playerHit1Script, eventId, targetSceneId, x, y),
   playerHit2Script: updateChangeSceneEvent(scene.playerHit2Script, eventId, targetSceneId, x, y),
   playerHit3Script: updateChangeSceneEvent(scene.playerHit3Script, eventId, targetSceneId, x, y),
@@ -328,7 +276,9 @@ interface IGameWorld {
 }
 
 const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, showFloatButton }) => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const direction = getLanguageDirection(language);
+  const isRtl = direction === 'rtl';
   const { token } = AntdToken();
   const { message, notification, modal } = App.useApp();
   const { 
@@ -357,7 +307,6 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
   const worldViewportRef = useRef<HTMLDivElement | null>(null);
   const [worldCursorPosition, setWorldCursorPosition] = useState<{ x: number; y: number } | null>(null);
 
-  const [updatedImages, setUpdatedImages] = useState<any>();
   const [changeScenePreviewLayer, setChangeScenePreviewLayer] = useState<HTMLDivElement | null>(null);
   const [draggingSceneOffset, setDraggingSceneOffset] = useState<{ id: string; x: number; y: number } | null>(null);
   const [activeCameraPreview, setActiveCameraPreview] = useState<CameraPreview | null>(null);
@@ -370,7 +319,7 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
   const [romUsage, setRomUsage] = useState<ResourceUsage>({ binary: 0, engine: 0, graphics: 0, audio: 0, scripts: 0, total: 0, source: 'assets' });
   const [loading, setLoading] = useState(true);
   const selectedScene = scenes.find(scene => !scene._deleted && scene.id === elementSelected?.id);
-  const worldOverlayPosition = useWorldOverlayPosition(worldViewportRef, loading, Boolean(selectedScene));
+  const worldOverlayPosition = useWorldOverlayPosition(worldViewportRef, loading, Boolean(selectedScene), direction);
   const previousSelectedSceneId = useRef(selectedScene?.id);
   useEffect(() => {
     if (previousSelectedSceneId.current === selectedScene?.id) return;
@@ -388,7 +337,8 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
   const tileEditSceneId = settingUtils.tileEditSceneId;
   const selectedScenePreviews = useMemo(() => selectedScene ? collectChangeScenePreviews(selectedScene) : [], [selectedScene]);
   const selectedCameraPreviews = useMemo(() => selectedScene ? collectCameraPreviews(selectedScene, activeCameraPreview) : [], [selectedScene, activeCameraPreview]);
-  const [selectedSceneVram, setSelectedSceneVram] = useState(0);
+  const [selectedSceneVram, setSelectedSceneVram] = useState(emptySceneVramBudget);
+  const selectedSceneComposition = useSceneColorBudget(selectedScene?.id ?? '');
   const [pendingScenePlacement, setPendingScenePlacement] = useState<{ id: string; mode: 'copy' | 'cut' } | null>(null);
   const [clipboardSceneId, setClipboardSceneId] = useState<string | null>(null);
   const [availableSpriteFileIds, setAvailableSpriteFileIds] = useState<string[] | null>(null);
@@ -398,7 +348,7 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
     setAvailableSpriteFileIds(null);
     const refreshSpriteFiles = async () => {
       try {
-        const response = await window.electronAPI.fetchImages('sprites');
+        const response = await fetchCachedProjectImages('sprites', settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '');
         if (cancelled || response?.status !== 'success' || !Array.isArray(response.fileImages)) return;
         setAvailableSpriteFileIds(response.fileImages
           .filter((filename: string) => /\.(png|bmp|gif|jpe?g)$/i.test(filename))
@@ -419,18 +369,19 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
     if (!availableSpriteFileIds) return;
     const available = new Set(availableSpriteFileIds);
     const spriteKeys = (sprite: any) => [
-      String(sprite.id ?? '').split(/[\\/]/).pop()?.replace(/\.[^/.]+$/, '').toLowerCase().replace(/[ -]/g, '_') ?? '',
       String(sprite.filename ?? '').split(/[\\/]/).pop()?.replace(/\.[^/.]+$/, '').toLowerCase().replace(/[ -]/g, '_') ?? '',
     ];
-    const hasFile = (sprite: any) => spriteKeys(sprite).some(key => key && available.has(key));
-    const missing = spriteResources.filter(sprite => !sprite._deleted && !sprite._pendingAssetRefresh && !hasFile(sprite));
+    // This catalog only reports files from assets/sprites.
+    const usesSpriteCatalog = (sprite: typeof spriteResources[number]) => (sprite.sourceFolder ?? 'sprites') === 'sprites';
+    const hasFile = (sprite: typeof spriteResources[number]) => spriteKeys(sprite).some(key => key && available.has(key));
+    const missing = spriteResources.filter(sprite => usesSpriteCatalog(sprite) && !sprite._deleted && !sprite._pendingAssetRefresh && !hasFile(sprite));
     const missingIds = new Set(missing.map(sprite => sprite.id));
     const deletedResourceIds = new Set(spriteResources.filter(sprite => sprite._deleted).map(sprite => sprite.id));
-    const availableResourceIds = new Set(spriteResources.filter(sprite => !sprite._deleted && hasFile(sprite)).map(sprite => sprite.id));
+    const availableResourceIds = new Set(spriteResources.filter(sprite => !sprite._deleted && (!usesSpriteCatalog(sprite) || hasFile(sprite))).map(sprite => sprite.id));
     const pendingAssetResourceIds = new Set(spriteResources.filter(sprite => !sprite._deleted && sprite._pendingAssetRefresh).map(sprite => sprite.id));
     const hasSpriteSheet = (spriteId: string) => !deletedResourceIds.has(spriteId)
-      && (available.has(spriteId.toLowerCase().replace(/[ -]/g, '_')) || availableResourceIds.has(spriteId) || pendingAssetResourceIds.has(spriteId));
-    const confirmedPendingIds = new Set(spriteResources.filter(sprite => sprite._pendingAssetRefresh && hasFile(sprite)).map(sprite => sprite.id));
+      && (availableResourceIds.has(spriteId) || pendingAssetResourceIds.has(spriteId));
+    const confirmedPendingIds = new Set(spriteResources.filter(sprite => usesSpriteCatalog(sprite) && sprite._pendingAssetRefresh && hasFile(sprite)).map(sprite => sprite.id));
     if (missing.length || confirmedPendingIds.size) setSpriteResources(previous => previous.map(sprite => {
       if (missingIds.has(sprite.id)) return { ...sprite, _deleted: true, _saved: false };
       if (confirmedPendingIds.has(sprite.id)) {
@@ -463,7 +414,7 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
     let cancelled = false;
     const updateSceneVram = async () => {
       if (!selectedScene) {
-        setSelectedSceneVram(0);
+        setSelectedSceneVram(emptySceneVramBudget());
         return;
       }
       const isBitmapScene = selectedScene.renderMode === 'direct_bitmap' || selectedScene.sceneType === ETypeScene.LOGO || selectedScene.sceneType === ETypeScene.POINTNCLICK;
@@ -473,6 +424,7 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
       }
       const usedBackgroundIds = [...new Set((selectedScene.backgrounds ?? []).map(layer => layer.backgroundId).filter((id): id is string => Boolean(id)))];
       const tileCounts = new Map<string, number>();
+      const layerGraphics = new Map<number, LayerVramTiles>(selectedSceneComposition?.layers.filter(layer => layer.vramTiles).map(layer => [layer.layerId, layer.vramTiles!]));
       await Promise.all(usedBackgroundIds.map(async backgroundId => {
         const background = backgrounds.find(item => !item._deleted && item.id === backgroundId);
         if (!background?.filename) return;
@@ -481,22 +433,44 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
           // Count separately per resource: duplicate tiles within one image
           // are shared, while independent image assets keep their own VRAM.
           tileCounts.set(backgroundId, await countDistinctImageTiles([source]));
+          const plainLayers = (selectedScene.backgrounds ?? []).filter(layer => layer.backgroundId === backgroundId &&
+            !layer.tileMap?.some(row => row.some(tile => tile >= 0)) && !layer.tilePaletteIds?.some(row => row.some(id => id && id !== '__original__')) &&
+            !selectedScene.tileAnimations?.some(animation => animation.layerId === layer.layerId));
+          if (plainLayers.length) {
+            const image = await loadCachedGbaImage(source);
+            if (image) {
+              const canvas = document.createElement('canvas'); canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+              const context = canvas.getContext('2d', { willReadFrequently: true });
+              if (context) {
+                context.drawImage(image, 0, 0);
+                const cells = collectGbaTileCells(context.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
+                for (const layer of plainLayers) layerGraphics.set(layer.layerId, { cells, width: Math.ceil(canvas.width / 256) * 32, height: Math.ceil(canvas.height / 256) * 32, tileKeys: [...new Set(cells)], animationTargets: 0 });
+              }
+            }
+          }
         } catch {
           if (background.imageWidth && background.imageHeight) tileCounts.set(backgroundId, Math.ceil(background.imageWidth / 8) * Math.ceil(background.imageHeight / 8));
         }
       }));
-      if (!cancelled) setSelectedSceneVram(calculateSceneVram(selectedScene, backgrounds, spriteResources, settings?.playerSpriteId, tileCounts));
+      if (!cancelled) setSelectedSceneVram(calculateSceneVram(selectedScene, backgrounds, spriteResources, settings?.playerSpriteId, tileCounts,
+        new Map(selectedSceneComposition?.layers.filter(layer => layer.tileCount !== undefined).map(layer => [layer.layerId, layer.tileCount!])),
+        layerGraphics, scripts.scripts));
     };
     void updateSceneVram();
     return () => { cancelled = true; };
-  }, [backgrounds, selectedScene, settingUtils.localImagePath, settingUtils.localImagePathHD, settings?.playerSpriteId, spriteResources]);
+  }, [backgrounds, selectedScene, selectedSceneComposition, settingUtils.localImagePath, settingUtils.localImagePathHD, settings?.playerSpriteId, spriteResources, scripts.scripts]);
 
   useEffect(() => {
     let cancelled = false;
     const refreshUsage = async () => {
       try {
         const response = await window.electronAPI.getProjectResourceUsage?.();
-        if (!cancelled && response?.status === 'success' && response.usage) setRomUsage(response.usage);
+        if (!cancelled && response?.status === 'success' && response.usage) {
+          const usage: ResourceUsage = response.usage;
+          setRomUsage(previous => previous.binary === usage.binary && previous.engine === usage.engine &&
+            previous.graphics === usage.graphics && previous.audio === usage.audio && previous.scripts === usage.scripts &&
+            previous.total === usage.total && previous.source === usage.source ? previous : usage);
+        }
       } catch (error) {
         console.warn('Unable to calculate project ROM usage:', error);
       }
@@ -506,7 +480,7 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
     // current React resource collection (notably music and sound assets).
     const interval = window.setInterval(refreshUsage, 2_000);
     return () => { cancelled = true; window.clearTimeout(timer); window.clearInterval(interval); };
-  }, [backgrounds, scenes, scripts, spriteResources, updatedImages]);
+  }, [backgrounds, scenes, scripts, spriteResources, settingUtils.images, settingUtils.imagesHD]);
 
   // Tile editing belongs to the selected scene only. This also covers every
   // deselect route (clicking the empty world, deleting a scene, etc.).
@@ -545,26 +519,29 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
     const withDraggingOffset = (scene: ISceneSettings) => isMovingInPreview(scene.id) && liveOffset
       ? { ...scene, x: scene.x + liveOffset.x, y: scene.y + liveOffset.y }
       : scene;
-    const marker = getChangeSceneMarkerPosition(withDraggingOffset(targetScene), preview, spriteResources.find(item => item.id === settings?.playerSpriteId));
+    const marker = getChangeSceneMarkerPosition(withDraggingOffset(targetScene), preview, spriteResources.find(item => item.id === initialPlayerSpriteId(targetScene, settings)));
     return [...traces, {
       id: preview.id,
       path: getChangeSceneTracePath(withDraggingOffset(selectedScene), withDraggingOffset(targetScene), preview, marker),
     }];
   }, []);
 
+  const selectedSceneRef = useRef(selectedScene);
+  selectedSceneRef.current = selectedScene;
   const handleMoveChangeScenePreview = useCallback((eventId: string, targetSceneId: string, x: number, y: number) => {
-    if(!selectedScene) return;
+    const currentSelectedScene = selectedSceneRef.current;
+    if(!currentSelectedScene) return;
     setScenes(previous => {
-      const sourceScene = previous.find(scene => scene.id === selectedScene.id);
+      const sourceScene = previous.find(scene => scene.id === currentSelectedScene.id);
       if(!sourceScene) return previous;
 
       const updatedSourceScene = moveChangeScenePreview(sourceScene, eventId, targetSceneId, x, y);
       // The properties panel keeps its own selected object. Keep it in sync
       // with the scene state so X/Y and target refresh while dragging.
-      setElementSelected((current: ISceneSettings | null) => current?.id === selectedScene.id ? updatedSourceScene : current);
-      return previous.map(scene => scene.id === selectedScene.id ? updatedSourceScene : scene);
+      setElementSelected((current: ISceneSettings | null) => current?.id === currentSelectedScene.id ? updatedSourceScene : current);
+      return previous.map(scene => scene.id === currentSelectedScene.id ? updatedSourceScene : scene);
     });
-  }, [selectedScene?.id, setScenes, setElementSelected]);
+  }, [setScenes, setElementSelected]);
 
   const wrapperRef = useRef<ReactZoomPanPinchRef | null>(null);
   const sceneDragScaleRef = useRef<number | null>(null);
@@ -613,7 +590,8 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
       tileEditLayerId: 4,
     }));
   };
-  const beginSceneCreation = () => {
+  const beginSceneCreation = (placement: typeof pendingScenePlacement = null) => {
+    setPendingScenePlacement(placement);
     setElementSelected(null);
     // Creating scenes is a world-level tool. It must leave tile editing, but
     // it must not clear the Add Scene tool that the next world click needs.
@@ -633,8 +611,7 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
     const prepareScenePlacement = (event: Event) => {
       const placement = (event as CustomEvent<{ id: string; mode: 'copy' | 'cut' }>).detail;
       if (!placement?.id) return;
-      setPendingScenePlacement(placement);
-      beginSceneCreation();
+      beginSceneCreation(placement);
     };
     const updateClipboard = (event: Event) => setClipboardSceneId((event as CustomEvent<{ id: string } | null>).detail?.id ?? null);
     window.addEventListener('gba-studio:start-scene-placement', prepareScenePlacement);
@@ -666,57 +643,58 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
   const actions: IActions[] = [
     {
       key: 'select',
-      icon: <AimOutlined />,
-      tooltip: 'Select (v)',
+      icon: <MousePointer2 size="1em" aria-hidden />,
+      tooltip: t("world.tools.selectV"),
       active: settingUtils.activeButton == 'select',
     },
     {
       key: 'add',
       type: SubMenuType.DROPDOWN,
-      icon: <AppstoreAddOutlined />,
+      icon: <Plus size="1em" aria-hidden />,
+      tooltip: t('world.tools.multiAdd'),
       active: settingUtils.activeButton == 'add',
       subMenu: {
         items: [
           ...(selectedScene ? [
-            { key: 'Actor', icon: <AuditOutlined />, tooltip: 'Add Actor(a)', active: settingUtils.activeSubButton == 'Actor', onClick: () => enterObjectPlacementMode('Actor') },
-            { key: 'Trigger', icon: <PlusSquareFilled />, tooltip: 'Add Trigger(t)', active: settingUtils.activeSubButton == 'Trigger', onClick: () => enterObjectPlacementMode('Trigger') },
+            { key: 'Actor', label: t('world.tools.actor'), icon: <UserRound size="1em" aria-hidden />, tooltip: t("world.tools.addActorA"), active: settingUtils.activeSubButton == 'Actor', onClick: () => enterObjectPlacementMode('Actor') },
+            { key: 'Trigger', label: t('world.tools.trigger'), icon: <Zap size="1em" aria-hidden />, tooltip: t("world.tools.addTriggerT"), active: settingUtils.activeSubButton == 'Trigger', onClick: () => enterObjectPlacementMode('Trigger') },
           ] : []),
-          { key: 'Scene', icon: <PictureFilled />, tooltip: 'Add Scene(s)', active: settingUtils.activeSubButton == 'Scene', onClick: beginSceneCreation},
+          { key: 'Scene', label: t('world.tools.scene'), icon: <ImageIcon size="1em" aria-hidden />, tooltip: t("world.tools.addSceneS"), active: settingUtils.activeSubButton == 'Scene', onClick: () => beginSceneCreation() },
         ],
       },
     },
     ...(tileEditSceneId ? [{
       key: 'erase',
-      icon: <ClearOutlined />,
-      tooltip: 'Eraser (e)',
+      icon: <Eraser size="1em" aria-hidden />,
+      tooltip: t("world.tools.eraserE"),
       active: settingUtils.activeButton == 'erase',
       // onClick: () => setPaintMode('erase')
       subMenu: {
         type: SubMenuType.POPOVER,
         items: [
-          { key: '8px', icon: <ExpandOutlined />, iconSize: 16, tooltip: 'Pincel 8 px', active: settingUtils.activeSubButton == '8px', onClick: () => <></> },
-          { key: '16px', icon: <ExpandOutlined />, iconSize: 24, tooltip: 'Pincel 16 px', active: settingUtils.activeSubButton == '16px', onClick: () => undefined },
-          { key: 'subAction1', icon: <ExperimentOutlined />,  tooltip: 'New Command (em breve)', disabled: true, separator: true, active: settingUtils.activeSubButton == 'subAction1', onClick: () => <></>},
-          { key: 'subAction2', icon: <CloseSquareOutlined />, tooltip: 'New Command (em breve)', disabled: true, active: settingUtils.activeSubButton == 'subAction2', onClick: () => <></>},
+          { key: '8px', icon: <Scan size="1em" aria-hidden />, iconSize: 16, tooltip: t("world.tools.8PxBrush"), active: settingUtils.activeSubButton == '8px', onClick: () => <></> },
+          { key: '16px', icon: <Scan size="1em" aria-hidden />, iconSize: 24, tooltip: t("world.tools.16PxBrush"), active: settingUtils.activeSubButton == '16px', onClick: () => undefined },
+          { key: 'subAction1', icon: <FlaskConical size="1em" aria-hidden />,  tooltip: t("world.tools.newCommandComingSoon"), disabled: true, separator: true, active: settingUtils.activeSubButton == 'subAction1', onClick: () => <></>},
+          { key: 'subAction2', icon: <SquareX size="1em" aria-hidden />, tooltip: t("world.tools.newCommandComingSoon"), disabled: true, active: settingUtils.activeSubButton == 'subAction2', onClick: () => <></>},
         ],
       }
     }] : []),
     ...(tileEditSceneId && Number(settingUtils.tileEditLayerId) === 4 ? [{
       key: 'collision',
-      icon: <InsertRowAboveOutlined />,
-      tooltip: 'Collisions (c)',
+      icon: <BrickWall size="1em" aria-hidden />,
+      tooltip: t("world.tools.collisionsC"),
       active: settingUtils.activeButton == 'collision',
       onClick: () => setSettingUtils(previous => ({ ...previous, activeButton: 'collision', activeSubButton: previous.activeSubButton || 'subAction1' })),
       subMenu: {
         type: SubMenuType.POPOVER,
         items: [
-          { key: 'subAction1', icon: <ExpandOutlined />, iconSize: 16, tooltip: 'Pincel 8 px', active: settingUtils.collisionBrushSize !== 'bucket', onClick: () => setSettingUtils(previous => ({ ...previous, collisionBrushSize: '8px' })) },
-          { key: 'bucket', icon: <BgColorsOutlined />, tooltip: 'Balde de tinta', separator: true, active: settingUtils.collisionBrushSize === 'bucket', onClick: () => setSettingUtils(previous => ({ ...previous, collisionBrushSize: 'bucket' })) },
-          { key: 'collision-solid-8', icon: <BlockOutlined />, iconSize: 16, tooltip: 'Sólido (padrão)', active: (settingUtils.collisionSide ?? 'solid') === 'solid', onClick: () => setSettingUtils(previous => ({ ...previous, collisionSide: 'solid' })) },
-          { key: 'collision-top-8', icon: <ArrowUpOutlined />, tooltip: 'Colisão no topo', active: settingUtils.collisionSide === 'top', onClick: () => setSettingUtils(previous => ({ ...previous, collisionSide: 'top' })) },
-          { key: 'collision-down-8', icon: <ArrowDownOutlined />, tooltip: 'Colisão embaixo', active: settingUtils.collisionSide === 'down', onClick: () => setSettingUtils(previous => ({ ...previous, collisionSide: 'down' })) },
-          { key: 'collision-left-8', icon: <ArrowLeftOutlined />, tooltip: 'Colisão à esquerda', active: settingUtils.collisionSide === 'left', onClick: () => setSettingUtils(previous => ({ ...previous, collisionSide: 'left' })) },
-          { key: 'collision-right-8', icon: <ArrowRightOutlined />, tooltip: 'Colisão à direita', active: settingUtils.collisionSide === 'right', onClick: () => setSettingUtils(previous => ({ ...previous, collisionSide: 'right' })) },
+          { key: 'subAction1', icon: <Scan size="1em" aria-hidden />, iconSize: 16, tooltip: t("world.tools.8PxBrush"), active: settingUtils.collisionBrushSize !== 'bucket', onClick: () => setSettingUtils(previous => ({ ...previous, collisionBrushSize: '8px' })) },
+          { key: 'bucket', icon: <PaintBucket size="1em" aria-hidden />, tooltip: t("world.tools.floodFill"), separator: true, active: settingUtils.collisionBrushSize === 'bucket', onClick: () => setSettingUtils(previous => ({ ...previous, collisionBrushSize: 'bucket' })) },
+          { key: 'collision-solid-8', icon: <Layers size="1em" aria-hidden />, iconSize: 16, tooltip: t("world.tools.solidDefault"), active: (settingUtils.collisionSide ?? 'solid') === 'solid', onClick: () => setSettingUtils(previous => ({ ...previous, collisionSide: 'solid' })) },
+          { key: 'collision-top-8', icon: <ArrowUp size="1em" aria-hidden />, tooltip: t("world.tools.topCollision"), active: settingUtils.collisionSide === 'top', onClick: () => setSettingUtils(previous => ({ ...previous, collisionSide: 'top' })) },
+          { key: 'collision-down-8', icon: <ArrowDown size="1em" aria-hidden />, tooltip: t("world.tools.bottomCollision"), active: settingUtils.collisionSide === 'down', onClick: () => setSettingUtils(previous => ({ ...previous, collisionSide: 'down' })) },
+          { key: 'collision-left-8', icon: <ArrowLeft size="1em" aria-hidden />, tooltip: t("world.tools.leftCollision"), active: settingUtils.collisionSide === 'left', onClick: () => setSettingUtils(previous => ({ ...previous, collisionSide: 'left' })) },
+          { key: 'collision-right-8', icon: <ArrowRight size="1em" aria-hidden />, tooltip: t("world.tools.rightCollision"), active: settingUtils.collisionSide === 'right', onClick: () => setSettingUtils(previous => ({ ...previous, collisionSide: 'right' })) },
           ...(['Platformer', 'Platform'].includes(String((scenes.find(scene => scene.id === tileEditSceneId) ?? selectedScene)?.sceneType)) ? [{
             key: 'collision-ladder',
             icon: <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1v14M12 1v14M4 4h8M4 8h8M4 12h8" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>,
@@ -729,49 +707,50 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
     }] : []),
     ...(tileEditSceneId && settingUtils.tileEditLayerId !== 4 ? [{
       key: 'colorize',
-      icon: <FormatPainterFilled />,
-      tooltip: 'Colorize (z)',
+      icon: <PaintRoller size="1em" aria-hidden />,
+      tooltip: t("world.tools.colorizeZ"),
       active: settingUtils.activeButton == 'colorize',
       // onClick: () => setPaintMode('erase')
       subMenu: {
         type: SubMenuType.POPOVER,
         items: [
-          { key: 'subAction1', icon: <FormatPainterOutlined />, iconSize: 16, tooltip: 'Colorize palette', active: settingUtils.activeSubButton == 'subAction1', onClick: () => <></> },
-          { key: 'subAction2', icon: <ClearOutlined />, iconSize: 16, tooltip: 'Erase colorize palette', active: settingUtils.activeSubButton == 'subAction2', onClick: () => <></> },
-          { key: 'subAction3', icon: <BgColorsOutlined />, tooltip: 'Colorize matching tiles', active: settingUtils.activeSubButton == 'subAction3', onClick: () => <></>},
-          { key: 'subAction4', icon: <FormatPainterOutlined />, tooltip: 'Em breve', disabled: true, separator: true, active: settingUtils.activeSubButton == 'subAction4', onClick: () => <></>},
-          { key: 'subAction5', icon: <SelectOutlined />, tooltip: 'Em breve', disabled: true, active: settingUtils.activeSubButton == 'subAction5', onClick: () => <></>},
-          { key: 'subAction6', icon: <PicLeftOutlined />, tooltip: 'Em breve', disabled: true, active: settingUtils.activeSubButton == 'subAction6', onClick: () => <></>},
-          { key: 'subAction7', icon: <BorderInnerOutlined />, tooltip: 'Em breve', disabled: true, active: settingUtils.activeSubButton == 'subAction7', onClick: () => <></>},
+          { key: 'subAction1', icon: <Brush size="1em" aria-hidden />, iconSize: 16, tooltip: t("scene.colorize.palette"), active: settingUtils.activeSubButton == 'subAction1', onClick: () => <></> },
+          { key: 'subAction2', icon: <Eraser size="1em" aria-hidden />, iconSize: 16, tooltip: t("world.tools.eraseColorizePalette"), active: settingUtils.activeSubButton == 'subAction2', onClick: () => <></> },
+          { key: 'subAction3', icon: <PaintBucket size="1em" aria-hidden />, tooltip: t("world.tools.colorizeMatchingTiles"), active: settingUtils.activeSubButton == 'subAction3', onClick: () => <></>},
+          { key: 'subAction4', icon: <Brush size="1em" aria-hidden />, tooltip: t("world.tools.comingSoon"), disabled: true, separator: true, active: settingUtils.activeSubButton == 'subAction4', onClick: () => <></>},
+          { key: 'subAction5', icon: <ScanLine size="1em" aria-hidden />, tooltip: t("world.tools.comingSoon"), disabled: true, active: settingUtils.activeSubButton == 'subAction5', onClick: () => <></>},
+          { key: 'subAction6', icon: <PanelLeft size="1em" aria-hidden />, tooltip: t("world.tools.comingSoon"), disabled: true, active: settingUtils.activeSubButton == 'subAction6', onClick: () => <></>},
+          { key: 'subAction7', icon: <Grid2X2 size="1em" aria-hidden />, tooltip: t("world.tools.comingSoon"), disabled: true, active: settingUtils.activeSubButton == 'subAction7', onClick: () => <></>},
         ],
       }
     }] : []),
     ...(tileEditSceneId && settingUtils.tileEditLayerId !== 4 ? [{
       key: 'tiles',
-      icon: <FormatPainterOutlined />,
-      tooltip: 'Tiles (l)',
+      icon: <Brush size="1em" aria-hidden />,
+      tooltip: t("world.tools.tilesL"),
       active: settingUtils.activeButton == 'tiles',
       subMenu: {
         type: SubMenuType.POPOVER,
         items: [
-          { key: 'pencil', icon: <EditOutlined />, tooltip: 'Tile pencil (p)', active: settingUtils.activeSubButton == 'pencil', onClick: () => undefined },
-          { key: 'square', icon: <BorderInnerOutlined />, tooltip: 'Tile square (q)', active: settingUtils.activeSubButton == 'square', onClick: () => undefined },
-          { key: 'same', icon: <SelectOutlined />, tooltip: 'Paint matching tiles', active: settingUtils.activeSubButton == 'same', separator: true, onClick: () => undefined },
-          { key: 'flip-horizontal', icon: <SwapOutlined />, tooltip: 'Flip tiles horizontally', active: settingUtils.tileFlipHorizontal === true, onClick: () => setSettingUtils(previous => ({ ...previous, tileFlipHorizontal: !previous.tileFlipHorizontal })) },
-          { key: 'flip-vertical', icon: <SwapOutlined style={{ transform: 'rotate(90deg)' }} />, tooltip: 'Flip tiles vertically', active: settingUtils.tileFlipVertical === true, onClick: () => setSettingUtils(previous => ({ ...previous, tileFlipVertical: !previous.tileFlipVertical })) },
+          { key: 'pencil', icon: <Pencil size="1em" aria-hidden />, tooltip: t("world.tools.tilePencilP"), active: settingUtils.activeSubButton == 'pencil', onClick: () => undefined },
+          { key: 'square', icon: <Grid2X2 size="1em" aria-hidden />, tooltip: t("world.tools.tileSquareQ"), active: settingUtils.activeSubButton == 'square', onClick: () => undefined },
+          { key: 'same', icon: <ScanLine size="1em" aria-hidden />, tooltip: t("world.tools.paintMatchingTiles"), active: settingUtils.activeSubButton == 'same', separator: true, onClick: () => undefined },
+          { key: 'flip-horizontal', preserveActiveTool: true, icon: <ArrowLeftRight size="1em" aria-hidden />, tooltip: t("world.tools.flipTilesHorizontally"), active: settingUtils.tileFlipHorizontal === true, onClick: () => setSettingUtils(previous => ({ ...previous, tileFlipHorizontal: !previous.tileFlipHorizontal })) },
+          { key: 'flip-vertical', preserveActiveTool: true, separator: true, icon: <ArrowDownUp size="1em" aria-hidden />, tooltip: t("world.tools.flipTilesVertically"), active: settingUtils.tileFlipVertical === true, onClick: () => setSettingUtils(previous => ({ ...previous, tileFlipVertical: !previous.tileFlipVertical })) },
+          { key: 'layer-ghost', preserveActiveTool: true, icon: <Layers size="1em" aria-hidden />, tooltip: t(settingUtils.showTileLayerGhost !== false ? 'world.hideTileLayerGhost' : 'world.showTileLayerGhost'), active: settingUtils.showTileLayerGhost !== false, onClick: () => setSettingUtils(previous => ({ ...previous, showTileLayerGhost: previous.showTileLayerGhost === false })) },
         ],
       },
     }] : []),
     ...(tileEditSceneId ? [{
       key: 'grid',
-      icon: <BorderInnerOutlined />,
+      icon: <Grid2X2 size="1em" aria-hidden />,
       tooltip: t('world.tileGrid'),
       active: settingUtils.activeButton === 'grid',
       selectOnly: true,
       subMenu: {
         type: SubMenuType.POPOVER,
         items: [
-          { key: 'grid-visible', icon: (userSettings.showTileEditorGrid ?? true) ? <EyeOutlined /> : <EyeInvisibleOutlined />, tooltip: `${t((userSettings.showTileEditorGrid ?? true) ? 'world.hideTileGrid' : 'world.showTileGrid')} (g)`, active: userSettings.showTileEditorGrid ?? true, separator: true, onClick: toggleTileGrid },
+          { key: 'grid-visible', icon: (userSettings.showTileEditorGrid ?? true) ? <Eye size="1em" aria-hidden /> : <EyeOff size="1em" aria-hidden />, tooltip: `${t((userSettings.showTileEditorGrid ?? true) ? 'world.hideTileGrid' : 'world.showTileGrid')} (g)`, active: userSettings.showTileEditorGrid ?? true, separator: true, onClick: toggleTileGrid },
           { key: 'grid-8', icon: <span>8</span>, iconSize: 16, tooltip: t('world.tileGrid8'), active: (userSettings.tileEditorGridSize ?? 8) === 8, onClick: () => setTileGridSize(8) },
           { key: 'grid-16', icon: <span>16</span>, iconSize: 16, tooltip: t('world.tileGrid16'), active: userSettings.tileEditorGridSize === 16, onClick: () => setTileGridSize(16) },
         ],
@@ -779,8 +758,8 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
     }] : []),
     ...(settingUtils.activeSceneObject ? [{
       key: 'deselect-scene-object',
-      icon: <CloseSquareOutlined />,
-      tooltip: `Deselect ${settingUtils.activeSceneObject.type === 'actor' ? 'Actor' : 'Trigger'}`,
+      icon: <SquareX size="1em" aria-hidden />,
+      tooltip: t(settingUtils.activeSceneObject.type === 'actor' ? 'world.tools.deselectActor' : 'world.tools.deselectTrigger'),
       onClick: () => setSettingUtils(previous => ({ ...previous, activeButton: 'select', activeSubButton: '', activeSceneObject: null, activeTriggerId: null })),
     }] : []),
   ];
@@ -816,6 +795,11 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
     const deleteSelection = () => {
       const currentSelection = elementSelectedRef.current;
       const currentUtils = settingUtilsRef.current;
+      if (currentSelection?._resourceType === 'prefab') {
+        setElementSelected(null);
+        setSettingUtils(previous => ({ ...previous, selectedSceneIds: [], activeSceneObject: null, activeTriggerId: null, pendingPrefabPlacement: null }));
+        return;
+      }
       if (currentUtils.activeSceneObject && !isDeleting.current) {
         isDeleting.current = true;
         showConfirmSceneObject(currentUtils.activeSceneObject);
@@ -847,7 +831,7 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
       if (event.defaultPrevented || isModalOpen()) return;
       const target = event.target as HTMLElement | null;
       const activeElement = document.activeElement as HTMLElement | null;
-      const isEditingField = (element: HTMLElement | null) => Boolean(element?.closest('input, textarea, [contenteditable="true"]'));
+      const isEditingField = isTextEditingTarget;
 
       if (isEditingField(target) || isEditingField(activeElement)) return;
 
@@ -865,6 +849,21 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
           activeSceneObject: null,
           activeTriggerId: null,
           ...(ownerScene ? { selectedSceneIds: [ownerScene.id] } : {}),
+        }));
+        return;
+      }
+      if (event.key === 'Escape' && settingUtils.tileEditSceneId && !selectedObject) {
+        if (event.repeat || (event.isComposing && event.key !== 'Dead')) return;
+        event.preventDefault();
+        setSettingUtils(previous => ({
+          ...previous,
+          activeButton: 'select',
+          activeSubButton: '',
+          activeTriggerId: null,
+          pendingPrefabPlacement: null,
+          ...((previous.activeButton === 'select' && !previous.activeSubButton && !previous.pendingPrefabPlacement)
+            ? { tileEditSceneId: null, tileEditLayerId: null }
+            : {}),
         }));
         return;
       }
@@ -907,19 +906,23 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
         return;
       }
 
-      if (settingUtils.tileEditSceneId && ['1', '2', '3', '4', '5'].includes(event.key)) {
-        const editingScene = scenes.find(scene => scene.id === settingUtils.tileEditSceneId);
+      if (settingUtils.tileEditSceneId && !selectedObject && !settingUtils.activeTriggerId && ['1', '2', '3', '4', '5'].includes(event.key)) {
+        const editingScene = settingUtils.tileEditSceneId
+          ? scenes.find(scene => scene.id === settingUtils.tileEditSceneId)
+          : selectedScene;
         const isSingleLayerScene = editingScene?.sceneType === ETypeScene.LOGO || editingScene?.sceneType === ETypeScene.POINTNCLICK;
         const keyIndex = Number(event.key);
         const layerId = isSingleLayerScene
-          ? keyIndex === 2 ? 4 : null
+          ? keyIndex === 3 ? 2 : keyIndex === 2 || keyIndex === 5 ? 4 : null
           : keyIndex === 5 ? 4 : keyIndex - 1;
-        if (layerId !== null) {
+        if (layerId !== null && editingScene) {
           event.preventDefault();
           setSettingUtils(previous => ({
             ...previous,
+            tileEditSceneId: isSingleLayerScene && layerId === 2 ? null : editingScene.id,
             tileEditLayerId: layerId,
-            ...(layerId === 4 && (previous.activeButton === 'tiles' || previous.activeButton === 'colorize')
+            ...(!previous.tileEditSceneId ? { activeButton: 'select', activeSubButton: '' } : {}),
+            ...((layerId === 4 || isSingleLayerScene) && (previous.activeButton === 'tiles' || previous.activeButton === 'colorize')
               ? { activeButton: 'select', activeSubButton: '' }
               : {}),
           }));
@@ -1074,6 +1077,73 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
     setSettingUtils(previous => ({ ...previous, selectedSceneIds: ids, worldSceneSearch: sceneSearchAfterSelection(previous.worldSceneSearch, activeScene) }));
     setElementSelected(activeScene ? { ...activeScene, _recenter: shouldRecenter || undefined } : null);
   }, [elementSelected?.id, scenes, setElementSelected, setSettingUtils, settingUtils.selectedSceneIds, settingUtils.tileEditSceneId]);
+
+  const handleSelectRef = useRef(handleSelect);
+  handleSelectRef.current = handleSelect;
+  const onSelectScene = useCallback((scene: ISceneSettings, event?: React.MouseEvent) => {
+    const utils = settingUtilsRef.current;
+    const isObjectPlacement = utils.activeButton === 'add' && (utils.activeSubButton === 'Actor' || utils.activeSubButton === 'Trigger');
+    if (!utils.tileEditSceneId || utils.tileEditSceneId === scene.id || isObjectPlacement || event?.shiftKey) handleSelectRef.current(scene, event);
+    if (isObjectPlacement) setSettingUtils(previous => ({ ...previous, tileEditSceneId: scene.id, tileEditLayerId: 4 }));
+  }, [setSettingUtils, settingUtilsRef]);
+  const onEditSceneTiles = useCallback((target: ISceneSettings) => {
+    setElementSelected(target);
+    setSettingUtils(previous => ({
+      ...previous,
+      worldSceneSearch: sceneSearchAfterSelection(previous.worldSceneSearch, target),
+      tileEditSceneId: target.id,
+      tileEditLayerId: 4,
+      activeButton: 'select',
+      activeSubButton: '',
+    }));
+  }, [setElementSelected, setSettingUtils]);
+  useEffect(() => {
+    const enterSceneEditingLayer = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || (event.isComposing && event.key !== 'Dead')
+        || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || isModalOpen()
+        || isTextEditingTarget(event.target as HTMLElement | null)
+        || isTextEditingTarget(document.activeElement)
+        || settingUtils.tileEditSceneId || settingUtils.activeSceneObject || settingUtils.activeTriggerId
+        || !selectedScene || !['1', '2', '3', '4', '5'].includes(event.key)) return;
+
+      const keyIndex = Number(event.key);
+      const isSingleLayerScene = selectedScene.sceneType === ETypeScene.LOGO || selectedScene.sceneType === ETypeScene.POINTNCLICK;
+      const layerId = isSingleLayerScene
+        ? keyIndex === 3 ? 2 : keyIndex === 2 || keyIndex === 5 ? 4 : null
+        : keyIndex === 5 ? 4 : keyIndex - 1;
+      if (layerId === null) return;
+
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setSettingUtils(previous => ({
+        ...previous,
+        tileEditSceneId: isSingleLayerScene && layerId === 2 ? null : selectedScene.id,
+        tileEditLayerId: layerId,
+        activeButton: 'select',
+        activeSubButton: '',
+      }));
+    };
+    document.addEventListener('keydown', enterSceneEditingLayer, true);
+    return () => document.removeEventListener('keydown', enterSceneEditingLayer, true);
+  }, [selectedScene, setSettingUtils, settingUtils.activeSceneObject, settingUtils.activeTriggerId, settingUtils.tileEditSceneId]);
+  const onSelectSceneObject = useCallback((sceneId: string, type: 'actor' | 'trigger', id: string) => {
+    const scene = scenesRef.current.find(item => item.id === sceneId);
+    if (!scene) return;
+    setElementSelected(scene);
+    setSettingUtils(previous => ({ ...previous, worldSceneSearch: sceneSearchAfterSelection(previous.worldSceneSearch, scene), tileEditSceneId: sceneId, tileEditLayerId: 4, activeSceneObject: { sceneId, type, id }, activeTriggerId: type === 'trigger' ? id : null }));
+  }, [scenesRef, setElementSelected, setSettingUtils]);
+  const onScenePointerMove = useCallback((target: ISceneSettings, x: number, y: number) => {
+    if (worldPanningRef.current) return;
+    const current = sceneMousePositionRef.current;
+    if (current?.sceneId === target.id && current.x === x && current.y === y) return;
+    const position = { sceneId: target.id, scene: target.name, x, y };
+    sceneMousePositionRef.current = position;
+    setSceneMousePosition(position);
+  }, []);
+  const onScenePointerLeave = useCallback(() => {
+    sceneMousePositionRef.current = null;
+    setSceneMousePosition(null);
+  }, []);
 
   const selectAllScenes = useCallback(() => {
     const activeScenes = scenes.filter(scene => !scene._deleted);
@@ -1260,7 +1330,7 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
               notification.error({
                 message: `Saving image - ${response.message}`,
                 description:
-                  'Something went wrong',
+                  t("world.tools.somethingWentWrong"),
                   // icon: <InfoCircleFilled style={{ color: token.colorError }} />,
                 showProgress: true,
               });
@@ -1580,15 +1650,15 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
   };
 
   const handleMouseClick = (event: any) => {
-    if ((event.target as HTMLElement).closest?.('.game-element')) return;
-    if (mousePos && settingUtils.activeSubButton === "Scene") {
+    if (settingUtils.activeButton === 'add' && settingUtils.activeSubButton === 'Scene') {
       event.stopPropagation();
-      console.log("Scene criada em:", mousePos);
 
       if (pendingScenePlacement) {
         const worldPosition = getWorldPositionFromClient(event.clientX, event.clientY);
         const position = getScenePlacement(worldPosition.x, worldPosition.y);
-        window.dispatchEvent(new CustomEvent('gba-studio:commit-scene-placement', { detail: { ...pendingScenePlacement, ...position } }));
+        const detail = { ...pendingScenePlacement, ...position, committed: false };
+        window.dispatchEvent(new CustomEvent('gba-studio:commit-scene-placement', { detail }));
+        if (!detail.committed) return;
         notification.success({ message: pendingScenePlacement.mode === 'cut' ? 'Scene Restored' : 'Scene Copied', showProgress: true });
         setPendingScenePlacement(null);
         return;
@@ -1602,6 +1672,7 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
         showProgress: true,
       });
     } else {
+      if ((event.target as HTMLElement).closest?.('.game-element')) return;
       handleClickOutside(event);
     }
   };
@@ -1616,141 +1687,6 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
     console.log(`..: Open Project Folder: ${path}`);
     window.electronAPI.send('open-project-folder', path);
   }
-
-  const getImageSize = (src: string): Promise<{width: number, height: number}> => {
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => resolve({ width: img.width, height: img.height });
-      img.onerror = () => reject(new Error(`Falha ao carregar imagem: ${src}`));
-      img.src = src;
-    });
-  };
-
-  // Função - validação e criação de backgrounds
-  const validateAndAddBackgrounds = async (images: string[] | null, localPath: string, hd: boolean) => {
-    if (!images) {
-      console.log('⚠️ Sem imagens para processar HD: ', hd);
-      return [];
-    }
-
-    const pending = images.filter(image => {
-      const name = image.split('.')[0];
-      return !backgrounds.some(bg => bg.name === name && bg.hd === hd);
-    });
-
-    if (pending.length === 0) return [];
-
-    console.log('✨ Criando novos backgrounds:', pending);
-    const newBackgrounds = await Promise.all(
-      pending.map(async image => {
-        const { width, height } = await getImageSize(joinLocalAssetPath(localPath, image));
-        return {
-          _resourceType: 'background' as const,
-          id: uuidv4(),
-          autoColor: false,
-          name: image.split('.')[0],
-          filename: image,
-          imageWidth: width,
-          imageHeight: height,
-          hd,
-          tileColors: '',
-          _saved: false,
-          _deleted: false,
-        };
-      })
-    );
-
-    return newBackgrounds;
-  };
-
-  // UseEffect - Valida, cria backgrounds e exclui algumas imagens
-  useEffect(() => {
-    const updateBackgrounds = async () => {
-      const [newNormal, newHD] = await Promise.all([
-        validateAndAddBackgrounds(settingUtils.images, settingUtils.localImagePath, false),
-        validateAndAddBackgrounds(settingUtils.imagesHD, settingUtils.localImagePathHD, true),
-      ]);
-
-      const allImages = [
-        ...(settingUtils.images ?? []).map(img => ({ name: img.split('.')[0], hd: false })),
-        ...(settingUtils.imagesHD ?? []).map(img => ({ name: img.split('.')[0], hd: true }))
-      ];
-
-      setBackgrounds(prev => {
-        // marca que precisam ser deletados ou retorna vazio se não há imagens
-        const updated = allImages && allImages.length > 0 ? prev.map(bg => {
-          const exists = allImages.some(i =>
-            i.name.trim().toLowerCase() === bg.name.trim().toLowerCase() &&
-            Boolean(i.hd) === Boolean(bg.hd)
-          );
-          return exists ? bg : { ...bg, _deleted: true, _saved: false };
-        }) : [...prev];
-
-        // adiciona novos (se não houver, já retornam [])
-        return [...updated, ...newNormal, ...newHD];
-      });
-    }
-
-    updateBackgrounds();
-    
-  }, [settingUtils.images, settingUtils.imagesHD]);
-
-  // UseEffect - Gerencia fetch inicial
-  useEffect(() => {
-    if (settingUtils.images !== null && settingUtils.imagesHD !== null) return;
-    const fetchBackgrounds = async () => {
-      try {
-        const responseNormal = await window.electronAPI.fetchImages('backgrounds');
-        const responseHD = await window.electronAPI.fetchImages('backgrounds-hd');
-
-        setSettingUtils(prev => {
-          let next = { ...prev };
-          if (responseNormal.status === 'success') {
-            next.images = responseNormal.fileImages;
-            next.localImagePath = responseNormal.localPath;
-          }
-          if (responseHD.status === 'success') {
-            next.imagesHD = responseHD.fileImages;
-            next.localImagePathHD = responseHD.localPath;
-          }
-          return next;
-        });
-      } catch (err) {
-        console.error("❌ Erro ao buscar backgrounds:", err);
-      }
-    };
-
-    fetchBackgrounds();
-  }, [settingUtils.images, settingUtils.imagesHD]);
-
-  // UseEffect - Gerencia pastas que foram feitas fetch para inserir novas imagens de background
-  useEffect(() => {
-    const handlerUpdateBackgrounds = (images: ISettingUtils) => {
-      console.log('🔄 Novos backgrounds chegando:', images);
-      setUpdatedImages(images);
-    };
-
-    const listener = window.electronAPI.onUpdateImages(handlerUpdateBackgrounds);
-    return () => window.electronAPI.removeListener('update-images', listener);
-  }, []);
-
-  useEffect(() => {
-    if (!updatedImages) return;
-
-    setSettingUtils(prev => {
-      let next = { ...prev };
-      if (updatedImages.localPath.endsWith('backgrounds-hd')) {
-        next.imagesHD = updatedImages.images ?? prev.imagesHD;
-        next.localImagePathHD = updatedImages.localPath || prev.localImagePathHD;
-        console.log('📥 images HD setada:', next.imagesHD);
-      } else if (updatedImages.localPath.endsWith('backgrounds')) {
-        next.images = updatedImages.images ?? prev.images;
-        next.localImagePath = updatedImages.localPath || prev.localImagePath;
-        console.log('📥 images setada:', next.images);
-      }
-      return next;
-    });
-  }, [updatedImages]);
 
   // function getImageInfo(imagePath:) {
   //   return new Promise((resolve, reject) => {
@@ -1795,48 +1731,17 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
                       cameraPreviews={scene.id === selectedScene?.id ? selectedCameraPreviews : []}
                       actorPositionPreview={scene.id === selectedScene?.id && scene.id === actorPositionPreview?.sceneId ? actorPositionPreview : null}
                       onMoveChangeScenePreview={handleMoveChangeScenePreview}
-                      onSelect={(_, event) => {
-                        const isObjectPlacement = settingUtils.activeButton === 'add' && (settingUtils.activeSubButton === 'Actor' || settingUtils.activeSubButton === 'Trigger');
-                        // Placement tools always take ownership of the scene
-                        // clicked, even when another scene was being edited.
-                        if (!tileEditSceneId || tileEditSceneId === scene.id || isObjectPlacement || event?.shiftKey) handleSelect(scene, event);
-                        if (isObjectPlacement) {
-                          setSettingUtils(previous => ({ ...previous, tileEditSceneId: scene.id, tileEditLayerId: 4 }));
-                        }
-                      }}
-                      onEditTiles={(target) => {
-                        setElementSelected(target);
-                        setSettingUtils(previous => ({
-                          ...previous,
-                          worldSceneSearch: sceneSearchAfterSelection(previous.worldSceneSearch, target),
-                          tileEditSceneId: target.id,
-                          tileEditLayerId: 4,
-                          activeButton: 'select',
-                          activeSubButton: '',
-                        }));
-                      }}
+                      onSelect={onSelectScene}
+                      onEditTiles={onEditSceneTiles}
                       selectedObject={settingUtils.activeSceneObject?.sceneId === scene.id ? settingUtils.activeSceneObject : null}
-                      onSelectObject={(type, id) => {
-                        setElementSelected(scene);
-                        setSettingUtils(previous => ({ ...previous, worldSceneSearch: sceneSearchAfterSelection(previous.worldSceneSearch, scene), tileEditSceneId: scene.id, tileEditLayerId: 4, activeSceneObject: { sceneId: scene.id, type, id }, activeTriggerId: type === 'trigger' ? id : null }));
-                      }}
-                      onSceneMouseMove={(target, x, y) => {
-                        if (worldPanningRef.current) return;
-                        const current = sceneMousePositionRef.current;
-                        if (current?.sceneId === target.id && current.x === x && current.y === y) return;
-                        const position = { sceneId: target.id, scene: target.name, x, y };
-                        sceneMousePositionRef.current = position;
-                        setSceneMousePosition(position);
-                      }}
-                      onSceneMouseLeave={() => {
-                        sceneMousePositionRef.current = null;
-                        setSceneMousePosition(null);
-                      }}
+                      onSelectObject={onSelectSceneObject}
+                      onSceneMouseMove={onScenePointerMove}
+                      onSceneMouseLeave={onScenePointerLeave}
                       isDimmed={Boolean(tileEditSceneId && tileEditSceneId !== scene.id)}
                       // onElementHovered={(isHovered: boolean) => handleElementHovered(isHovered)}
                     />
                   : null
-                )), [scenes, sceneObjectSnapSize, settingUtils.worldSceneSearch, clipboardSceneId, selectedSceneIds, elementSelected?.id, selectedScenePreviews, changeScenePreviewLayer, draggingSceneOffset, movingSceneIds, selectedScene?.id, selectedCameraPreviews, actorPositionPreview, handleMoveChangeScenePreview, settingUtils.activeButton, settingUtils.activeSubButton, tileEditSceneId, handleSelect, setSettingUtils, setElementSelected, settingUtils.activeSceneObject]);
+                )), [scenes, sceneObjectSnapSize, settingUtils.worldSceneSearch, clipboardSceneId, selectedSceneIds, elementSelected?.id, selectedScenePreviews, changeScenePreviewLayer, draggingSceneOffset, movingSceneIds, selectedScene?.id, selectedCameraPreviews, actorPositionPreview, handleMoveChangeScenePreview, settingUtils.activeButton, settingUtils.activeSubButton, tileEditSceneId, onSelectScene, onEditSceneTiles, setSettingUtils, onSelectSceneObject, onScenePointerMove, onScenePointerLeave, settingUtils.activeSceneObject]);
 
   if (loading) {
     return (
@@ -1857,19 +1762,19 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
       onDragEnd={handleDragEnd}
       onDragCancel={() => { setDraggingSceneOffset(null); sceneDragScaleRef.current = null; setIsMovedBackground(false); restoreInspectorHover(); }}
     >
-      <div ref={worldOverlayPosition.overlayRef} data-testid="game-world-overlays" style={{ visibility: worldOverlayPosition.measured ? 'visible' : 'hidden' }}>
+      <div ref={worldOverlayPosition.overlayRef} data-testid="game-world-overlays" dir={direction} style={{ visibility: worldOverlayPosition.measured ? 'visible' : 'hidden' }}>
       <div style={{ display: worldOverlayPosition.measured && worldOverlayPosition.width < 180 ? 'none' : undefined }}>
           <FloatButttons 
             actions={actions} 
             onResetPanelSize={resetPanelSize} 
             onShowFloatButton={setShowFloatButton} 
             showFloatButton={showFloatButton}
-            floatingPosition={{ left: worldOverlayPosition.left, top: worldOverlayPosition.top }}
+            floatingPosition={{ left: worldOverlayPosition.left, right: worldOverlayPosition.right, top: worldOverlayPosition.top }}
           />
       </div>
-        <FloatButton.Group shape="square" style={{ position: 'fixed', left: `var(--gba-world-left, ${worldOverlayPosition.left}px)`, right: 'auto', bottom: `var(--gba-world-bottom, ${worldOverlayPosition.bottom}px)`, zIndex: 100, pointerEvents: 'none', width: 'max-content', minWidth: 0, maxWidth: 'var(--gba-hud-info-width, 0px)', height: 'auto', minHeight: 16, maxHeight: 'none', padding: 0, overflow: 'visible', display: 'var(--gba-hud-info-display, none)' }}>
-          <Content data-testid="scene-tile-position" style={{ width: '100%', minWidth: 0, maxWidth: 'var(--gba-hud-info-width, 0px)', overflow: 'hidden', textOverflow: 'ellipsis', height: 'auto', minHeight: 16, padding: '0 7px', boxSizing: 'border-box', display: 'block', borderRadius: token.borderRadius, background: token.colorBgElevated, color: token.colorTextSecondary, boxShadow: token.boxShadowSecondary, fontSize: 11, lineHeight: '16px', whiteSpace: 'nowrap' }}>
-            {`${sceneMousePosition ? `${sceneMousePosition.scene} · Tile X: ${Math.floor(sceneMousePosition.x / (userSettings.tileEditorGridSize ?? 8))}, Y: ${Math.floor(sceneMousePosition.y / (userSettings.tileEditorGridSize ?? 8))}` : worldCursorPosition ? `World X: ${worldCursorPosition.x}, Y: ${worldCursorPosition.y}` : 'Game World'} · ${Math.round(gridTransform.scale * 100)}% · ${sceneMousePosition ? `Snap ${sceneObjectSnapSize}×${sceneObjectSnapSize}` : sceneMovementMode === 'grid' ? 'Snap 16×16' : 'Snap Free'}`}
+        <FloatButton.Group shape="square" style={{ position: 'fixed', insetInlineStart: isRtl ? `var(--gba-world-right, ${worldOverlayPosition.right}px)` : `var(--gba-world-left, ${worldOverlayPosition.left}px)`, insetInlineEnd: 'auto', bottom: `var(--gba-world-bottom, ${worldOverlayPosition.bottom}px)`, zIndex: 100, pointerEvents: 'none', width: 'max-content', minWidth: 0, maxWidth: 'var(--gba-hud-info-width, 0px)', height: 'auto', minHeight: 16, maxHeight: 'none', padding: 0, overflow: 'visible', display: 'var(--gba-hud-info-display, none)' }}>
+          <Content dir={direction} data-testid="scene-tile-position" style={{ width: '100%', minWidth: 0, maxWidth: 'var(--gba-hud-info-width, 0px)', overflow: 'hidden', textOverflow: 'ellipsis', height: 'auto', minHeight: 16, padding: '0 7px', boxSizing: 'border-box', display: 'block', borderRadius: token.borderRadius, background: token.colorBgElevated, color: token.colorTextSecondary, boxShadow: token.boxShadowSecondary, fontSize: 11, lineHeight: '16px', whiteSpace: 'nowrap' }}>
+            {[sceneMousePosition ? t('world.hud.scenePosition', { scene: sceneMousePosition.scene, x: Math.floor(sceneMousePosition.x / (userSettings.tileEditorGridSize ?? 8)), y: Math.floor(sceneMousePosition.y / (userSettings.tileEditorGridSize ?? 8)) }) : worldCursorPosition ? t('world.hud.worldPosition', { x: worldCursorPosition.x, y: worldCursorPosition.y }) : t('world.hud.world'), `${Math.round(gridTransform.scale * 100)}%`, sceneMousePosition ? t('world.hud.snap', { size: sceneObjectSnapSize }) : t(sceneMovementMode === 'grid' ? 'world.hud.snapGrid' : 'world.hud.snapFree')].join(' \u00b7 ')}
           </Content>
         </FloatButton.Group>
       <div
@@ -1878,7 +1783,7 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
         aria-label={t('world.minimap')}
         style={{
           position: 'fixed',
-          right: `var(--gba-world-right, ${worldOverlayPosition.right}px)`,
+          insetInlineEnd: isRtl ? `var(--gba-world-left, ${worldOverlayPosition.left}px)` : `var(--gba-world-right, ${worldOverlayPosition.right}px)`,
           bottom: `calc(var(--gba-world-bottom, ${worldOverlayPosition.bottom}px) + var(--gba-hud-minimap-bottom, 0px))`,
           zIndex: 101,
           display: 'var(--gba-hud-minimap-display, none)',
@@ -1902,7 +1807,7 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
         </Button>
         <svg
           ref={miniMapRef}
-          data-testid="game-world-minimap"
+          direction="ltr" data-testid="game-world-minimap"
           role="group"
           tabIndex={0}
           aria-label={t('world.minimapDescription')}
@@ -1975,31 +1880,42 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
       </div>
       <div data-testid="resource-usage-bars" style={{
         position: 'fixed',
-        right: `var(--gba-world-right, ${worldOverlayPosition.right}px)`,
+        insetInlineEnd: isRtl ? `var(--gba-world-left, ${worldOverlayPosition.left}px)` : `var(--gba-world-right, ${worldOverlayPosition.right}px)`,
         bottom: `var(--gba-world-bottom, ${worldOverlayPosition.bottom}px)`,
         zIndex: 100,
         display: 'var(--gba-hud-usage-display, none)',
-        flexDirection: worldOverlayPosition.width < 390 ? 'column-reverse' : 'row',
+        flexDirection: worldOverlayPosition.width < 410 ? 'column-reverse' : 'row',
         alignItems: 'flex-end',
         gap: 10,
         pointerEvents: 'none',
       }}>
-        <Tooltip title={`ROM estimada: ${formatBytes(romUsage.total)} de 32 MB (${romUsage.source === 'build' ? 'recursos do build' : 'estimativa pelos assets'}). Engine: ${formatBytes(romUsage.engine)}, gráficos: ${formatBytes(romUsage.graphics)}, áudio: ${formatBytes(romUsage.audio)}, scripts: ${formatBytes(romUsage.scripts)}.${romUsage.binary ? ` ROM confirmada no último Build: ${formatBytes(romUsage.binary)}.` : ' Execute Build para confirmar com o .gba.'}`}>
-          <div style={{ order: 2, width: Math.max(110, Math.min(168, worldOverlayPosition.width - 92)), boxSizing: 'border-box', padding: '4px 8px', borderRadius: token.borderRadius, background: token.colorBgElevated, boxShadow: token.boxShadowSecondary }}>
-            <div style={{ fontSize: 11, color: token.colorTextSecondary, marginBottom: 2 }}>ROM estimada</div>
+        <Tooltip title={t('world.romEstimate.help', {
+          size: formatBytes(romUsage.total), limit: '32 MB',
+          source: t(romUsage.source === 'build' ? 'world.romEstimate.sourceBuild' : 'world.romEstimate.sourceAssets'),
+          engine: formatBytes(romUsage.engine), graphics: formatBytes(romUsage.graphics), audio: formatBytes(romUsage.audio), scripts: formatBytes(romUsage.scripts),
+          confirmation: romUsage.binary ? t('world.romEstimate.confirmed', { size: formatBytes(romUsage.binary) }) : t('world.executeBuild'),
+        })}>
+          <div data-testid="rom-usage" style={{ pointerEvents: 'auto', order: 2, width: 'var(--gba-hud-minimap-width, 192px)', boxSizing: 'border-box', padding: '4px 8px', borderRadius: token.borderRadius, background: token.colorBgElevated, boxShadow: token.boxShadowSecondary }}>
+            <div style={{ fontSize: 11, color: token.colorTextSecondary, marginBottom: 2 }}>{t('world.romEstimate')}</div>
             <Progress percent={Math.min(100, Number((romUsage.total / ROM_LIMIT_BYTES * 100).toFixed(1)))} size="small" status={romUsage.total > ROM_LIMIT_BYTES ? 'exception' : 'normal'} format={percent => `${percent}%`} />
           </div>
         </Tooltip>
-        {selectedScene && <Tooltip title={`Estimativa de VRAM da cena, incluindo fundos, mapas, player e sprites dos actors: ${formatBytes(selectedSceneVram)} de 96 KB.`}>
-          <div data-testid="scene-vram-usage" style={{ order: 1, width: Math.max(110, Math.min(168, worldOverlayPosition.width - 92)), boxSizing: 'border-box', padding: '4px 8px', borderRadius: token.borderRadius, background: token.colorBgElevated, boxShadow: token.boxShadowSecondary }}>
-            <div style={{ fontSize: 11, color: token.colorTextSecondary, marginBottom: 2 }}>VRAM cena</div>
-            <Progress percent={Math.min(100, Number((selectedSceneVram / VRAM_LIMIT_BYTES * 100).toFixed(1)))} size="small" status={selectedSceneVram > VRAM_LIMIT_BYTES ? 'exception' : 'normal'} format={percent => `${percent}%`} />
+        {selectedScene && <Tooltip title={t('world.sceneVram.help')}>
+          <div data-testid="scene-vram-usage" style={{ order: 1, width: Math.max(130, Math.min(180, worldOverlayPosition.width - 92)), boxSizing: 'border-box', padding: '4px 8px', borderRadius: token.borderRadius, background: token.colorBgElevated, boxShadow: token.boxShadowSecondary, pointerEvents: 'auto' }}>
+            <div style={{ fontSize: 11, color: token.colorTextSecondary, marginBottom: 2 }}>{t('world.sceneVram')}</div>
+            {([
+              ['bg', selectedSceneVram.backgroundBytes, selectedSceneVram.backgroundLimit],
+              ['obj', selectedSceneVram.spriteBytes, selectedSceneVram.spriteLimit],
+            ] as const).map(([pool, used, limit]) => <div key={pool} data-testid={`scene-${pool}-vram-usage`}>
+              <div style={{ fontSize: 11 }}>{t(`world.sceneVram.${pool}`, { used: (used / 1024).toFixed(1), limit: limit / 1024 })}</div>
+              <Progress percent={Math.min(100, Number((used / limit * 100).toFixed(1)))} size="small" showInfo={false} status={used > limit ? 'exception' : 'normal'} />
+            </div>)}
           </div>
         </Tooltip>}
       </div>
 
       </div>
-      <div data-testid="game-world-viewport" data-world-x={gridTransform.x} data-world-y={gridTransform.y} data-world-scale={gridTransform.scale} data-scene-movement-mode={sceneMovementMode} data-pan-inertia={panInertia} ref={worldViewportRef} onWheelCapture={handleWorldWheelCapture} onMouseMove={handleMouseMove} onMouseLeave={handleMouseLeave} onClick={handleMouseClick} onDragOver={event => event.preventDefault()} onDrop={handleDropOrCreate} style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}>
+      <div dir="ltr" data-testid="game-world-viewport" data-world-x={gridTransform.x} data-world-y={gridTransform.y} data-world-scale={gridTransform.scale} data-scene-movement-mode={sceneMovementMode} data-pan-inertia={panInertia} ref={worldViewportRef} onWheelCapture={handleWorldWheelCapture} onMouseMove={handleMouseMove} onMouseLeave={handleMouseLeave} onClick={handleMouseClick} onDragOver={event => event.preventDefault()} onDrop={handleDropOrCreate} style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}>
       {(() => {
         const scale = gridTransform.scale;
         const minorPitch = 16 * scale;
@@ -2044,12 +1960,14 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
           allowMiddleClickPan: true,
           allowRightClickPan: false,
         }}
-        onPanningStart={() => {
+        onPanningStart={e => {
           worldPanningRef.current = true;
+          if (e.instance.contentComponent) e.instance.contentComponent.style.cursor = 'grabbing';
           window.dispatchEvent(new CustomEvent('gba-studio:world-pan', { detail: { paused: true } }));
         }}
         onPanningStop={e => {
           worldPanningRef.current = false;
+          if (e.instance.contentComponent) e.instance.contentComponent.style.cursor = '';
           window.dispatchEvent(new CustomEvent('gba-studio:world-pan', { detail: { paused: false } }));
           handleChangeTransform({ x: e.state.positionX, y: e.state.positionY, zoom: e.state.scale });
         }}
@@ -2058,24 +1976,15 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
         <TransformComponent wrapperStyle={{ width: "100%", height: "100%", overflow: "hidden" }} 
           contentStyle={{
             position: "relative",
+            // Prepare the compositor layer before the first middle-button drag.
+            willChange: 'transform',
             width: worldSize.width + 100, 
             height: worldSize.height + 50,
             background: 'transparent',
           }}>
           <Content>
             {/* Content */}
-            <Content 
-              onMouseDown={(e) => {
-                if (e.button === 1) {
-                  e.currentTarget.style.cursor = "grabbing";
-                }
-              }}
-              onMouseUp={(e) => {
-                if (e.button === 1) {
-                  e.currentTarget.style.cursor = "default";
-                }
-              }}
-            >
+            <Content>
               
               {/* Retângulo que segue o mouse */}
               {mousePos && settingUtils.activeSubButton === "Scene" && (

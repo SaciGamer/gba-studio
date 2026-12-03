@@ -69,6 +69,23 @@ for(const instrument of [2,10])for(const effect of [3,5]){
  assert.deepEqual(sample.samples,before,'preview does not change imported PCM');
  player.stop();
 }
+const glissandoRows=Array.from({length:16},()=>[]);
+glissandoRows[0][0]={note:49,instrument:1,volume:0,effect:0,parameter:0};
+glissandoRows[1][0]={note:0,instrument:0,volume:0,effect:0x0e,parameter:0x31};
+glissandoRows[2][0]={note:61,instrument:0,volume:0,effect:3,parameter:0x20};
+for(let row=3;row<=9;row++)glissandoRows[row][0]={note:0,instrument:0,volume:0,effect:3,parameter:0};
+const glissandoPlayer=new TrackerPreviewPlayer();
+await glissandoPlayer.play(glissandoRows,1,6,125,[],samples,'XM');
+const glissandoContext=Context.latest;
+const glissandoVoice=glissandoContext.sources[0];
+assert.equal(glissandoContext.sources.length,1,'XM E31 glissando must keep the existing sample voice');
+const glissandoRates=glissandoVoice.playbackRate.scheduledValues;
+const glissandoSemitones=glissandoRates.slice(1).map(rate=>12*Math.log2(rate/glissandoRates[1]));
+assert.ok(glissandoSemitones.length>5,'XM E31 schedules multiple pitch steps');
+assert.ok(glissandoSemitones.every(value=>Math.abs(value-Math.round(value))<0.03),
+ 'XM E31 glissando quantizes every scheduled Maxmod pitch step to an integer semitone');
+assert.ok(new Set(glissandoSemitones.map(Math.round)).size>1,'XM E31 glissando moves through quantized pitch steps');
+glissandoPlayer.stop();
 // Exercise both possible pattern-number conventions around the reported edge:
 // actual patterns 2/3/4, with the song's instrument/effect memory intact.
 Context.prototype.resume=async function(){this.state='running';this.currentTime=10000;};

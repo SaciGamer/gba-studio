@@ -14,7 +14,7 @@ namespace common
 {
 
 constexpr bn::utf8_character variable_8x16_sprite_font_utf8_characters[] = {
-    "Á", "É", "Í", "Ó", "Ú", "Ü", "Ñ", "á", "é", "í", "ó", "ú", "ü", "ñ", "¡", "¿"
+    "Á", "É", "Í", "Ó", "Ú", "Ü", "Ñ", "á", "é", "í", "ó", "ú", "ü", "ñ", "¡", "¿", "Ç", "ç", "Ã", "ã", "Â", "â", "Ê", "ê", "Ô", "ô"
 };
 
 constexpr int8_t variable_8x16_sprite_font_character_widths[] = {
@@ -129,6 +129,16 @@ constexpr int8_t variable_8x16_sprite_font_character_widths[] = {
     7,  // ñ
     3,  // ¡
     7,  // ¿
+    7,  // Ç
+    7,  // ç
+    7,  // Ã
+    7,  // ã
+    7,  // Â
+    7,  // â
+    7,  // Ê
+    7,  // ê
+    7,  // Ô
+    7,  // ô
 };
 
 constexpr bn::span<const bn::utf8_character> variable_8x16_sprite_font_utf8_characters_span(

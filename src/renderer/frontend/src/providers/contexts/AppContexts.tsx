@@ -1,5 +1,5 @@
 import { useContext } from "react";
-import { BackgroundContext, ElementContext, PalettesContext, PrefabsContext, ProjectContext, SceneContext, ScriptsContext, SettingsContext, SettingsUtilsContext, SpriteContext, UserSettingsContext, VariablesContext } from "../Providers";
+import { BackgroundContext, ElementContext, ElementSetterContext, GameElementSettingsUtilsContext, PalettesContext, PrefabsContext, ProjectContext, SceneContext, SceneSetterContext, ScriptsContext, SettingsContext, SettingsSetterContext, SettingsUtilsContext, SettingsUtilsSetterContext, SpriteContext, UserSettingsContext, VariablesContext } from "../Providers";
 
 const useSettingsUtilsContext = () =>  {
     const context = useContext(SettingsUtilsContext);
@@ -148,6 +148,41 @@ export const useAppContexts = () => {
     elementSelectedRef: elementCtx.elementSelectedRef,
     ignoredFieldsElement: elementCtx.ignoredFields,
 
+  };
+};
+
+/** Context subscriptions needed by a scene canvas. Excludes scene selection and scene data setters. */
+export const useGameElementContexts = () => {
+  const settingsCtx = useSettingsContext();
+  const userSettingsCtx = useUserSettingsContext();
+  const backgroundCtx = useBackgroundContext();
+  const variablesCtx = useVariablesContext();
+  const spriteCtx = useSpriteContext();
+  const scriptsCtx = useScriptsContext();
+  const palettesCtx = usePalettesContext();
+  const prefabsCtx = usePrefabsContext();
+  const settingUtils = useContext(GameElementSettingsUtilsContext);
+  const setSettingUtils = useContext(SettingsUtilsSetterContext);
+  const setSettings = useContext(SettingsSetterContext);
+  const setScenes = useContext(SceneSetterContext);
+  const setElementSelected = useContext(ElementSetterContext);
+  if (!settingUtils || !setSettingUtils || !setSettings || !setScenes || !setElementSelected) {
+    throw new Error('useGameElementContexts must be used within the project providers');
+  }
+  return {
+    backgrounds: backgroundCtx.backgrounds,
+    settingUtils,
+    setSettingUtils,
+    settings: settingsCtx.settings,
+    setSettings,
+    setScenes,
+    setElementSelected,
+    userSettings: userSettingsCtx.userSettings,
+    palettes: palettesCtx.palettes,
+    spriteResources: spriteCtx.spriteResources,
+    variables: variablesCtx.variables,
+    prefabs: prefabsCtx.prefabs,
+    scripts: scriptsCtx.scripts,
   };
 };
 

@@ -1,4 +1,11 @@
+import { BuildWorkspace } from './services/BuildWorkspace';
+import { BuildCancellation, BuildCancelledError } from './services/BuildCancellation';
+import { readProjectIdentity } from './services/projectIdentity';
 import { SFX_LIMITS, LEGACY_SFX_MAX_FREQUENCY, generateSfx, isSfxWaveform, isSfxHarmonics } from '../shared/events/sfxGenerator';
+import { deleteImageAsset, ensureImageAssetCatalog, readImageAssetCatalog, renameImageAssetIdentity, updateImageAssetRecord, updateRenamedImageReferences } from './services/imageAssetCatalog';
+import { IMAGE_PALETTE_FOLDERS, normalizeImagePaletteTreatment } from '../shared/imagePaletteTreatment';
+import { prepareTreatedImage } from './utils/builders/treatedImagePalette';
+import { IMAGE_ASSET_FOLDERS, findImageAsset, imageAssetFilename } from '../shared/imageAssetIdentity';
 import { app, BrowserWindow, Menu, ipcMain, dialog, shell, protocol, clipboard } from 'electron';
 import path from 'path';
 import fs from 'fs';
@@ -12,23 +19,37 @@ import { createHash } from 'crypto';
 
 import windowStateKeeper from 'electron-window-state';
 import { getPreferences, updatePreferences, initializeDefaultPaths, getBuildConfig } from './handlers/preferenceHandlers';
-import { prepareProjectSandbox, requestSaveChanges, setProjectDirectory, setProjectFile, waitForSaveComplete, copyDirectoryContents } from './services/saveSettingsService';
+import { prepareProjectSandbox, requestSaveChanges, setProjectDirectory, setProjectFile, waitForSaveComplete, copyDirectoryContents, isProjectSavePending } from './services/saveSettingsService';
 import { createProjectStruct } from './structs/mainProjectStruct';
 import menuTemplate from './menuTemplate';
-import compileGBA, { cancelActiveCompile } from './utils/gbaCompiler/compile-gba';
-import transcodeProject, { cancelActiveAssetGeneration } from './utils/projectTranscoder/transcode-project';
+import compileGBA from './utils/gbaCompiler/compile-gba';
+import transcodeProject from './utils/projectTranscoder/transcode-project';
 import initializeIpcHandlers from './controllers/HandlerController';
 import { clearWatchers, startWatch } from './services/imagemService';
 import { SettingsController } from './controllers/SettingsController';
-import { setCurrentActiveSandboxDirectory } from './states/tempProjectState';
+import { createMainTranslator, resolveMainLanguage } from './mainI18n';
+import { runWebExport } from './services/WebExportController';
+import { projectMigrationDialogOptions, saveChangesDialogOptions } from './projectDialogOptions';
+import { setBeforeTemporaryCleanup, setCurrentActiveSandboxDirectory } from './states/tempProjectState';
 import { loadLauncherCredits, refreshLauncherCredits } from './services/creditsService';
 import { checkForUpdates } from './services/updateService';
 
 import { RuntimeMonitorWindow, registerRuntimeMonitorIpc } from './managers/RuntimeMonitorWindow';
+import { deleteSpriteAsset } from './services/deleteSpriteAsset';
+import { configureEmulatorExecution, configureEmulatorSession } from './managers/EmulatorExecution';
+import { measureProjectResourceUsage } from './services/ProjectResourceUsage';
+import { emulatorLaunchSettings, normalizeEmulatorPreferences } from '../shared/emulatorPreferences';
 import express from 'express';
 import { CompileResult } from './utils/types/BuildTypes';
-import { readTrackerProjectDescriptor, readTrackerProjectForBuild } from './utils/builders/TrackerProjectPackage';
-import { resolveProjectImagePath } from './utils/projectImagePath';
+import { musicAssetSymbol, readTrackerProjectDescriptor, readTrackerProjectForBuild } from './utils/builders/TrackerProjectPackage';
+import { isTrackerMusic, listAudioAssets, updateAudioAssetPath } from './services/audioAssetCatalog';
+import { convertMusicToXm } from './services/convertMusicToXm';
+import { decodeLocalAssetPath, resolveProjectImagePath } from './utils/projectImagePath';
+import { listTransitionPresets, resolveTransitionPresetPreview } from './services/transitionPresetAssets';
+import { openExternalImageEditor } from './services/externalImageEditor';
+import { containsOpenProject } from './services/tempProjectCleanup';
+import { atomicProjectWrite } from './services/atomicProjectFile';
+import { migrateProjectResources, projectMigrationStatus, readProjectMetadata, recordProjectMigration, requiresProjectMigration, setApprovedProjectMigration } from './services/projectMigration';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -48,7 +69,7 @@ export let originalProjectDirectory: string | null = null;
 export function setProjectWorkspacePaths(activeDirectory: string | null, sourceDirectory: string | null): void {
   directoryPathProject = activeDirectory;
   originalProjectDirectory = sourceDirectory;
-  setCurrentActiveSandboxDirectory(activeDirectory);
+  setCurrentActiveSandboxDirectory(activeDirectory, sourceDirectory);
 }
 
 // If the app was started with a project file, store it here so splash can route to Engine
@@ -64,6 +85,7 @@ protocol.registerSchemesAsPrivileged([
       secure: true, // Marca o esquema como seguro
       standard: true, // Habilita APIs padrão, como carregamento de arquivos
       corsEnabled: true,
+      stream: true, // Allow HTML audio/video to load local asset responses.
     },
   },
 ]);
@@ -175,18 +197,18 @@ function createSplashWindow() {
 
    // Após um tempo, fechar a splash screen e mostrar a janela principal
    setTimeout(() => {
-    // Close splash first
-    windows.splash?.close();
-
-    // If we were started with a project file, open that project (go to Engine)
     if (startupProjectToOpen) {
-      const p = startupProjectToOpen;
+      const projectFile = startupProjectToOpen;
+      const splash = windows.splash;
       startupProjectToOpen = null;
-      // Use loadProject so menus and state are properly initialized
-      loadProject(p);
+      // Keep a window alive while the migration dialog awaits a response.
+      void loadProject(projectFile).finally(() => {
+        if (splash && !splash.isDestroyed()) splash.close();
+      });
       return;
     }
 
+    windows.splash?.close();
     // Otherwise create/show the launcher normally
     windows.launcher?.setAlwaysOnTop(true); // Garantir que a janela principal esteja sempre no topo
     // If launcher window hasn't been created yet, create it
@@ -288,7 +310,6 @@ function createProjectWindow(projectFilePath: string): void {
   });
 
   const engineWindow = windows.main;
-
   // Registrar a janela com o windowStateKeeper
   engineWindowState.manage(windows.main);
 
@@ -423,6 +444,7 @@ function launchEmulatorWindow(romPath: string, cleanupFileOnClose?: string, emul
     windows.emulator = null;
   }
 
+  const executionPreferences = normalizeEmulatorPreferences(getPreferences());
   windows.emulator = new BrowserWindow({
     width: 720,
     height: 480,
@@ -437,14 +459,22 @@ function launchEmulatorWindow(romPath: string, cleanupFileOnClose?: string, emul
     alwaysOnTop: true,   // mantém acima das outras
     // skipTaskbar: true,   // não aparece na barra de tarefas
     webPreferences: {
+      partition: 'gba-studio-emulator',
       preload: preloadPath,
       nodeIntegration: false, // Importante para segurança
       contextIsolation: true, // Importante para segurança
-      webSecurity: false,     // desabilita CSP
+      webSecurity: true,
     },
   });
 
+  // Carregar modo de desenvolvedor
+  // if (isDev) {
+  //   windows.emulator?.webContents.openDevTools();
+  // }
+
   const emulatorWindow = windows.emulator;
+  configureEmulatorSession(emulatorWindow.webContents.session);
+  configureEmulatorExecution(emulatorWindow, executionPreferences);
   let emulatorWindowClosing = false;
   let pendingTopUpdate: NodeJS.Immediate | null = null;
   const keepEmulatorOnTop = () => {
@@ -479,19 +509,18 @@ function launchEmulatorWindow(romPath: string, cleanupFileOnClose?: string, emul
   windows.emulator?.setMenuBarVisibility(false);
 
   // passa o caminho da ROM via query string ou IPC
-  const settingsQuery = emulatorSettings
-    ? `&settings=${Buffer.from(JSON.stringify(emulatorSettings)).toString('base64url')}`
-    : '';
+  const projectSettings = SettingsController.getInstance().getSettingsData<Record<string, unknown>>('settings');
+  const launchSettings = emulatorLaunchSettings(Array.isArray(projectSettings) ? undefined : projectSettings, emulatorSettings,
+    executionPreferences, os.availableParallelism());
+  const settingsQuery = `&settings=${Buffer.from(JSON.stringify(launchSettings)).toString('base64url')}`;
   windows.emulator.loadURL(
     isDev
     ? `http://localhost:5173#emulator?rom=${encodeURIComponent(romPath)}${settingsQuery}`
-    : `file://${path.join(__dirname, '../renderer', 'index.html')}#/emulator?rom=${encodeURIComponent(romPath)}${settingsQuery}`
+    : `http://localhost:3000/emulator/index.html#/emulator?rom=${encodeURIComponent(romPath)}${settingsQuery}`
   );
 
   // Carregar modo de desenvolvedor
-  if (isDev) {
-    windows.emulator?.webContents.openDevTools();
-  }
+  // DevTools can be opened explicitly; opening them on every Play adds work.
 
   windows.emulator?.once('ready-to-show', () => {
     emulatorWindow.show();
@@ -540,7 +569,7 @@ app.whenReady().then(() => {
 
   // Manipular requisições do esquema 'local://'
   protocol.handle('local', async (request) => {
-    const url = decodeURIComponent(request.url.replace('local://', ''));
+    const url = decodeLocalAssetPath(request.url);
     let filePath = path.normalize(url); // Normalizar caminhos com barras corretas
     if (/^[a-zA-Z](\\|\/)/.test(filePath)) {
       // Adiciona ":" se faltar no caminho (drive letter Windows)
@@ -594,6 +623,17 @@ app.whenReady().then(() => {
       ? path.join(__dirname, "..", "renderer", "emulatorjs", "data")
       : path.join(process.resourcesPath, "bin", "tools", "emulatorjs", "data");
 
+  server.use((_, response, next) => {
+    response.setHeader('Access-Control-Allow-Origin', '*');
+    response.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    next();
+  });
+  server.use('/emulator', express.static(path.join(__dirname, '../renderer'), {
+    setHeaders: response => {
+      response.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+      response.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+    },
+  }));
   server.use("/roms", express.static(romDir));
   server.use("/emulatorjs-data", express.static(emulatorjsBasePath));
 
@@ -605,27 +645,37 @@ app.whenReady().then(() => {
   createSplashWindow();
 });
 
+function translateMain(key: string, params?: Record<string, string | number>): string {
+  return createMainTranslator(getPreferences().language)(key, params);
+}
+
 async function handleWindowClose(window: BrowserWindow) {
   const settingsController = SettingsController.getInstance();
 
+  if (isProjectSavePending()) {
+    const completion = waitForSaveComplete();
+    requestSaveChanges({ source: 'close', persistToOriginal: true, markAsSaved: true });
+    try {
+      await completion;
+      return true;
+    } catch (error) {
+      console.error('..: Pending save failed; keeping the window open.', error);
+      return false;
+    }
+  }
+
   if (!settingsController.isSaved()) {
-    const response = await dialog.showMessageBox(window, {
-      type: 'info',
-      buttons: ['Save', 'Don\'t Save', 'Cancelar'],
-      defaultId: 0,
-      cancelId: 2,
-      title: 'GBA Studio',
-      message: 'Do you want to save the changes to "title"?',
-      detail: 'Your changes will be lost if you don\'t save them.',
-    });
+    const projectName = path.parse(settingsController.getProjectFile() || '').name;
+    const response = await dialog.showMessageBox(window, saveChangesDialogOptions(getPreferences().language, projectName));
 
     if (response.response === 0) { // Botão "Save"
+      const completion = waitForSaveComplete();
       requestSaveChanges({ source: 'close', persistToOriginal: true });
 
       try {
         // The renderer must answer and the original project must be updated
         // before watchers/build processes are stopped and the window closes.
-        await waitForSaveComplete();
+        await completion;
         return true;
       } catch (error) {
         console.error('..: Save did not finish before closing; keeping the window open.', error);
@@ -646,6 +696,22 @@ async function loadProject(filePath: string) {
   if (projectSwitchInProgress) return;
   projectSwitchInProgress = true;
   try {
+  const projectMetadata = readProjectMetadata(filePath);
+  const projectName = typeof projectMetadata.name === 'string' && projectMetadata.name.trim()
+    ? projectMetadata.name : path.basename(filePath);
+  const migration = projectMigrationStatus(projectMetadata);
+  if (migration === 'newer' || requiresProjectMigration(projectMetadata, packageJson.version)) {
+    const parent = windows.main ?? windows.launcher ?? windows.splash;
+    const options = migration !== 'newer'
+      ? projectMigrationDialogOptions(projectName, getPreferences().language)
+      : { type: 'error' as const, title: 'GBA Studio', message: translateMain('dialogs.projectFormatNewer', { name: projectName }) };
+    const result = await (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options));
+    if (migration === 'newer' || result.response !== 0) {
+      if (!windows.main && !windows.launcher) createLauncherWindow(null, false);
+      return;
+    }
+  }
+
   if (windows.launcher) {
     console.log('..: Fechando Launcher')
     // Native closing is animated on Windows. Hide first so restoring the
@@ -685,6 +751,9 @@ async function loadProject(filePath: string) {
   const file = path.basename(filePath);
   const directory = path.dirname(filePath);
   const { sandboxDirectory } = prepareProjectSandbox(filePath);
+  migrateProjectResources(sandboxDirectory, projectMetadata, packageJson.version);
+  for (const folder of ['musics', 'sounds'] as const) listAudioAssets(sandboxDirectory, folder);
+  setApprovedProjectMigration(filePath, packageJson.version);
 
   setProjectWorkspacePaths(sandboxDirectory, directory);
   directoryPathProject = setProjectDirectory(sandboxDirectory);
@@ -693,17 +762,13 @@ async function loadProject(filePath: string) {
   console.log('..: File:', file);
   console.log('..: Directory:', directory);
 
-  let cartridgeImage: string | null = null;
-  try {
-    const projectMetadata = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    cartridgeImage = typeof projectMetadata.cartridgeImage === 'string' ? projectMetadata.cartridgeImage : null;
-  } catch { /* Older or not-yet-created project files use the default cartridge. */ }
+  const cartridgeImage = typeof projectMetadata.cartridgeImage === 'string' ? projectMetadata.cartridgeImage : null;
   updatePreferences('recentProjects', { title: file, path: directory, hasCartridgeImage: Boolean(cartridgeImage), cartridgeImage });
 
   createProjectWindow(filePath);
   } catch (error) {
     console.error('loadProject error', error);
-    if (BrowserWindow.getAllWindows().length === 0) createLauncherWindow(null, false);
+    if (!windows.main && !windows.launcher) createLauncherWindow(null, false);
   } finally {
     projectSwitchInProgress = false;
   }
@@ -788,9 +853,9 @@ ipcMain.on('save-project-as', async (event) => {
   const defaultPath = path.join(currentProjectDirectory, currentProjectFile);
 
   const result = await dialog.showSaveDialog(windows.main, {
-    title: 'Save Project As',
+    title: translateMain('dialogs.saveProjectAs'),
     defaultPath,
-    filters: [{ name: 'GBA Studio Project', extensions: ['gbaproj'] }],
+    filters: [{ name: translateMain('dialogs.projectFiles'), extensions: ['gbaproj'] }],
   });
 
   if (result.canceled || !result.filePath) {
@@ -813,8 +878,9 @@ ipcMain.on('save-project-as', async (event) => {
       return;
     }
 
-    requestSaveChanges({ persistToOriginal: false, markAsSaved: true, source: 'save-as', saveAsPath });
-    await waitForSaveComplete(10000);
+    const completion = waitForSaveComplete(10000);
+    requestSaveChanges({ persistToOriginal: false, markAsSaved: false, source: 'save-as', saveAsPath });
+    await completion;
 
     const sourceSandbox = directoryPathProject || originalProjectDirectory || '';
     if (!fs.existsSync(targetProjectDirectory)) {
@@ -843,17 +909,21 @@ ipcMain.on('save-project-as', async (event) => {
         const projectJson = JSON.parse(fs.readFileSync(targetProjectFilePath, 'utf8'));
         if (typeof projectJson === 'object' && projectJson !== null) {
           projectJson.name = saveAsProjectName;
-          fs.writeFileSync(targetProjectFilePath, JSON.stringify(projectJson, null, 2), 'utf8');
+          atomicProjectWrite(targetProjectFilePath, JSON.stringify(projectJson, null, 2), true);
         }
       }
     } catch (writeErr) {
       console.warn('save-project-as: failed to update project name in .gbasproj', writeErr);
+      throw writeErr;
     }
 
+    recordProjectMigration(targetProjectFilePath, packageJson.version);
     const { sandboxDirectory: newSandbox } = prepareProjectSandbox(targetProjectFilePath);
     await clearWatchers();
     setProjectWorkspacePaths(newSandbox, targetProjectDirectory);
+    setApprovedProjectMigration();
     setProjectFile(saveAsName);
+    SettingsController.getInstance().setIsSaved(true);
 
     windows.main?.webContents.send('project-saved-as', {
       projectPathFile: saveAsName,
@@ -885,53 +955,43 @@ ipcMain.handle("get-emulator-rom-buffer", async (event, filePath) => {
 
 // ## RUN-LIVE #########################################################
 // This is used for "Run Live" feature, which runs the project without saving changes to disk
-ipcMain.on('run-live', async (event) => {
+ipcMain.on('run-live', async (event, emulatorSettings?: Record<string, unknown>) => {
   if (!beginBuild()) return;
   console.log('..: run-live requested');
   try {
     const compileRes = await transcodeAndCompile();
 
-    if (compileRes && compileRes.gbaPath) {
+    if (!buildStopRequested && compileRes && compileRes.gbaPath) {
       // For Play, copy the generated .gba into a temp location and launch that
       const romDir = path.join(app.getPath("userData"), 'gba-studio-play', 'roms');
+      await buildControl!.checkpoint();
+      fs.mkdirSync(romDir, { recursive: true });
       const destGba = path.join(romDir, path.basename(compileRes.gbaPath));
 
       if (fs.existsSync(destGba)) {
         fs.rmSync(destGba, { force: true });
       }
       
-      try { 
-        fs.copyFileSync(compileRes.gbaPath, destGba); 
-      } catch (e) { 
-        console.warn('Could not copy .gba to play', e); 
-      }
-      
+      fs.copyFileSync(compileRes.gbaPath, destGba);
+      buildControl!.check();
       const romUrl  = `http://localhost:3000/roms/${path.basename(destGba)}`;
-      launchEmulatorWindow(romUrl);
+      launchEmulatorWindow(romUrl, undefined, emulatorSettings && typeof emulatorSettings === 'object' && !Array.isArray(emulatorSettings) ? emulatorSettings : undefined);
     } else {
       console.warn('run-live: compile did not produce a .gba');
     }
   } catch (error) {
-    console.error('run-live error', error);
-    sendMainWindowMessage('compile-error', error);
+    if (!isBuildCancellation(error)) buildFailure = error;
   } finally {
-    finishBuild();
+    await finishBuild();
   }
 });
 // ## RUN-LIVE END #####################################################
 
 // ## COMPILE PROJECT  #################################################
 function getTemporaryBuildDirectory(): string {
-  return path.resolve(os.tmpdir(), 'gba-studio-temp', 'gba-studio-build');
-}
-
-function clearTemporaryBuildDirectory(): void {
-  const temporaryRoot = path.resolve(os.tmpdir(), 'gba-studio-temp');
-  const buildDirectory = getTemporaryBuildDirectory();
-  if (path.dirname(buildDirectory) !== temporaryRoot) {
-    throw new Error(`Refusing to clean an unexpected build directory: ${buildDirectory}`);
-  }
-  fs.rmSync(buildDirectory, { recursive: true, force: true });
+  const projectDir = directoryPathProject || originalProjectDirectory;
+  if (!projectDir) throw new Error('No active project directory');
+  return new BuildWorkspace(path.join(os.tmpdir(), 'gba-studio-temp', 'gba-studio-build'), projectDir).completed;
 }
 
 async function archiveBuildDirectory(sourceDirectory: string, destinationFile: string): Promise<void> {
@@ -959,6 +1019,10 @@ async function archiveBuildDirectory(sourceDirectory: string, destinationFile: s
 
 let buildInProgress = false;
 let buildStopRequested = false;
+let buildCancelling = false;
+let buildControl: BuildCancellation | null = null;
+let buildFailure: unknown = null;
+let buildStopCompletion: Promise<unknown> | null = null;
 let exportInProgress = false;
 let projectSwitchInProgress = false;
 let activeBuildCompletion: Promise<void> | null = null;
@@ -968,37 +1032,54 @@ function beginBuild(): boolean {
   if (buildInProgress || projectSwitchInProgress) return false;
   buildInProgress = true;
   buildStopRequested = false;
+  buildCancelling = false;
+  buildControl = new BuildCancellation();
+  buildFailure = null;
+  buildStopCompletion = null;
+  sendMainWindowMessage('compile-progress', { status: 'started', message: 'Starting build...', messageKey: 'compiler.started' });
   activeBuildCompletion = new Promise<void>(resolve => { resolveActiveBuildCompletion = resolve; });
   return true;
 }
 
-function finishBuild(): void {
+async function finishBuild(): Promise<void> {
+  await buildStopCompletion;
+  await buildControl?.drain();
+  const status = buildStopRequested ? 'cancelled' : buildFailure ? 'failed' : 'finished';
+  if (status === 'failed') sendMainWindowMessage('compile-error', { message: buildFailure instanceof Error ? buildFailure.message : String(buildFailure) });
+  sendMainWindowMessage('compile-progress', { status, message: status === 'cancelled' ? 'Build cancelled' : status === 'failed' ? 'Build failed' : 'Build finished', messageKey: `compiler.${status}` });
   buildInProgress = false;
+  buildCancelling = false;
+  buildControl = null;
   resolveActiveBuildCompletion?.();
   resolveActiveBuildCompletion = null;
   activeBuildCompletion = null;
-  sendMainWindowMessage('compile-progress', {
-    status: 'finished',
-    message: '>> Build encerrado.',
-    messageKey: 'compiler.finished',
-  });
+}
+
+function isBuildCancellation(error: unknown): boolean {
+  return buildStopRequested || error instanceof BuildCancelledError;
+}
+
+function requestBuildCancellation(): Promise<unknown> {
+  if (!buildInProgress) return Promise.resolve();
+  if (buildStopCompletion) return buildStopCompletion;
+  buildStopRequested = true;
+  buildCancelling = true;
+  sendMainWindowMessage('compile-progress', { status: 'cancelling', message: 'Cancelling build...', messageKey: 'compiler.cancelling' });
+  return buildStopCompletion = buildControl?.cancel() || Promise.resolve();
 }
 
 async function stopBuildForProjectSwitch(): Promise<void> {
   if (!buildInProgress) return;
-  buildStopRequested = true;
   const completion = activeBuildCompletion;
-  sendMainWindowMessage('compile-progress', {
-    status: 'running',
-    message: '>> Cancelando build antes de trocar de projeto...',
-  });
-  await Promise.all([cancelActiveCompile(), cancelActiveAssetGeneration()]);
+  await requestBuildCancellation();
   await completion;
 }
 
+setBeforeTemporaryCleanup(stopBuildForProjectSwitch);
+
 const runExclusiveExport = async (operation: () => Promise<unknown>) => {
   if (exportInProgress) {
-    return { success: false, message: 'Uma exportação já está aberta. Feche a janela atual antes de tentar novamente.' };
+    return { success: false, message: translateMain('dialogs.exportBusy') };
   }
   exportInProgress = true;
   try {
@@ -1008,55 +1089,83 @@ const runExclusiveExport = async (operation: () => Promise<unknown>) => {
   }
 };
 
+ipcMain.handle('export-web', (_event, configuration?: { settings?: Record<string, unknown>; appearance?: { colorPrimary?: string; colorBgContainer?: string; colorText?: string }; webCartridgeIntro?: boolean }) => runExclusiveExport(() => runWebExport({
+  context: () => {
+    const projectRoot = directoryPathProject || originalProjectDirectory || '';
+    return {
+      busy: buildInProgress || projectSwitchInProgress,
+      projectRoot,
+      originalRoot: originalProjectDirectory || '',
+      buildDirectory: projectRoot ? getTemporaryBuildDirectory() : '',
+      projectFile: SettingsController.getInstance().getProjectFile() || 'gba-studio',
+      defaultDirectory: originalProjectDirectory || app.getPath('documents'),
+      language: resolveMainLanguage(getPreferences().language),
+      emulatorSettings: emulatorLaunchSettings(SettingsController.getInstance().getSettingsData<Record<string, unknown>>('settings') as Record<string, unknown>, configuration?.settings, normalizeEmulatorPreferences(getPreferences())),
+      appearance: configuration?.appearance,
+      webCartridgeIntro: typeof configuration?.webCartridgeIntro === 'boolean' ? configuration.webCartridgeIntro : undefined,
+      introDirectory: isDev ? path.join(app.getAppPath(), 'src/renderer/frontend/public/web-intro') : path.join(process.resourcesPath, 'bin/web-intro'),
+      dataDirectory: isDev ? path.join(__dirname, '..', 'renderer', 'emulatorjs', 'data') : path.join(process.resourcesPath, 'bin', 'tools', 'emulatorjs', 'data'),
+    };
+  },
+  translate: translateMain,
+  chooseDirectory: defaultPath => {
+    const options: Electron.OpenDialogOptions = { title: translateMain('game.exportWeb'), defaultPath, properties: ['openDirectory', 'createDirectory'] };
+    return windows.main ? dialog.showOpenDialog(windows.main, options) : dialog.showOpenDialog(options);
+  },
+})));
+
 ipcMain.handle('export-build-as', () => runExclusiveExport(async () => {
   if (buildInProgress) {
-    return { success: false, message: 'Aguarde o build atual terminar antes de exportar.' };
+    return { success: false, message: translateMain('dialogs.waitForBuild') };
   }
 
   const buildDirectory = getTemporaryBuildDirectory();
   const markerFile = path.join(buildDirectory, '.project.json');
-  if (!fs.existsSync(markerFile)) return { success: false, message: 'Nenhum build válido foi encontrado. Faça um build primeiro.' };
+  if (!fs.existsSync(markerFile)) return { success: false, message: translateMain('dialogs.buildRequired') };
   try {
     const marker = JSON.parse(fs.readFileSync(markerFile, 'utf8'));
-    if (marker.projectDir !== (originalProjectDirectory || '')) return { success: false, message: 'O build pertence a outro projeto. Faça um build primeiro.' };
-  } catch { return { success: false, message: 'O build está inválido. Faça um build primeiro.' }; }
+    if (marker.projectId ? marker.projectId !== readProjectIdentity(directoryPathProject || originalProjectDirectory || '') : marker.projectDir !== (originalProjectDirectory || '')) return { success: false, message: translateMain('dialogs.buildOtherProject') };
+  } catch { return { success: false, message: translateMain('dialogs.invalidBuild') }; }
   if (!fs.existsSync(buildDirectory) || !fs.statSync(buildDirectory).isDirectory()) {
-    return { success: false, message: 'Nenhum build temporário foi encontrado. Compile o projeto antes de exportar.' };
+    return { success: false, message: translateMain('dialogs.buildRequired') };
   }
 
   const projectFile = SettingsController.getInstance().getProjectFile() || 'gba-studio';
   const archiveName = `${path.basename(projectFile, path.extname(projectFile))}-build.zip`;
-  const dialogOptions = {
-    title: 'Export Build As',
-    defaultPath: path.join(originalProjectDirectory || app.getPath('documents'), archiveName),
-    filters: [{ name: 'ZIP archive', extensions: ['zip'] }],
+  const dialogOptions: Electron.OpenDialogOptions = {
+    title: translateMain('dialogs.exportBuild'),
+    defaultPath: originalProjectDirectory || app.getPath('documents'),
+    properties: ['openDirectory', 'createDirectory'],
   };
   const result = windows.main
-    ? await dialog.showSaveDialog(windows.main, dialogOptions)
-    : await dialog.showSaveDialog(dialogOptions);
+    ? await dialog.showOpenDialog(windows.main, dialogOptions)
+    : await dialog.showOpenDialog(dialogOptions);
 
-  if (result.canceled || !result.filePath) {
+  if (result.canceled || !result.filePaths[0]) {
     return { success: false, cancelled: true };
   }
 
   try {
-    await archiveBuildDirectory(buildDirectory, result.filePath);
-    return { success: true, filePath: result.filePath };
+    const destinationDirectory = path.join(result.filePaths[0], 'build');
+    fs.mkdirSync(destinationDirectory, { recursive: true });
+    const destination = path.join(destinationDirectory, archiveName);
+    await archiveBuildDirectory(buildDirectory, destination);
+    return { success: true, filePath: destination };
   } catch (error) {
     console.error('Failed to export build archive', error);
-    return { success: false, message: `Não foi possível exportar o build: ${error instanceof Error ? error.message : String(error)}` };
+    return { success: false, message: translateMain('dialogs.exportFailed', { error: error instanceof Error ? error.message : String(error) }) };
   }
 }));
 
 ipcMain.handle('export-executable', () => runExclusiveExport(async () => {
-  if (buildInProgress) return { success: false, message: 'Aguarde o build atual terminar antes de exportar.' };
+  if (buildInProgress) return { success: false, message: translateMain('dialogs.waitForBuild') };
   const buildDirectory = getTemporaryBuildDirectory();
   const markerFile = path.join(buildDirectory, '.project.json');
-  if (!fs.existsSync(markerFile)) return { success: false, message: 'Nenhum build válido foi encontrado. Faça um build primeiro.' };
+  if (!fs.existsSync(markerFile)) return { success: false, message: translateMain('dialogs.buildRequired') };
   try {
     const marker = JSON.parse(fs.readFileSync(markerFile, 'utf8'));
-    if (marker.projectDir !== (originalProjectDirectory || '')) return { success: false, message: 'O build pertence a outro projeto. Faça um build primeiro.' };
-  } catch { return { success: false, message: 'O build está inválido. Faça um build primeiro.' }; }
+    if (marker.projectId ? marker.projectId !== readProjectIdentity(directoryPathProject || originalProjectDirectory || '') : marker.projectDir !== (originalProjectDirectory || '')) return { success: false, message: translateMain('dialogs.buildOtherProject') };
+  } catch { return { success: false, message: translateMain('dialogs.invalidBuild') }; }
   const findGba = (directory: string): string | null => {
     if (!fs.existsSync(directory)) return null;
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -1067,11 +1176,11 @@ ipcMain.handle('export-executable', () => runExclusiveExport(async () => {
     return null;
   };
   const sourceGba = findGba(buildDirectory);
-  if (!sourceGba) return { success: false, message: 'Nenhum executável encontrado. Compile o projeto antes de exportar.' };
+  if (!sourceGba) return { success: false, message: translateMain('dialogs.noExecutable') };
   const projectFile = SettingsController.getInstance().getProjectFile() || 'gba-studio';
   const result = windows.main
-    ? await dialog.showOpenDialog(windows.main, { title: 'Export Executable', defaultPath: originalProjectDirectory || app.getPath('documents'), properties: ['openDirectory', 'createDirectory'] })
-    : await dialog.showOpenDialog({ title: 'Export Executable', defaultPath: originalProjectDirectory || app.getPath('documents'), properties: ['openDirectory', 'createDirectory'] });
+    ? await dialog.showOpenDialog(windows.main, { title: translateMain('dialogs.exportExecutable'), defaultPath: originalProjectDirectory || app.getPath('documents'), properties: ['openDirectory', 'createDirectory'] })
+    : await dialog.showOpenDialog({ title: translateMain('dialogs.exportExecutable'), defaultPath: originalProjectDirectory || app.getPath('documents'), properties: ['openDirectory', 'createDirectory'] });
   if (result.canceled || !result.filePaths[0]) return { success: false, cancelled: true };
   try {
     const name = path.basename(projectFile, path.extname(projectFile));
@@ -1098,7 +1207,9 @@ ipcMain.handle('export-executable', () => runExclusiveExport(async () => {
     }
 
     if (cartridgeImage) {
-      const coverPath = projectRoots.map(root => path.join(root, 'assets', 'cartridge', cartridgeImage!)).find(candidate => fs.existsSync(candidate));
+      const coverAsset = findImageAsset(ensureImageAssetCatalog(projectRoots, 'cartridge'), 'cartridge', cartridgeImage);
+      const coverFilename = coverAsset ? imageAssetFilename(coverAsset) : cartridgeImage;
+      const coverPath = projectRoots.map(root => path.join(root, 'assets', 'cartridge', coverFilename)).find(candidate => fs.existsSync(candidate));
       if (coverPath) {
         const appRoot = app.getAppPath();
         const cartridgeAssets = [
@@ -1128,40 +1239,11 @@ ipcMain.handle('export-executable', () => runExclusiveExport(async () => {
     }
     return { success: true, filePath: destinationDir };
   }
-  catch (error) { return { success: false, message: `Não foi possível exportar o executável: ${error instanceof Error ? error.message : String(error)}` }; }
+  catch (error) { return { success: false, message: translateMain('dialogs.exportExecutableFailed', { error: error instanceof Error ? error.message : String(error) }) }; }
 }));
 
-ipcMain.on('stop-build', async () => {
-  try {
-    if (!buildInProgress) {
-      sendMainWindowMessage('compile-error', { message: 'Não há compilação Butano em execução.' });
-      return;
-    }
-
-    buildStopRequested = true;
-    const [stoppedCompile, stoppedAssets] = await Promise.all([
-      cancelActiveCompile(),
-      cancelActiveAssetGeneration(),
-    ]);
-    if (!stoppedCompile && !stoppedAssets) {
-      // The current transcode operation has not started make yet. It will
-      // observe this flag before compiling and clean the temporary directory.
-      sendMainWindowMessage('compile-progress', {
-        status: 'running',
-        message: '>> Cancelamento solicitado; aguardando a etapa atual.',
-      });
-      return;
-    }
-
-    clearTemporaryBuildDirectory();
-    sendMainWindowMessage('compile-error', {
-      message: 'Compilação cancelada e diretório temporário limpo.',
-      cancelled: true,
-    });
-  } catch (error) {
-    console.error('Unable to stop build', error);
-    sendMainWindowMessage('compile-error', { message: String(error) });
-  }
+ipcMain.on('stop-build', () => {
+  void requestBuildCancellation().catch(error => console.error('Unable to stop build', error));
 });
 
 ipcMain.on('compile-project', async (event)  => {
@@ -1172,62 +1254,54 @@ ipcMain.on('compile-project', async (event)  => {
 
     return { success: true, message: compileRes };
   } catch (error) {
-    console.error('Transcode/compile error ', error);
-    sendMainWindowMessage('compile-error', error);
+    if (isBuildCancellation(error)) {
+      console.log('..: Build cancelled');
+    } else {
+      buildFailure = error;
+    }
   } finally {
-    finishBuild();
+    await finishBuild();
   }
 });
 
 async function transcodeAndCompile(): Promise<CompileResult> {
-  if (!windows.main) return { success: false, stdout: '', stderr: '' };
-
+  if (!windows.main || !buildControl) throw new Error('No active build session');
+  const control = buildControl;
   requestSaveChanges({ source: 'build', persistToOriginal: false, markAsSaved: false });
   await waitForSaveComplete();
-  
-  // Notify renderer that transcode is starting
-  sendMainWindowMessage('compile-progress', { status: 'started', message: '>> Iniciando transcodificação do projeto...', messageKey: 'compiler.transcodeStarted' });
-
-  const activeProjectDir = directoryPathProject || originalProjectDirectory || '';
-  if (!activeProjectDir) {
-    console.warn('transcodeAndCompile: no active project directory available');
-    return { success: false, stdout: '', stderr: '' };
+  await control.checkpoint();
+  const projectDir = directoryPathProject || originalProjectDirectory || '';
+  if (!projectDir) throw new Error('No active project directory');
+  const workspace = new BuildWorkspace(path.join(os.tmpdir(), 'gba-studio-temp', 'gba-studio-build'), projectDir);
+  const config = getBuildConfig();
+  let success = false;
+  try {
+    await workspace.begin(control);
+    const transRes = await transcodeProject({
+      projectDir, markerProjectDir: originalProjectDirectory || projectDir, outputDir: workspace.work,
+      transitionAssetDir: path.join(originalProjectDirectory || projectDir, 'assets', 'transitions'),
+      cancellation: control, shouldCancel: () => control.cancelled,
+      parallel: config?.parallel, includeAssets: true,
+      onProgress: (message, messageKey, messageParams) => {
+        if (!control.cancelled) sendMainWindowMessage('compile-progress', { status: 'running', message, messageKey, messageParams });
+      },
+    });
+    await control.checkpoint();
+    if (!transRes.success || !transRes.outputDir) throw new Error(`Transcode failed: ${transRes.message}`);
+    const compileRes = await compileGBA({
+      buildDir: workspace.work, parallel: config?.parallel,
+      optimizationLevel: config?.optimizationLevel as any, verbose: config?.verbose,
+      cancellation: control, managed: true,
+    });
+    await control.checkpoint();
+    if (!compileRes.success || !compileRes.gbaPath) throw new Error('Compilation produced no ROM');
+    await workspace.publish(control);
+    success = true;
+    return { ...compileRes, gbaPath: workspace.output(compileRes.gbaPath), elfPath: workspace.output(compileRes.elfPath), mapPath: workspace.output(compileRes.mapPath) };
+  } finally {
+    await control.drain();
+    if (!success) await workspace.discardIncomplete();
   }
-
-  // Transcode project using the sandbox workspace directly
-  const buildCfg = getBuildConfig();
-  const transRes: any = await transcodeProject({
-    projectDir: activeProjectDir,
-    markerProjectDir: originalProjectDirectory || activeProjectDir,
-    parallel: buildCfg?.parallel,
-    includeAssets: true,
-    onProgress: (message, messageKey, messageParams) => sendMainWindowMessage('compile-progress', { status: 'running', message, messageKey, messageParams }),
-  });
-
-  if (!transRes.success || !transRes.outputDir) {
-    throw new Error(`Transcode failed: ${transRes.message}`);
-  }
-
-  if (buildStopRequested) {
-    clearTemporaryBuildDirectory();
-    throw new Error('Compilação cancelada pelo usuário');
-  }
-
-  // Compile using path build
-  const tempBuild = transRes.outputDir;
-
-  // Notify renderer that transcode finished and compilation will start
-  sendMainWindowMessage('compile-progress', { status: 'started', message: '>> Transcodificação concluída.', messageKey: 'compiler.transcodeFinished' });
-
-  // Compile with new parameter-based interface (use saved build config)
-  const compileRes = await compileGBA({
-    buildDir: tempBuild,
-    parallel: buildCfg?.parallel,
-    optimizationLevel: buildCfg?.optimizationLevel as any,
-    verbose: buildCfg?.verbose,
-  });
-
-  return compileRes;
 }
 // ## COMPILE PROJECT  END #############################################
 
@@ -1236,8 +1310,9 @@ ipcMain.on('open-project-window', async (event) => {
   console.log("..: chamado abertura de projeto");
   try {
     const result = await dialog.showOpenDialog({
+      title: translateMain('dialogs.openProject'),
       properties: ['openFile'],
-      filters: [{ name: 'GBA Projects', extensions: ['gbaproj'] }],
+      filters: [{ name: translateMain('dialogs.projectFiles'), extensions: ['gbaproj'] }],
     });
 
     if (result.canceled) {
@@ -1246,11 +1321,7 @@ ipcMain.on('open-project-window', async (event) => {
       const filePath = result.filePaths[0];
       console.log('..: Project file selected:', filePath);
 
-      const file = path.basename(filePath);
-      const directory = path.dirname(filePath);
-      updatePreferences('recentProjects', { title: file, path: directory});
-
-      loadProject(filePath);
+      await loadProject(filePath);
     }
   } catch (error) {
     console.error('Error opening project file dialog:', error);
@@ -1326,6 +1397,7 @@ ipcMain.handle('create-project-path', async (event, projectPath, template) => {
 // Handle select folder to save project
 ipcMain.handle('select-folder', async () => {
   const result = await dialog.showOpenDialog(windows.main!, {
+    title: translateMain('dialogs.selectFolder'),
     properties: ['openDirectory']
   });
   if (result.canceled) {
@@ -1362,92 +1434,11 @@ ipcMain.handle('load-credits', async () => {
   return localCredits;
 });
 
-interface ProjectResourceUsage {
-  /** Last exported ROM, kept only as a confirmation/calibration reference. */
-  binary: number;
-  /** Engine code and static runtime estimate. */
-  engine: number;
-  graphics: number;
-  audio: number;
-  scripts: number;
-  /** Calculated from intermediate build resources, not from the .gba file. */
-  total: number;
-  source: 'build' | 'assets';
-  measuredAt: number;
-}
-
-const sumDirectoryBytes = (directory: string): number => {
-  if (!fs.existsSync(directory)) return 0;
-  let total = 0;
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-    const fullPath = path.join(directory, entry.name);
-    if (entry.isDirectory()) total += sumDirectoryBytes(fullPath);
-    else if (entry.isFile()) total += fs.statSync(fullPath).size;
-  }
-  return total;
-};
-
-const newestGbaSize = (directory: string): number => {
-  if (!fs.existsSync(directory)) return 0;
-  const files: Array<{ path: string; modified: number }> = [];
-  const visit = (current: string) => {
-    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-      const fullPath = path.join(current, entry.name);
-      if (entry.isDirectory()) visit(fullPath);
-      else if (entry.isFile() && entry.name.toLowerCase().endsWith('.gba')) files.push({ path: fullPath, modified: fs.statSync(fullPath).mtimeMs });
-    }
-  };
-  visit(directory);
-  files.sort((left, right) => right.modified - left.modified);
-  return files[0] ? fs.statSync(files[0].path).size : 0;
-};
-
-const sumMatchingFiles = (directory: string, predicate: (name: string) => boolean): number => {
-  if (!fs.existsSync(directory)) return 0;
-  let total = 0;
-  const visit = (current: string) => {
-    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-      const fullPath = path.join(current, entry.name);
-      if (entry.isDirectory()) visit(fullPath);
-      else if (entry.isFile() && predicate(entry.name)) total += fs.statSync(fullPath).size;
-    }
-  };
-  visit(directory);
-  return total;
-};
-
-const ENGINE_ROM_BASE_ESTIMATE = 256 * 1024;
-
-// The displayed value is deliberately an estimate. It uses Butano's generated
-// resource objects whenever a temporary build exists, rather than adding raw
-// source files to a finished .gba (which double-counts ROM). The exported GBA
-// remains a separate confirmation and calibrates the engine baseline.
-ipcMain.handle('get-project-resource-usage', (): { status: 'success' | 'error'; usage?: ProjectResourceUsage; message?: string } => {
+ipcMain.handle('get-project-resource-usage', async () => {
   try {
     const root = originalProjectDirectory ?? directoryPathProject;
     if (!root) return { status: 'error', message: 'No project is currently open.' };
-    const assets = path.join(root, 'assets');
-    const sourceGraphics = ['backgrounds', 'backgrounds-hd', 'sprites', 'tilesets', 'avatars', 'emotes', 'fonts', 'ui']
-      .reduce((total, folder) => total + sumDirectoryBytes(path.join(assets, folder)), 0);
-  const sourceAudio = ['musics', 'sounds'].reduce((total, folder) => total + sumDirectoryBytes(path.join(assets, folder)), 0);
-    const scripts = sumDirectoryBytes(path.join(root, 'scripts')) + sumDirectoryBytes(path.join(root, 'data', 'scripts'));
-    const binary = newestGbaSize(path.join(root, 'build'));
-    const temporaryBuild = getTemporaryBuildDirectory();
-    const buildObjects = path.join(temporaryBuild, 'build');
-    const generatedGraphics = sumMatchingFiles(buildObjects, name => /_bn_gfx\.o$/i.test(name));
-    const generatedAudio = fs.existsSync(path.join(buildObjects, 'bn_audio_soundbank.bin'))
-      ? fs.statSync(path.join(buildObjects, 'bn_audio_soundbank.bin')).size
-      : 0;
-    const hasBuildEstimate = generatedGraphics > 0 || generatedAudio > 0;
-    const graphics = hasBuildEstimate ? generatedGraphics : sourceGraphics;
-    const audio = hasBuildEstimate ? generatedAudio : sourceAudio;
-    const estimatedContent = graphics + audio + scripts;
-    // A confirmed ROM improves the static engine term, but never becomes the
-    // displayed estimate itself. This keeps the bar useful before Build.
-    const engine = binary > estimatedContent
-      ? Math.max(ENGINE_ROM_BASE_ESTIMATE, binary - estimatedContent)
-      : ENGINE_ROM_BASE_ESTIMATE;
-    const usage = { binary, engine, graphics, audio, scripts, total: engine + estimatedContent, source: hasBuildEstimate ? 'build' as const : 'assets' as const, measuredAt: Date.now() };
+    const usage = await measureProjectResourceUsage(root, getTemporaryBuildDirectory());
     return { status: 'success', usage };
   } catch (error) {
     return { status: 'error', message: error instanceof Error ? error.message : String(error) };
@@ -1504,8 +1495,17 @@ ipcMain.handle('save-generated-sprite-image', async (_event, { filename, data })
 
 // Handle fetch images from assets folder
 ipcMain.handle('fetch-images', async (event, folderName) => {
-  return startWatch(windows.main, originalProjectDirectory, folderName);
+  if (folderName === 'transition-presets') return listTransitionPresets();
+  const roots = [originalProjectDirectory, directoryPathProject];
+  const refreshCatalog = () => ensureImageAssetCatalog(roots, folderName, (asset, oldFilename) => {
+    if (windows.main && !windows.main.isDestroyed()) windows.main.webContents.send('image-asset-renamed', { asset, oldFilename });
+  }).filter(asset => asset.folder === folderName);
+  const tracksIdentities = IMAGE_ASSET_FOLDERS.includes(folderName);
+  const response = startWatch(windows.main, originalProjectDirectory, folderName, tracksIdentities ? refreshCatalog : undefined);
+  if (response.status !== 'success' || !tracksIdentities) return response;
+  return { ...response, assets: refreshCatalog() };
 });
+ipcMain.handle('get-image-asset-catalog', () => ensureImageAssetCatalog([originalProjectDirectory, directoryPathProject]));
 
 ipcMain.handle('delete-project-sound', async (_event, filename: string, projectSource: boolean) => {
   if (typeof filename !== 'string' || !filename || filename.includes('\0') || path.basename(filename) !== filename
@@ -1520,6 +1520,7 @@ ipcMain.handle('delete-project-sound', async (_event, filename: string, projectS
       const filenamePath = path.resolve(directory, filename);
       if (!filenamePath.startsWith(directory + path.sep)) return { status: 'error', message: 'Invalid sound path.' };
       await fs.promises.rm(filenamePath, { force: true });
+      if (!projectSource) updateAudioAssetPath(root, 'sounds', filename);
     }
     return { status: 'success' };
   } catch (error) {
@@ -1527,6 +1528,9 @@ ipcMain.handle('delete-project-sound', async (_event, filename: string, projectS
     return { status: 'error', message: 'Unable to delete sound file.' };
   }
 });
+
+ipcMain.handle('delete-project-sprite-asset', (_event, filename: unknown) => deleteSpriteAsset([originalProjectDirectory, directoryPathProject], filename));
+ipcMain.handle('delete-project-image-asset', (_event, folder: unknown, filename: unknown) => deleteImageAsset([originalProjectDirectory, directoryPathProject], folder, filename));
 
 ipcMain.handle('delete-project-music-asset', async (_event, filename: string) => {
   if (typeof filename !== 'string' || path.basename(filename) !== filename || !/\.(mp3|wav|mod|xm|s3m|it|mid|midi)$/i.test(filename)) return { status: 'error', message: 'Invalid music filename.' };
@@ -1537,6 +1541,7 @@ ipcMain.handle('delete-project-music-asset', async (_event, filename: string) =>
     const musicRoot = path.resolve(root, 'assets', 'musics') + path.sep;
     if (!musicPath.startsWith(musicRoot)) return { status: 'error', message: 'Invalid music path.' };
     await fs.promises.rm(musicPath, { force: true });
+    updateAudioAssetPath(root, 'musics', filename);
     if (/\.xm$/i.test(filename)) await fs.promises.rm(path.resolve(root, 'music-source', `${path.parse(filename).name}.gbasong.json`), { force: true });
     await fs.promises.rm(path.resolve(root, 'music-source', `${filename}.metadata.json`), { force: true });
   }
@@ -1627,8 +1632,8 @@ const cartridgeImageMimeTypes: Record<string, string> = {
 ipcMain.handle('select-cartridge-image', async () => {
   if (!originalProjectDirectory && !directoryPathProject) return { status: 'error', message: 'No project is currently open.' };
   const result = windows.main
-    ? await dialog.showOpenDialog(windows.main, { title: 'Select cartridge cover image', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] })
-    : await dialog.showOpenDialog({ title: 'Select cartridge cover image', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
+    ? await dialog.showOpenDialog(windows.main, { title: translateMain('dialogs.coverImage'), properties: ['openFile'], filters: [{ name: translateMain('dialogs.images'), extensions: ['png', 'jpg', 'jpeg', 'webp'] }] })
+    : await dialog.showOpenDialog({ title: translateMain('dialogs.coverImage'), properties: ['openFile'], filters: [{ name: translateMain('dialogs.images'), extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
   if (result.canceled || !result.filePaths.length) return { status: 'cancelled' };
 
   const source = result.filePaths[0];
@@ -1646,14 +1651,18 @@ ipcMain.handle('select-cartridge-image', async () => {
   }
   destinations.forEach(destination => fs.copyFileSync(source, path.join(destination, filename)));
   const data = fs.readFileSync(source).toString('base64');
-  return { status: 'success', filename, dataUrl: `data:${cartridgeImageMimeTypes[extension]};base64,${data}` };
+  const asset = findImageAsset(ensureImageAssetCatalog(roots, 'cartridge'), 'cartridge', filename);
+  return { status: 'success', filename, id: asset?.id, dataUrl: `data:${cartridgeImageMimeTypes[extension]};base64,${data}` };
 });
 
 ipcMain.handle('get-cartridge-image', async (_event, projectDirectory: string | null | undefined, filename: string | null | undefined) => {
-  if (!filename || path.basename(filename) !== filename || !/\.(png|jpe?g|webp)$/i.test(filename)) return null;
+  if (!filename || path.basename(filename) !== filename) return null;
   const roots = projectDirectory
     ? [path.resolve(projectDirectory)]
     : [originalProjectDirectory, directoryPathProject].filter((root): root is string => Boolean(root));
+  const asset = findImageAsset(ensureImageAssetCatalog(roots, 'cartridge'), 'cartridge', filename);
+  filename = asset ? imageAssetFilename(asset) : filename;
+  if (!/\.(png|jpe?g|webp)$/i.test(filename)) return null;
   for (const root of roots) {
     const imagePath = path.resolve(root, 'assets', 'cartridge', filename);
     const relative = path.relative(path.resolve(root, 'assets', 'cartridge'), imagePath);
@@ -1686,11 +1695,55 @@ ipcMain.handle('get-common-font-images', async () => {
 });
 
 ipcMain.handle('read-image-bytes', async (_event, source: string) => {
-  const assetPath = resolveProjectImagePath(source, [originalProjectDirectory, directoryPathProject]);
+  const assetPath = resolveTransitionPresetPreview(source) ?? resolveProjectImagePath(source, [originalProjectDirectory, directoryPathProject]);
 
   const image = await fs.promises.readFile(assetPath);
   return image.buffer.slice(image.byteOffset, image.byteOffset + image.byteLength);
 });
+
+function projectImagePaletteRecord(source: string) {
+  const roots = [originalProjectDirectory, directoryPathProject].filter((root): root is string => Boolean(root));
+  const filename = resolveProjectImagePath(source, roots);
+  for (const root of roots) {
+    const relative = path.relative(path.join(root, 'assets'), filename);
+    if (relative.startsWith('..') || path.isAbsolute(relative)) continue;
+    const [folder] = relative.split(path.sep);
+    if (!IMAGE_PALETTE_FOLDERS.some(item => item === folder)) return;
+    const asset = roots.map(candidate => findImageAsset(readImageAssetCatalog(candidate), folder, path.basename(filename))).find(Boolean);
+    if (asset) return { asset, roots, filename };
+  }
+}
+
+ipcMain.handle('set-image-palette-treatment', (_event, source: unknown, value: unknown) => {
+  if (typeof source !== 'string') return false;
+  const record = projectImagePaletteRecord(source);
+  if (!record) return false;
+  updateImageAssetRecord(record.roots, { ...record.asset, paletteTreatment: normalizeImagePaletteTreatment(value) });
+  return true;
+});
+
+ipcMain.handle('get-treated-image', async (_event, source: unknown) => {
+  if (typeof source !== 'string' || !source.startsWith('local://')) return null;
+  const record = projectImagePaletteRecord(source);
+  const options = normalizeImagePaletteTreatment(record?.asset.paletteTreatment);
+  if (!record || (!options.equalize && !options.limit)) return null;
+  const magick = [
+    path.join(app.getAppPath(), 'bin', 'image-magick', 'magick.exe'),
+    path.resolve(__dirname, '../../bin/image-magick/magick.exe'),
+    path.join(process.resourcesPath ?? '', 'bin', 'image-magick', 'magick.exe'),
+  ].find(filename => fs.existsSync(filename));
+  if (!magick) throw new Error('ImageMagick is unavailable');
+  const bitmap = await prepareTreatedImage(record.filename, magick, options);
+  return `data:image/bmp;base64,${bitmap.toString('base64')}`;
+});
+
+ipcMain.handle('select-image-editor', async () => {
+  const options = { properties: ['openFile'] as Array<'openFile'>, filters: process.platform === 'win32' ? [{ name: '.exe', extensions: ['exe'] }] : [] };
+  const result = windows.main ? await dialog.showOpenDialog(windows.main, options) : await dialog.showOpenDialog(options);
+  return result.canceled ? null : result.filePaths[0] ?? null;
+});
+ipcMain.handle('edit-image', async (_event, source: unknown) =>
+  openExternalImageEditor(getPreferences().imageEditorPath, source, [originalProjectDirectory, directoryPathProject]));
 
 ipcMain.handle('load-music-editor-source', async (_event, filename: string) => {
   if (typeof filename !== 'string' || path.basename(filename) !== filename || path.extname(filename).toLowerCase() !== '.xm') return null;
@@ -1711,6 +1764,48 @@ ipcMain.handle('load-music-editor-source', async (_event, filename: string) => {
     }
   }
   return null;
+});
+
+ipcMain.handle('list-music-assets', () => {
+  const root = directoryPathProject ?? originalProjectDirectory;
+  return { assets: root ? listAudioAssets(root, 'musics') : [] };
+});
+
+ipcMain.handle('list-sound-assets', () => {
+  const root = directoryPathProject ?? originalProjectDirectory;
+  return { assets: root ? listAudioAssets(root, 'sounds') : [] };
+});
+
+ipcMain.handle('convert-music-to-xm', (_event, filename: unknown, pcm: unknown) => {
+  if (typeof filename !== 'string' || path.basename(filename) !== filename || !/\.(mp3|wav)$/i.test(filename)
+    || !(pcm instanceof Uint8Array)) return { status: 'error' };
+  const roots = [...new Set([originalProjectDirectory, directoryPathProject].filter((root): root is string => Boolean(root)))];
+  const directories = roots.map(root => path.join(root, 'assets', 'musics'));
+  if (!directories.some(directory => fs.existsSync(path.join(directory, filename)))) return { status: 'error' };
+  const output = path.parse(filename).name + '.xm';
+  const destinations = directories.map(directory => path.join(directory, output));
+  const created: string[] = [];
+  try {
+    const symbol = musicAssetSymbol(path.parse(output).name);
+    if (directories.some(directory => fs.existsSync(directory) && fs.readdirSync(directory, { withFileTypes: true }).some(entry =>
+      entry.isFile() && isTrackerMusic(entry.name) && musicAssetSymbol(path.parse(entry.name).name) === symbol))) {
+      return { status: 'conflict' };
+    }
+    const bytes = convertMusicToXm(path.parse(filename).name, pcm);
+    for (const destination of destinations) {
+      fs.mkdirSync(path.dirname(destination), { recursive: true });
+      const descriptor = fs.openSync(destination, 'wx');
+      created.push(destination);
+      try { fs.writeFileSync(descriptor, bytes); }
+      finally { fs.closeSync(descriptor); }
+    }
+    listAudioAssets((directoryPathProject ?? originalProjectDirectory)!, 'musics');
+    return { status: 'success', filename: output };
+  } catch (error) {
+    for (const destination of created) fs.rmSync(destination, { force: true });
+    console.error('convert-music-to-xm:', error);
+    return { status: (error as NodeJS.ErrnoException).code === 'EEXIST' ? 'conflict' : 'error' };
+  }
 });
 
 ipcMain.handle('list-tracker-projects', async () => {
@@ -1986,6 +2081,7 @@ ipcMain.handle('save-generated-sfx', async (_event, sourceFilename: string, sour
           fs.writeFileSync(destination, wav, { flag: 'wx' });
           created.push(destination);
         }
+        listAudioAssets((directoryPathProject ?? originalProjectDirectory)!, 'sounds');
         return { status: 'success', mode, filename };
       } catch (error: any) {
         for (const destination of created) fs.rmSync(destination, { force: true });
@@ -2307,7 +2403,7 @@ ipcMain.handle('play-tracker-module-preview', async (_event, data: string, rawSe
 });
 
 ipcMain.handle('rename-asset', async (_event, folderName: string, filename: string, nextFilename: string) => {
-  const allowedFolders = new Set(['auto-tiles', 'backgrounds', 'backgrounds-hd', 'avatars', 'emotes', 'fonts', 'musics', 'sounds', 'sprites', 'tilesets', 'ui']);
+  const allowedFolders = new Set(['auto-tiles', 'backgrounds', 'backgrounds-hd', 'avatars', 'cartridge', 'emotes', 'fonts', 'musics', 'sounds', 'sprites', 'tilesets', 'ui']);
   if (!allowedFolders.has(folderName) || path.basename(filename) !== filename || path.basename(nextFilename) !== nextFilename) {
     return { status: 'error', message: 'Invalid asset name.' };
   }
@@ -2333,11 +2429,15 @@ ipcMain.handle('rename-asset', async (_event, folderName: string, filename: stri
   }
 
   try {
+    if (IMAGE_ASSET_FOLDERS.includes(folderName as any)) ensureImageAssetCatalog(roots, folderName);
     locations.forEach(location => {
       if (fs.existsSync(location.source) && path.resolve(location.source) !== path.resolve(location.destination)) {
         fs.renameSync(location.source, location.destination);
       }
     });
+    if (folderName === 'musics' || folderName === 'sounds') {
+      for (const root of roots) updateAudioAssetPath(root, folderName, filename, nextFilename);
+    }
     if (folderName === 'musics' && sourceExtension === '.xm') {
       roots.forEach(root => {
         const source = path.join(root, 'music-source', `${path.parse(filename).name}.gbasong.json`);
@@ -2360,7 +2460,12 @@ ipcMain.handle('rename-asset', async (_event, folderName: string, filename: stri
         if (path.resolve(source) !== path.resolve(destination)) fs.rmSync(source, { force: true });
       });
     }
-    return { status: 'success', filename: nextFilename };
+    const asset = IMAGE_ASSET_FOLDERS.includes(folderName as any) ? renameImageAssetIdentity(roots, folderName, filename, nextFilename) : undefined;
+    if (asset) {
+      updateRenamedImageReferences(roots, asset, filename);
+      if (windows.main && !windows.main.isDestroyed()) windows.main.webContents.send('image-asset-renamed', { asset, oldFilename: filename });
+    }
+    return { status: 'success', filename: nextFilename, ...(asset ? { asset } : {}) };
   } catch (error) {
     console.error('rename-asset error:', error);
     return { status: 'error', message: 'Unable to rename asset.' };
@@ -2394,6 +2499,7 @@ const copyAssetsToProject = (folderName: string, sources: string[]) => {
     imported.push(candidate);
   }
 
+  if (folderName === 'musics' || folderName === 'sounds') listAudioAssets((activeRoot ?? sourceRoot)!, folderName);
   return { status: 'success', files: imported };
 };
 
@@ -2404,7 +2510,7 @@ ipcMain.handle('import-assets', async (_event, folderName: string) => {
   }
 
   const importDialogOptions: Electron.OpenDialogOptions = {
-    title: `Import assets into ${folderName}`,
+    title: translateMain('dialogs.importAssets', { folder: folderName }),
     properties: ['openFile', 'multiSelections'],
   };
   const result = windows.main

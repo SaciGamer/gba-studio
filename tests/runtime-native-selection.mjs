@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { inspectGbaMemory, formatGbaMemoryReport } from '../tools/verification/verify-gba-memory.mjs';
+import { inspectGbaMemory, formatGbaMemoryReport } from '../tools-ai/verify-gba-memory.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const template = path.join(root, 'tools/butano/template');
@@ -67,6 +67,7 @@ try {
   };
   let manifest = await emit([]);
   assert.equal(manifest.selectionPhase, 'complete');
+  assert.ok(fs.existsSync(path.join(output, 'include/execution_pause.h')), 'The base runtime needs the pause header even without scripts');
   assert.deepEqual(manifest.sourceFiles, manifest.desiredSourceFiles);
   assert.deepEqual(manifest.headerFiles, manifest.desiredHeaderFiles);
   for (const stem of ['rumble_manager', 'save_manager', 'hbe_manager', 'actor_manager', 'actor_motion_manager', 'audio_manager', 'dialogue_manager', 'shooter_kit', 'combat_manager', 'spawner_timeline_manager', 'event_wait_signal', 'event_wait', 'event_wait_input', 'script_trigger_manager', 'event_change_scene', 'event_change_layer', 'numeric_values']) {

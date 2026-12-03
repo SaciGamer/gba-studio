@@ -1,8 +1,8 @@
 {
   "_resourceType": "user_settings",
   "_deleted": false,
-  "worldScrollX": -398,
-  "worldScrollY": 265.88,
+  "worldScrollX": 498.5,
+  "worldScrollY": 286.05,
   "zoom": 50,
   "favoriteEvents": [
     "EVENT_FADE_IN",
@@ -23,12 +23,12 @@
       "zoom": 125,
       "showGrid": true
     },
-    "Dungeon_Tile_Set_16_cores": {
+    "b41c0339-cd24-4c45-9f1e-6f6c96045c74": {
       "cellSize": 16,
       "zoom": 200,
       "showGrid": true
     },
-    "Grass": {
+    "8b85c235-2a8f-4781-8ded-512248979bd9": {
       "cellSize": 16,
       "zoom": 350,
       "showGrid": true
@@ -38,12 +38,12 @@
       "zoom": 150,
       "showGrid": false
     },
-    "Props": {
+    "ab865b5a-43a6-439e-9d10-f148bcb8f79e": {
       "cellSize": 16,
       "zoom": 250,
       "showGrid": true
     },
-    "Ladder": {
+    "af00c3bf-6366-40e9-a970-cb6e6ca08371": {
       "cellSize": 16,
       "zoom": 250,
       "showGrid": true
@@ -68,7 +68,7 @@
     "fe360787-c3a4-4adc-9606-d0262568cd14": 948,
     "28f0dc3e-a347-4f86-abba-48601e5be152:trigger:387bd913-a238-4969-ab34-841efa879706": 300,
     "1155b235-5e58-4d07-a457-e90bbddf967e": 258,
-    "738ec3e3-374f-44a8-8bda-8a027cce1d08": 2017,
+    "738ec3e3-374f-44a8-8bda-8a027cce1d08": 2008,
     "86889357-1de2-4fe1-a995-7d7a7b7b89eb": 1600,
     "e5f3214b-d8b2-418d-92e2-7e19289b8ede:trigger:645da2b9-3525-4b14-8cad-847b74a67409": 0,
     "dc6d6d10-0a1d-4815-abf0-e305d01527be": 0,

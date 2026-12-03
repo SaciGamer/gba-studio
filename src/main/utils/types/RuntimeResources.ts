@@ -1,4 +1,5 @@
 import { LOCAL_VARIABLES, isLocalVariable } from '../../../shared/localVariables';
+import { settingsBackgroundColorRgb555 } from '../../../shared/backgroundColor';
 import { SceneInputMaps, validateSceneInputMaps } from '../../../shared/inputMap';
 import { resolveInputGroups, InputGroups } from '../../../shared/inputGroups';
 import type { CanvasAnimationPlan } from '../builders/spriteCanvasPlan';
@@ -6,6 +7,8 @@ import type { JsonResourceDefault, ResourceFile } from './BuildTypes';
 import { toRuntimeScripts, type RuntimeScript } from './RuntimeScript';
 import { withEventContext } from '../events/EventDiagnostics';
 import { actorSpriteId } from '../../../shared/actorSprite';
+import { imageAssetSymbol } from '../../../shared/imageAssetIdentity';
+import { animatedImageSource } from '../builders/RomAssetUsage';
 import { validateScriptParameters, validateScriptArgument, validateScriptArgumentDomain, isScriptParameter, type ScriptParameter, type ScriptArgument, type ScriptArgumentDomain } from '../../../shared/scriptParameters';
 import { parseNumericFormula } from '../../../shared/numericFormula';
 import { compileScriptGraphWithSourceMap } from '../events/ScriptGraphCompiler';
@@ -20,6 +23,7 @@ export interface RuntimeBackground {
 }
 export interface RuntimeSprite {
   _resourceType: 'sprite'; id: string; name: string;
+  imageAsset?: string; portraitAsset?: boolean; uiAsset?: boolean;
   graphicsName: string;
   playerFrameWidth: number; playerFrameHeight: number; playerAnimSpeed: number; playerIdleFrame: number;
   playerCanvasWidth: number; playerCanvasHeight: number; compositeColumns: number; compositeRows: number;
@@ -28,13 +32,14 @@ export interface RuntimeSprite {
   animations: Array<Omit<CanvasAnimationPlan, 'stateType'>>;
 }
 export interface RuntimeLayer {
-  affine?: boolean; affineGraphicsName?: string;
+  affine?: boolean; affineGraphicsName?: string; streamedGraphicsName?: string;
   layerId: number; backgroundId: string; x: number; y: number; zOrder: number;
   paletteId?: string;
   tileMapCellOverrides: Array<{ index: number; tileIndex: number; horizontalFlip: boolean; verticalFlip: boolean; paletteId: number }>;
 }
 export interface RuntimeActor {
   keepRunningWhileOffscreen: boolean;
+  collideActors: boolean;
   spawnPrefabId?: string;
   id: string; spriteId: string; x: number; y: number; direction: string;
   anchor: 'center'; animationSpeed: number; onInitScript: RuntimeScript[]; onInteractScript: RuntimeScript[]; onUpdateScript: RuntimeScript[];
@@ -42,11 +47,13 @@ export interface RuntimeActor {
 export interface RuntimeCollision { x: number; y: number; width: number; height: number; collisionSide: string }
 export interface RuntimeTrigger {
   id: string; x: number; y: number; width: number; height: number; activation: string;
-  enabled: boolean; once: boolean; cooldownFrames: number;
+  enabled: boolean; once: boolean; cooldownFrames: number; exclusivityGroup?: string;
+  activatedBy?: 'player' | 'any' | 'selected'; activatorIds?: string[];
   onEnterScript: RuntimeScript[]; onLeaveScript: RuntimeScript[];
 }
 export interface RuntimeScene {
   _resourceType: 'scene'; id: string; name: string; width: number; height: number; sceneType: string;
+  playerSpriteId?: string;
   cameraPosition: { x: number; y: number }; backgrounds: RuntimeLayer[];
   script: RuntimeScript[]; actors: RuntimeActor[]; triggers: RuntimeTrigger[]; collisions: RuntimeCollision[];
   tileAnimations: Array<{ layerId: number; targetTileIndex: number; frameTileIndices: number[]; durationFrames: number; loop: boolean; initialFrame: number }>;
@@ -56,7 +63,8 @@ export interface RuntimeSettings {
   _resourceType: 'settings'; id?: string;
   startSceneId: string; startX: number; startY: number; startMoveSpeed: number; startAnimSpeed: number;
   startDirection: string; fadeDirection: 0 | 1;
-  playerSpriteId?: string; uiCursorImage: string;
+  backgroundColorRgb555: number;
+  playerSpriteId?: string; uiCursorImage: string; uiDialoguePauseImage?: string;
   inputMap: Record<string, string[]>;
   inputMapsBySceneType?: SceneInputMaps;
   inputGroups?: InputGroups;
@@ -102,7 +110,7 @@ const graphicsName = (filename: string) => {
   const stem = filename.replace(/\.[^/.]+$/, '').normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/[^A-Za-z0-9_]/g, '_').toLowerCase().replace(/_+/g, '_');
   return /^[a-z]/.test(stem) ? stem : `a_${stem}`;
 };
-const scripts = (value: unknown, owner: string, selfActorId?: string) => toRuntimeScripts(list(value, owner), selfActorId);
+const scripts = (value: unknown, owner: string, selfActorId?: string, selfTriggerId?: string) => toRuntimeScripts(list(value, owner), selfActorId, selfTriggerId);
 
 export function toRuntimeBackground(input: unknown): RuntimeBackground {
   const source = object(input, 'background');
@@ -115,7 +123,11 @@ export function toRuntimeBackground(input: unknown): RuntimeBackground {
 export function toRuntimeSprite(input: unknown, prepared: PreparedSpriteAsset): RuntimeSprite {
   const source = object(input, 'sprite');
   if (!prepared || !prepared.graphicsName) throw new Error(`Sprite ${source.id ?? '<unknown>'}: materialized asset required`);
+  const animated = animatedImageSource({ ...source, _resourceType: 'sprite' });
+  const portraitAsset = animated?.folder === 'avatars';
+  const imageAsset = prepared.animations.length > 0 ? animated?.symbol : undefined;
   return { _resourceType: 'sprite', id: id(source.id, 'sprite'), name: name(source.name),
+    ...(imageAsset && { imageAsset: portraitAsset ? `avatar_${imageAsset}` : imageAsset, portraitAsset, uiAsset: animated?.folder === 'ui' }),
     graphicsName: prepared.graphicsName,
     playerFrameWidth: prepared.frameWidth, playerFrameHeight: prepared.frameHeight, playerIdleFrame: prepared.idleFrame,
     playerCanvasWidth: prepared.canvasWidth, playerCanvasHeight: prepared.canvasHeight,
@@ -124,7 +136,7 @@ export function toRuntimeSprite(input: unknown, prepared: PreparedSpriteAsset): 
     playerCanvasOriginX: number(source.playerCanvasOriginX, 0, 'sprite origin x'), playerCanvasOriginY: number(source.playerCanvasOriginY, 8, 'sprite origin y'),
     playerCollisionX: number(source.playerCollisionX, 0, 'sprite collision x'), playerCollisionY: number(source.playerCollisionY, 0, 'sprite collision y'),
     playerCollisionWidth: number(source.playerCollisionWidth, 16, 'sprite collision width'), playerCollisionHeight: number(source.playerCollisionHeight, 8, 'sprite collision height'),
-    animations: prepared.animations.map(animation => ({ stateId: animation.stateId, id: animation.id, type: animation.type,
+    animations: prepared.animations.map(animation => ({ stateId: animation.stateId, stateName: animation.stateName, id: animation.id, key: animation.key ?? animation.id, type: animation.type,
       frames: [...animation.frames], flipRightToCreateLeftFrames: animation.flipRightToCreateLeftFrames })),
   };
 }
@@ -137,6 +149,7 @@ export function toRuntimeScene(input: unknown): RuntimeScene {
     const background: RuntimeLayer = { layerId, backgroundId: String(layer.backgroundId ?? ''),
       x: number(layer.x, 0, 'layer x'), y: number(layer.y, 0, 'layer y'), zOrder: Math.max(-32767, Math.min(32767, Math.trunc(number(layer.zOrder, layerId, 'layer z order')))),
       tileMapCellOverrides: list(layer.tileMapCellOverrides, 'map overrides').map(cell => ({ index: cell.index, tileIndex: cell.tileIndex, horizontalFlip: cell.horizontalFlip === true, verticalFlip: cell.verticalFlip === true, paletteId: cell.paletteId ?? 0 })) };
+    if (typeof layer.__streamedGraphicsName === 'string') background.streamedGraphicsName = layer.__streamedGraphicsName;
     if (typeof layer.paletteId === 'string') background.paletteId = layer.paletteId;
     if (layer.__affine === true) { background.affine = true; background.affineGraphicsName = layer.__affineGraphicsName; }
     return background;
@@ -144,15 +157,18 @@ export function toRuntimeScene(input: unknown): RuntimeScene {
   const result: RuntimeScene = {
     _resourceType: 'scene', id: sceneId, name: name(source.name), width: number(source.width, 240, 'scene width'), height: number(source.height, 160, 'scene height'), sceneType: String(source.sceneType ?? 'Top Down'),
     cameraPosition: { x: number(source.cameraPosition?.x, 0, 'camera x'), y: number(source.cameraPosition?.y, 0, 'camera y') },
+    ...(source.playerSpriteId ? { playerSpriteId: String(source.playerSpriteId) } : {}),
     backgrounds: runtimeBackgrounds,
     script: scripts(source.script, 'scene script'),
     actors: list(source.actors, 'scene actors').map((actor, index) => ({ id: String(actor.id ?? actor.actorId ?? index), spriteId: actorSpriteId(actor), ...(actor.spawnPrefabId ? { spawnPrefabId: String(actor.spawnPrefabId) } : {}),
       x: number(actor.x, 0, 'actor x') + (actor.anchor === 'center' ? 0 : Math.max(1, number(actor.width, 16, 'actor width')) / 2),
       y: number(actor.y, 0, 'actor y') + (actor.anchor === 'center' ? 0 : Math.max(1, number(actor.height, 16, 'actor height')) / 2),
-      keepRunningWhileOffscreen: actor.keepRunningWhileOffscreen === true, anchor: 'center', direction: String(actor.direction ?? 'right'), animationSpeed: number(actor.animationSpeed, 6, 'actor animation speed'), onInitScript: scripts(actor.onInitScript, 'actor initialization', String(actor.id ?? actor.actorId ?? index)), onInteractScript: scripts(actor.onInteractScript, 'actor interaction', String(actor.id ?? actor.actorId ?? index)), onUpdateScript: scripts(actor.onUpdateScript, 'actor update', String(actor.id ?? actor.actorId ?? index)) })),
+      keepRunningWhileOffscreen: actor.keepRunningWhileOffscreen === true, collideActors: actor.collideActors !== false, anchor: 'center', direction: String(actor.direction ?? 'right'), animationSpeed: number(actor.animationSpeed, 6, 'actor animation speed'), onInitScript: scripts(actor.onInitScript, 'actor initialization', String(actor.id ?? actor.actorId ?? index)), onInteractScript: scripts(actor.onInteractScript, 'actor interaction', String(actor.id ?? actor.actorId ?? index)), onUpdateScript: scripts(actor.onUpdateScript, 'actor update', String(actor.id ?? actor.actorId ?? index)) })),
     triggers: list(source.triggers, 'scene triggers').map((trigger, index) => ({ id: String(trigger.id ?? index), x: number(trigger.x, 0, 'trigger x'), y: number(trigger.y, 0, 'trigger y'),
       width: number(trigger.width, 0, 'trigger width'), height: number(trigger.height, 0, 'trigger height'), activation: String(trigger.activation ?? 'enter'), enabled: trigger.enabled !== false,
-      once: trigger.once === true, cooldownFrames: number(trigger.cooldownFrames, 0, 'trigger cooldown'), onEnterScript: scripts(trigger.onEnterScript, 'trigger enter'), onLeaveScript: scripts(trigger.onLeaveScript, 'trigger leave') })),
+      activatedBy: trigger.activatedBy === 'any' || trigger.activatedBy === 'selected' ? trigger.activatedBy : undefined,
+      activatorIds: Array.isArray(trigger.activatorIds) ? trigger.activatorIds.filter((id: unknown) => typeof id === 'string' && id.trim()) : undefined,
+      once: trigger.once === true, cooldownFrames: number(trigger.cooldownFrames, 0, 'trigger cooldown'), exclusivityGroup: typeof trigger.exclusivityGroup === 'string' ? trigger.exclusivityGroup.trim() : undefined, onEnterScript: scripts(trigger.onEnterScript, 'trigger enter', undefined, String(trigger.id ?? index)), onLeaveScript: scripts(trigger.onLeaveScript, 'trigger leave', undefined, String(trigger.id ?? index)) })),
     collisions: list(source.collisions, 'scene collisions').map(collision => ({ x: number(collision.x, 0, 'collision x'), y: number(collision.y, 0, 'collision y'),
       width: number(collision.width, 0, 'collision width'), height: number(collision.height, 0, 'collision height'), collisionSide: String(collision.collisionSide ?? 'solid') })),
     tileAnimations: list(source.tileAnimations, 'tile animations').filter(animation => {
@@ -174,7 +190,9 @@ export function toRuntimeSettings(input: unknown): RuntimeSettings {
   const result: RuntimeSettings = { _resourceType: 'settings', startSceneId: String(source.startSceneId ?? ''), startX: number(source.startX, 0, 'start x'), startY: number(source.startY, 0, 'start y'),
     startMoveSpeed: number(source.startMoveSpeed ?? source.moveSpeed, 1, 'move speed'), startAnimSpeed: number(source.startAnimSpeed ?? source.animSpeed, 4, 'animation speed'),
     startDirection: String(source.startDirection ?? source.direction ?? 'down'), fadeDirection: Number(source.fadeDirection) === 1 ? 1 : 0,
-    uiCursorImage: String(source.uiCursorImage ?? 'cursor.png'), inputMap, inputMapsBySceneType: source.inputMapsBySceneType, inputGroups: (({ all, ...groups }) => groups)(resolveInputGroups(source.inputGroups)) as InputGroups };
+    backgroundColorRgb555: settingsBackgroundColorRgb555(source),
+    uiCursorImage: String(source.uiCursorImage || 'common_cursor.png'), ...(source.uiDialoguePauseImage && { uiDialoguePauseImage: String(source.uiDialoguePauseImage) }),
+    inputMap, inputMapsBySceneType: source.inputMapsBySceneType, inputGroups: (({ all, ...groups }) => groups)(resolveInputGroups(source.inputGroups)) as InputGroups };
   if (typeof source.id === 'string') result.id = source.id;
   if (Array.isArray(source.colorPaletteIds)) result.colorPaletteIds = Array.from({ length: 16 }, (_, index) => typeof source.colorPaletteIds[index] === 'string' ? source.colorPaletteIds[index] : null);
   if (typeof source.playerSpriteId === 'string') result.playerSpriteId = source.playerSpriteId;
@@ -212,7 +230,7 @@ export function toRuntimeResource(input: unknown): RuntimeResource | null {
       validateScriptParameters(parameters);
       return { id: id(script.id, 'script'), events: scripts(Array.isArray(script.events) ? script.events : script.script, 'reusable script'), ...(parameters.length ? { parameters } : {}) };
     }) };
-    case 'user_settings': case 'project': case 'prefabs': case 'palettes': case 'tileset': case 'auto-tile': return null;
+    case 'user_settings': case 'project': case 'prefabs': case 'palettes': case 'tileset': case 'auto-tile': case 'image-asset': case 'music': case 'sound': return null;
     default: throw new Error(`Unsupported resource type ${source._resourceType}`);
   }
 }
@@ -233,6 +251,9 @@ export function validateRuntimeReferences(resources: readonly RuntimeResource[])
   const requireResource = (resourceId: string | undefined, type: RuntimeResource['_resourceType'], owner: string) => {
     if (resourceId && byId.get(resourceId)?._resourceType !== type) throw new Error(`${owner}: missing ${type} '${resourceId}'`);
   };
+  const uiImages = new Map<string, string>();
+  const uiAnimationControls: RuntimeScript[] = [];
+  const imageAnimationControls: RuntimeScript[] = [];
   const definitions = new Set<string>();
   const parameterDefinitions = new Map<string, ScriptParameter[]>();
   const globalVariables = new Map<string, string>();
@@ -283,6 +304,12 @@ export function validateRuntimeReferences(resources: readonly RuntimeResource[])
         && domain.variables.get(command.args.variableId) === 'string' && (command.args.value as any)?.type !== 'string') throw new Error(`${owner}: text input requires text assignment`);
       if (command.command === 'EVENT_FOR' && isScriptParameter(command.args.variableId)
         && domain.variables.get(command.args.variableId) !== 'number') throw new Error(`${owner}: FOR inputs require a number target`);
+      if (['EVENT_ACTOR_CHANGE_SPRITE', 'EVENT_UI_SET_IMAGE'].includes(command.command)) requireResource(String(command.args.spriteId ?? ''), 'sprite', owner);
+      if (command.command === 'EVENT_UI_SET_IMAGE') uiImages.set(command.id, String(command.args.spriteId ?? ''));
+      if (command.command === 'EVENT_UI_IMAGE_ANIMATION') uiAnimationControls.push(command);
+      if (command.command === 'EVENT_EMOTE_ANIMATION' || command.command === 'EVENT_AVATAR_ANIMATION') imageAnimationControls.push(command);
+      if (command.args.animateOnShow === true && (command.command === 'EVENT_SHOW_EMOTE'
+        || command.command === 'EVENT_DISPLAY_DIALOGUE' && command.args.portraitEnabled === true)) imageAnimationControls.push(command);
       if (command.command === 'EVENT_CHANGE_SCENE') requireResource(String(command.args.sceneId ?? ''), 'scene', owner);
       if (command.command === 'EVENT_BACKGROUND_ANIMATE') {
         requireResource(String(command.args.regularBackgroundId ?? ''), 'background', owner);
@@ -308,6 +335,7 @@ export function validateRuntimeReferences(resources: readonly RuntimeResource[])
     }
     if (resource._resourceType === 'scene') {
       const sceneName = resource.name?.trim() || resource.id;
+      requireResource(resource.playerSpriteId, 'sprite', `Scene ${sceneName} player`);
       if (![resource.width, resource.height].every(value => Number.isInteger(value) && value > 0 && value <= 16384)) throw new Error(`Scene ${sceneName}: invalid logical dimensions`);
       for (const layer of resource.backgrounds) requireResource(layer.backgroundId, 'background', `Scene ${sceneName} layer ${layer.layerId}`);
       for (const actor of resource.actors) {
@@ -323,5 +351,33 @@ export function validateRuntimeReferences(resources: readonly RuntimeResource[])
     }
     if (resource._resourceType === 'scripts') for (const script of resource.scripts) visit(script.events, {
       actors: [], triggers: [], scene: false, variables: new Map([...globalVariables, ...(script.parameters ?? []).map(parameter => [parameter.id, parameter.type] as [string, string])]) });
+  }
+  for (const event of uiAnimationControls) {
+    const { uiId, action, stateId, animationId, frame } = event.args;
+    const sprite = byId.get(uiImages.get(String(uiId ?? '')) ?? '');
+    if (sprite?._resourceType !== 'sprite') throw withEventContext(event, new Error(`Missing Set UI Image target '${uiId ?? ''}'`));
+    if (action !== 'loop' && action !== 'once' && action !== 'frame') continue;
+    const clip = sprite.animations.find(item => item.stateId === stateId && item.id === animationId);
+    if (!clip) throw withEventContext(event, new Error(`Animation '${animationId ?? ''}' in state '${stateId ?? ''}' is not available on UI image '${uiId}'`));
+    if (action === 'frame' && Number(frame ?? 0) >= clip.frames.length) throw withEventContext(event, new Error(`UI image frame ${frame} is outside the selected animation`));
+  }
+  for (const event of imageAnimationControls) {
+    const portrait = event.command === 'EVENT_AVATAR_ANIMATION' || event.command === 'EVENT_DISPLAY_DIALOGUE';
+    const initial = event.command === 'EVENT_SHOW_EMOTE' || event.command === 'EVENT_DISPLAY_DIALOGUE';
+    const { frame } = event.args;
+    const action = initial ? event.args.initialAnimationMode ?? 'loop' : event.args.action;
+    const stateId = initial ? event.args.initialStateId : event.args.stateId;
+    const animationId = initial ? event.args.initialAnimationId : event.args.animationId;
+    const target = portrait ? event.args.avatarImage : event.args.emoteId;
+    const symbol = String(target ?? '').split(/[\\/]/).pop() ?? '';
+    const asset = portrait ? `avatar_${imageAssetSymbol(symbol)}` : symbol;
+    const sprite = resources.find((resource): resource is RuntimeSprite =>
+      resource._resourceType === 'sprite' && resource.imageAsset === asset && resource.portraitAsset === portrait && !resource.uiAsset);
+    if (!sprite) throw withEventContext(event, new Error(`Missing animated ${portrait ? 'avatar' : 'emote'} '${target ?? ''}'`));
+    if (action !== 'loop' && action !== 'once' && action !== 'frame') continue;
+    const clip = sprite.animations.find(item => item.stateId === stateId && item.id === animationId);
+    if (!clip) throw withEventContext(event, new Error(`Animation '${animationId ?? ''}' in state '${stateId ?? ''}' is not available on '${target}'`));
+    if (action === 'frame' && Number(frame ?? 0) >= clip.frames.length)
+      throw withEventContext(event, new Error(`Frame ${frame} is outside the selected animation`));
   }
 }

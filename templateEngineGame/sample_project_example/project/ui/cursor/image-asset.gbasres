@@ -1,0 +1,15 @@
+{
+  "id": "ca9094a6-8b05-4a57-a9ac-7df804278aa9",
+  "_resourceType": "image-asset",
+  "folder": "ui",
+  "filename": "cursor.png",
+  "sourceFilename": "cursor.png",
+  "aliases": [
+    "cursor.png",
+    "cursor"
+  ],
+  "fingerprint": "6fd26129e6af04e10744d2c9328050601c3e531483d0e6e7d3fd3d84698c0e89",
+  "sourceSize": 250,
+  "sourceModifiedAt": 1791762616311.0884,
+  "sourceFileId": "1090506678:17451448556860080"
+}

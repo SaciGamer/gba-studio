@@ -51,7 +51,7 @@ try {
   assert.ok(fs.existsSync(derivedBmp));
   const firstPixel = execFileSync(magick, [derivedBmp, '-format', '%[pixel:p{0,0}]', 'info:'], { encoding: 'utf8' });
   const secondPixel = execFileSync(magick, [derivedBmp, '-format', '%[pixel:p{8,0}]', 'info:'], { encoding: 'utf8' });
-  assert.match(firstPixel, /0,255,0/, 'the Settings default palette must be applied to the painted tile');
+  assert.match(firstPixel, /0,0,255/, 'an unassigned painted tile preserves its source palette');
   // Palette swatches round RGB channels through the GBA's five-bit encoding.
   assert.match(secondPixel, /255,132,0/, 'a tile-specific palette must override the Settings default');
   let composeCalls = 0;
