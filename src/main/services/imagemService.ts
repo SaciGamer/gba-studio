@@ -24,7 +24,7 @@ const preparePathForFrontend = (filePath: string) => {
   const formattedPath = normalizedPath.replace(/\\/g, '/');
 
   // Codificar espaços e caracteres especiais
-  return encodeURI(`local://${formattedPath}`);
+  return encodeURI(`local://${formattedPath}`).replace(/#/g, '%23').replace(/\?/g, '%3F');
 };
 
 
@@ -88,7 +88,7 @@ const syncImagesIncrementally = (monitoredDir: string, targetUserDir: string | n
   return sourceFiles;
 };
 
-type WatcherEntry = { watcher: fs.FSWatcher; timer: NodeJS.Timeout | null; win: BrowserWindow; monitoredDir: string; targetDir: string | null };
+type WatcherEntry = { watcher: fs.FSWatcher; timer: NodeJS.Timeout | null; win: BrowserWindow; monitoredDir: string; targetDir: string | null; onSynchronized?: () => void };
 const watchers = new Map<string, WatcherEntry>();
 
 // Para desligar todos os watchers
@@ -111,12 +111,13 @@ export async function clearWatchers() {
 }
 
 // Monitorar alterações na pasta
-const watchImages = (win: any, monitoredDir: string, targetUserDir: string | null) => {
+const watchImages = (win: BrowserWindow, monitoredDir: string, targetUserDir: string | null, onSynchronized?: () => void) => {
   const key = path.resolve(monitoredDir);
   const current = watchers.get(key);
   if (current) {
     current.win = win;
     current.targetDir = targetUserDir;
+    current.onSynchronized = onSynchronized;
     return;
   }
   const sandboxAssetsDir = targetUserDir ?? (directoryPathProject
@@ -124,7 +125,7 @@ const watchImages = (win: any, monitoredDir: string, targetUserDir: string | nul
     : null);
   console.log(`..: Monitorando o diretório: ${monitoredDir}`);
 
-  const entry: WatcherEntry = { watcher: null as any, timer: null, win, monitoredDir, targetDir: sandboxAssetsDir };
+  const entry: WatcherEntry = { watcher: null as any, timer: null, win, monitoredDir, targetDir: sandboxAssetsDir, onSynchronized };
   let retryCount = 0;
   const scheduleSync = () => {
     if (entry.timer) clearTimeout(entry.timer);
@@ -132,6 +133,7 @@ const watchImages = (win: any, monitoredDir: string, targetUserDir: string | nul
       entry.timer = null;
       try {
         const imagesNames = syncImagesIncrementally(entry.monitoredDir, entry.targetDir);
+        entry.onSynchronized?.();
         retryCount = 0;
         if (!entry.win.isDestroyed() && !entry.win.webContents.isDestroyed()) {
           entry.win.webContents.send('update-images', preparePathForFrontend(entry.monitoredDir), imagesNames);
@@ -156,11 +158,12 @@ const watchImages = (win: any, monitoredDir: string, targetUserDir: string | nul
 };
 
 // Iniciar o monitoramento
-export function startWatch(win: BrowserWindow | null, originalProjectDirectory: string | null, monitoringFolderPath: string) {
+export function startWatch(win: BrowserWindow | null, originalProjectDirectory: string | null, monitoringFolderPath: string, onSynchronized?: () => void) {
+  if (!originalProjectDirectory) return { status: 'error', message: '>> Directory not found.' };
   const projectPath = path.join(originalProjectDirectory || '', 'assets', monitoringFolderPath);
 
   if (!fs.existsSync(projectPath)) {
-    if (monitoringFolderPath === 'fonts' || monitoringFolderPath === 'auto-tiles') {
+    if (['fonts', 'auto-tiles', 'backgrounds', 'backgrounds-hd', 'transitions'].includes(monitoringFolderPath)) {
       fs.mkdirSync(projectPath, { recursive: true });
     } else {
       return { status: 'error', message: '>> Directory not found.' };
@@ -174,7 +177,7 @@ export function startWatch(win: BrowserWindow | null, originalProjectDirectory: 
     ? path.join(directoryPathProject, 'assets', monitoringFolderPath)
     : null;
   targetDir = directoryPathProject;
-  watchImages(win, projectPath, targetUserDir);
+  watchImages(win, projectPath, targetUserDir, onSynchronized);
 
   try {
     return { status: 'success', localPath: `${preparePathForFrontend(projectPath)}`, fileImages: syncImagesIncrementally(projectPath, targetUserDir) };

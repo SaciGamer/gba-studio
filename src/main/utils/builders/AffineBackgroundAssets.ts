@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { writeBuildFileIfChanged } from './WriteBuildFile';
 import path from 'path';
 import type { ResourceFile } from '../types/BuildTypes';
 import { toRuntimeBackground } from '../types/RuntimeResources';
@@ -64,7 +65,7 @@ export function prepareAffineBackgrounds(resources: ResourceFile[], graphicsDir:
     const descriptorPath = path.join(graphicsDir, graphic + '.json');
     const descriptor = JSON.parse(fs.readFileSync(descriptorPath, 'utf8'));
     if (descriptor.type !== 'regular_bg') throw new Error(`Affine conversion requires a tiled background: ${graphic}`);
-    fs.writeFileSync(descriptorPath, JSON.stringify({ ...descriptor, tiles_compression: 'none', map_compression: 'none', palette_compression: 'none' }));
+    writeBuildFileIfChanged(descriptorPath, JSON.stringify({ ...descriptor, tiles_compression: 'none', map_compression: 'none', palette_compression: 'none' }));
   }
   return [...plans.values()];
 }
@@ -158,7 +159,7 @@ export function materializeAffineBackgrounds(plans: Plan[], buildDir: string): v
       }
       const symbol = plan.name + '_gbas_affine';
       const text = `#pragma once\n#include "bn_affine_bg_item.h"\n#include "bn_tile.h"\n#include "bn_color.h"\nnamespace bn::affine_bg_items {\nalignas(4) inline constexpr tile ${symbol}_tiles[] = {\n${tiles.map(words => '{{' + words.map(word => '0x' + word.toString(16) + 'u').join(',') + '}}').join(',\n')}\n};\nalignas(4) inline constexpr color ${symbol}_colors[] = {${converted.colors.map(color => `color(${color & 31},${color >>> 5 & 31},${color >>> 10 & 31})`).join(',')}};\nalignas(4) inline constexpr affine_bg_map_cell ${symbol}_map[] = {${converted.cells.join(',')}};\ninline constexpr affine_bg_item ${plan.name}(affine_bg_tiles_item(span<const tile>(${symbol}_tiles, ${tiles.length})), bg_palette_item(span<const color>(${symbol}_colors, ${converted.colors.length}), bpp_mode::BPP_8), affine_bg_map_item(${symbol}_map[0], size(${size[1]}, ${size[2]}), compression_type::NONE));\n}\n`;
-      fs.writeFileSync(path.join(buildDir, `bn_affine_bg_items_${plan.name}.h`), '// GBA_STUDIO_AFFINE\n' + text);
+      writeBuildFileIfChanged(path.join(buildDir, `bn_affine_bg_items_${plan.name}.h`), '// GBA_STUDIO_AFFINE\n' + text);
       if (plan.scene) {
         plan.scene.tileAnimations = [...(plan.scene.tileAnimations ?? []).filter((animation: any) => animation.layerId !== plan.layer.layerId), ...converted.animations];
         if (plan.scene.tileAnimations.length > 32) throw new Error('more than 32 runtime tile animation variants');

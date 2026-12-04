@@ -1,17 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { Modal, Input, Button, Space, message, Form, Divider, Switch, Typography, Radio, Row, Col, Checkbox } from 'antd';
 import StepInputNumber, { InputNumber } from './StepInputNumber';
-import { FolderOutlined, CheckCircleOutlined, ExclamationCircleOutlined, CloudDownloadOutlined } from '@ant-design/icons';
+import { FolderOutlined, CheckCircleOutlined, ExclamationCircleOutlined, CloudDownloadOutlined } from '@/components/common/EditorIcons';
 import { useI18n } from '@/i18n/I18n';
 
 const PreferencesModal: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
   const { t } = useI18n();
+  const [modal, modalContext] = Modal.useModal();
   const [tempBuildPath, setTempBuildPath] = useState('');
   const [tempProjectBackupLimit, setTempProjectBackupLimit] = useState<number | ''>(5);
   const [historyLimit, setHistoryLimit] = useState<number | ''>(50);
+  const [imageEditorPath, setImageEditorPath] = useState('');
   const [parallelBuild, setParallelBuild] = useState(false);
   const [buildThreads, setBuildThreads] = useState(1);
   const [cpuCount, setCpuCount] = useState(1);
+  const [emulatorPauseWhenHidden, setEmulatorPauseWhenHidden] = useState(true);
   const [gameWorldPanInertia, setGameWorldPanInertia] = useState(true);
   const [gameWorldMovementMode, setGameWorldMovementMode] = useState<'free' | 'grid'>('grid');
   const [sceneObjectSnapSize, setSceneObjectSnapSize] = useState<8 | 16>(8);
@@ -35,11 +38,13 @@ const PreferencesModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
         setTempBuildPath(tb || '');
         setTempProjectBackupLimit(backupLimit ?? 5);
         setHistoryLimit(savedHistoryLimit ?? 50);
+        setImageEditorPath(preferences?.imageEditorPath ?? '');
         const availableThreads = Math.max(1, Number(availableCpuCount) || 1);
         const configuredThreads = Number(buildConfig?.parallel) || 1;
         setCpuCount(availableThreads);
         setParallelBuild(configuredThreads > 1);
         setBuildThreads(Math.min(availableThreads, Math.max(1, configuredThreads)));
+        setEmulatorPauseWhenHidden(preferences?.emulatorPauseWhenHidden !== false);
         setGameWorldPanInertia(preferences?.gameWorldPanInertia !== false);
         setGameWorldMovementMode(preferences?.gameWorldMovementMode === 'free' ? 'free' : 'grid');
         setSceneObjectSnapSize(preferences?.sceneObjectSnapSize === 16 ? 16 : 8);
@@ -71,12 +76,14 @@ const PreferencesModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
       await window.electronAPI.setTempProjectBackupLimit(Number(tempProjectBackupLimit || 0));
       const safeHistoryLimit = Math.max(1, Math.min(500, Math.floor(Number(historyLimit) || 50)));
       await window.electronAPI.setHistoryLimit(safeHistoryLimit);
+      await window.electronAPI.setImageEditorPath(imageEditorPath);
       window.dispatchEvent(new CustomEvent('gba-studio:history-limit', { detail: safeHistoryLimit }));
       await window.electronAPI.setBuildConfig({
         parallel: parallelBuild ? Math.min(cpuCount, Math.max(2, buildThreads)) : 1,
         optimizationLevel: 'O2',
         verbose: false,
       });
+      await window.electronAPI.setEmulatorPreferences({ emulatorPauseWhenHidden });
       await window.electronAPI.setGameWorldPreferences({
         panInertia: gameWorldPanInertia,
         movementMode: gameWorldMovementMode,
@@ -92,37 +99,43 @@ const PreferencesModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
       message.success('Preferences saved');
       onClose();
     } catch (err) {
-      message.error('Failed to save preferences');
+      message.error(t('dialogs.preferencesSaveFailed'));
     }
   };
 
   const clearTemporaryData = async () => {
-    const confirmed = window.confirm('This will clear temporary project data. The currently open project sandbox will be preserved. Continue?');
+    const confirmed = await new Promise<boolean>(resolve => modal.confirm({
+      title: t('dialogs.clearTempTitle'), content: t('dialogs.clearTempDetail'),
+      okText: t('dialogs.clearTempAction'), cancelText: t('dialogs.cancel'),
+      okButtonProps: { danger: true }, onOk: () => resolve(true), onCancel: () => resolve(false),
+    }));
     if (!confirmed) {
       return;
     }
 
     try {
       await window.electronAPI.clearTempProjectData();
-      message.success('Temporary project data cleared');
+      message.success(t('dialogs.tempCleared'));
     } catch (err) {
       console.error(err);
-      message.error('Failed to clear temporary project data');
+      message.error(t('dialogs.tempClearFailed'));
     }
   };
 
   return (
-    <Modal open={open} title="Preferences" onCancel={() => { void save(); }} maskClosable footer={null} width={800}>
+    <>{modalContext}<Modal open={open} title={t('preferences.title')} onCancel={() => { void save(); }} maskClosable footer={null} width={960}>
       <Form layout="vertical">
         <Space direction="vertical" size={0} style={{ marginBottom: 24, display: 'flex' }}>
-          <Typography.Text strong>GBA Studio Configuration</Typography.Text>
+          <Typography.Text strong>{t('preferences.heading')}</Typography.Text>
           <Typography.Text type="secondary">{t('preferences.configurationDescription')}</Typography.Text>
         </Space>
 
-        <Divider>History</Divider>
+        <Row gutter={[24, 16]}>
+        <Col xs={24} md={12} data-testid="preferences-history-column">
+        <Divider>{t('preferences.history')}</Divider>
         <Form.Item
-          label="Undo and Redo history limit"
-          extra="Maximum number of project states kept for undo and redo across all editors."
+          label={t('preferences.historyLimit')}
+          extra={t('preferences.historyHelp')}
         >
           <InputNumber
             min={1}
@@ -133,8 +146,21 @@ const PreferencesModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
             style={{ width: 180 }}
           />
         </Form.Item>
-
-        <Divider>Canvas Configuration</Divider>
+        </Col>
+        <Col xs={24} md={12} data-testid="preferences-image-editor-column">
+          <Divider>{t('imageEditor.title')}</Divider>
+          <Form.Item label={t('imageEditor.executable')} extra={t('imageEditor.preferenceHelp')}>
+            <Space.Compact style={{ width: '100%' }}>
+              <Input aria-label={t('imageEditor.executable')} value={imageEditorPath} allowClear onChange={event => setImageEditorPath(event.target.value)} />
+              <Button aria-label={t('preferences.browse')} icon={<FolderOutlined />} onClick={async () => {
+                try { const selected = await window.electronAPI.selectImageEditor(); if (selected) setImageEditorPath(selected); }
+                catch { message.error(t('imageEditor.invalidExecutable')); }
+              }}>{t('preferences.browse')}</Button>
+            </Space.Compact>
+          </Form.Item>
+        </Col>
+        </Row>
+        <Divider>{t('preferences.canvas')}</Divider>
         <Row gutter={[24, 16]}>
         <Col xs={24} sm={12}>
         <Form.Item label={t('preferences.panInertia')} extra={t('preferences.panInertiaDescription')}>
@@ -145,6 +171,7 @@ const PreferencesModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
             onChange={setGameWorldPanInertia}
           />
         </Form.Item>
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 24, flexWrap: 'wrap' }}>
         <Form.Item label={t('preferences.sceneMovement')}>
           <Radio.Group
             data-testid="preferences-game-world-movement-mode"
@@ -170,7 +197,7 @@ const PreferencesModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
             options={[{ value: 8, label: '8×8 px' }, { value: 16, label: '16×16 px' }]}
           />
         </Form.Item>
-
+        </div>
         </Col>
         <Col xs={24} sm={12}>
           <Form.Item label={t('preferences.recenter')} extra={t('preferences.recenterDescription')}>
@@ -184,24 +211,26 @@ const PreferencesModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
         </Col>
         </Row>
 
-        <Divider>Build Configuration</Divider>
+        <Row gutter={[24, 16]}>
+        <Col xs={24} md={12} data-testid="preferences-build-column">
+        <Divider>{t('preferences.build')}</Divider>
         {/* Temporary Build Path */}
         <Form.Item 
-          label="Temporary Build Path" 
+          label={t('preferences.tempPath')}
           required
         >
           <Space.Compact style={{ width: '100%' }}>
             <Input 
-              value={tempBuildPath} 
+              dir="ltr" value={tempBuildPath}
               onChange={(e) => setTempBuildPath(e.target.value)} 
-              placeholder="Where to store temporary build files"
+              placeholder={t('preferences.tempPathHelp')}
               readOnly
             />
-            <Button icon={<FolderOutlined />} onClick={selectTempBuildPath}>Browse</Button>
+            <Button icon={<FolderOutlined />} onClick={selectTempBuildPath}>{t('preferences.browse')}</Button>
           </Space.Compact>
         </Form.Item>
 
-        <Form.Item label="Temporary Project Backups Limit">
+        <Form.Item label={t('preferences.backupLimit')}>
           <Input
             type="number"
             min={0}
@@ -209,15 +238,15 @@ const PreferencesModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
             step={1}
             value={tempProjectBackupLimit}
             onChange={(e) => setTempProjectBackupLimit(e.target.value === '' ? '' : Number(e.target.value))}
-            placeholder="Maximum temp project backups to keep"
+            placeholder={t('preferences.backupLimitHelp')}
           />
         </Form.Item>
 
         <Form.Item
-          label="Parallel Butano Build"
+          label={t('preferences.parallelBuild')}
           extra={cpuCount > 1
-            ? `Uses multiple CPU threads during compilation (up to ${cpuCount} available).`
-            : 'This computer has one CPU thread available, so parallel compilation is unavailable.'}
+            ? t('preferences.parallelHelp', { count: cpuCount })
+            : t('preferences.singleThread')}
         >
           <Space direction="vertical" style={{ width: '100%' }}>
             <Switch
@@ -231,7 +260,7 @@ const PreferencesModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
                 max={cpuCount}
                 value={buildThreads}
                 onChange={(value) => setBuildThreads(Math.max(2, Number(value) || 2))}
-                addonBefore="Threads"
+                addonBefore={t('preferences.threads')}
                 style={{ width: 180 }}
               />
             )}
@@ -240,12 +269,19 @@ const PreferencesModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
 
         <Form.Item>
           <Space>
-            <Button danger onClick={clearTemporaryData}>Clear Temp Folder</Button>
+            <Button danger onClick={clearTemporaryData}>{t('dialogs.clearTempAction')}</Button>
           </Space>
         </Form.Item>
-
+        </Col>
+        <Col xs={24} md={12} data-testid="preferences-emulator-column">
+          <Divider>{t('preferences.emulator.title')}</Divider>
+          <Form.Item label={t('preferences.emulator.pauseHidden')} extra={t('preferences.emulator.pauseHiddenHelp')}>
+            <Switch data-testid="preferences-emulator-pause-hidden" aria-label={t('preferences.emulator.pauseHidden')} checked={emulatorPauseWhenHidden} onChange={setEmulatorPauseWhenHidden} />
+          </Form.Item>
+        </Col>
+        </Row>
       </Form>
-    </Modal>
+    </Modal></>
   );
 };
 

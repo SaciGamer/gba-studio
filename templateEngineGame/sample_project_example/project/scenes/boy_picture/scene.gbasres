@@ -63,6 +63,7 @@
     },
     {
       "id": "4c4eda22-e7b3-4c18-8daf-88b5421dcfcd",
+      "version": 1,
       "command": "EVENT_FADE_IN",
       "args": {
         "speed": 2,
@@ -208,6 +209,7 @@
               "then": [
                 {
                   "id": "266ad761-153b-4f0f-96b8-8c08a662f5c2",
+                  "version": 1,
                   "command": "EVENT_SWITCH_CASE",
                   "args": {
                     "value": {
@@ -246,6 +248,7 @@
                 },
                 {
                   "id": "57ec6a46-8b12-46a9-90ce-eef8889469de",
+                  "version": 1,
                   "command": "EVENT_SWITCH_CASE",
                   "args": {
                     "value": {
@@ -284,6 +287,7 @@
                 },
                 {
                   "id": "0aaf048e-4f43-4229-971d-8a8bf3a58617",
+                  "version": 1,
                   "command": "EVENT_SWITCH_CASE",
                   "args": {
                     "value": {

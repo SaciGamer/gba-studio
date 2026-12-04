@@ -1,3 +1,4 @@
+import ar_EG from 'antd/locale/ar_EG';
 import { ConfigProvider, Layout, Spin } from 'antd';
 import en_US from 'antd/locale/en_US';
 import es_ES from 'antd/locale/es_ES';
@@ -6,7 +7,7 @@ import pt_BR from 'antd/locale/pt_BR';
 import React, { useEffect, useState } from 'react';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 
-import { LayoutOutlined } from '@ant-design/icons';
+import { LayoutOutlined } from '@/components/common/EditorIcons';
 import { Content } from 'antd/es/layout/layout';
 import { Locale } from 'antd/es/locale';
 import About from './components/pages/about/About';
@@ -19,9 +20,10 @@ import PreferencesModal from './components/PreferencesModal';
 import './components/themes/globalStyles.css'; // Importe o arquivo CSS global
 import Themes from './components/themes/Themes';
 import AppProvider from './providers/AppProviders';
-import { AppLanguage, I18nProvider, resolveLanguage } from './i18n/I18n';
+import { AppLanguage, getLanguageDirection, I18nProvider, resolveLanguage } from './i18n/I18n';
 import { clearImageCache } from './utils/imageCache';
 import { clearPaletteTransparentImageCache } from './utils/paletteTransparency';
+import { consumeRenameWatch } from './utils/imageAssetRename';
 import { shareInFlightRequest } from './utils/inFlightRequest';
 
 interface Preferences {
@@ -98,6 +100,9 @@ const App: React.FC = () => {
       const resolvedLanguage = resolveLanguage(language);
       let localeModule;
       switch (resolvedLanguage) {
+        case 'ar_SA':
+          localeModule = ar_EG;
+          break;
         case 'pt_BR':
           localeModule = pt_BR;
           break;
@@ -179,7 +184,10 @@ const App: React.FC = () => {
       window.dispatchEvent(new Event('gba-studio:assets-reloaded'));
     };
     const reloadAssets = () => notifyAssetsReloaded();
-    const handleWatchedAssets = () => notifyAssetsReloaded();
+    const handleWatchedAssets = (_event: unknown, directory: string, filenames: string[]) => {
+      if (typeof directory === 'string' && Array.isArray(filenames) && consumeRenameWatch(directory, filenames)) return;
+      notifyAssetsReloaded();
+    };
     window.electronAPI.on('reload-assets', reloadAssets);
     window.electronAPI.on('update-images', handleWatchedAssets);
     return () => {
@@ -266,7 +274,7 @@ const App: React.FC = () => {
 
   if (isLoading) {
     return (
-      <ConfigProvider theme={theme} locale={locale} select={{ showSearch: true }}>
+      <ConfigProvider theme={theme} locale={locale} direction={getLanguageDirection(language)} select={{ showSearch: true }}>
         <Layout style={{ height: '100vh', display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
           <Spin size="large" percent={'auto'} indicator={<LayoutOutlined spin />} />
         </Layout>
@@ -278,6 +286,7 @@ const App: React.FC = () => {
     <ConfigProvider
       theme={theme}
       locale={locale}
+      direction={getLanguageDirection(language)}
       select={{ showSearch: true }}
     // wave={{
     //   disabled: false, // Desabilitar o efeito de onda
@@ -310,9 +319,9 @@ const App: React.FC = () => {
     // floatButtonGroup={{ size: 'large' }}
     >
       <I18nProvider language={language}>
-        <AppProvider>
+        <AppProvider enabled={!/^#\/?(?:emulator|runtime-monitor)(?:\?|\/|$)/.test(window.location.hash)}>
           <HashRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-            <Content className={`gba-theme gba-theme-${themeName}`} data-theme={themeName} style={{ height: '100vh', filter: isWindowActive ? 'none' : 'grayscale(100%)' }}>
+            <Content dir={getLanguageDirection(language)} className={`gba-theme gba-theme-${themeName}`} data-theme={themeName} style={{ height: '100vh', filter: isWindowActive ? 'none' : 'grayscale(100%)' }}>
               <Routes>
                 <Route path="/launcher" element={<Launcher />} />
                 <Route path="/engine" element={<Engine />} />

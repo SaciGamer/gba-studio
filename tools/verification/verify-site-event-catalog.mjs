@@ -1,74 +1,25 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import ts from 'typescript';
+import { catalog as runtimeCatalog } from '../../tests/helpers/event-catalog.mjs';
 
 const appRoot = path.resolve(import.meta.dirname, '../..');
 const siteRoot = process.argv[2] ? path.resolve(process.argv[2]) : path.resolve(appRoot, '..', 'gba-studio-site');
-const catalogPath = path.join(appRoot, 'src', 'shared', 'events', 'eventCatalog.ts');
 const docsPaths = [
   { locale: 'en', file: path.join(siteRoot, 'docs', 'reference', 'events.md') },
   { locale: 'pt', file: path.join(siteRoot, 'i18n', 'pt', 'docusaurus-plugin-content-docs', 'current', 'reference', 'events.md') },
   { locale: 'es', file: path.join(siteRoot, 'i18n', 'es', 'docusaurus-plugin-content-docs', 'current', 'reference', 'events.md') },
 ];
-const source = ts.createSourceFile(catalogPath, fs.readFileSync(catalogPath, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-let catalog;
-let defaultsNode;
-const unwrap = node => ts.isSatisfiesExpression(node) || ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) ? unwrap(node.expression) : node;
-const literal = node => {
-  if (!node) return undefined;
-  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
-  if (ts.isNumericLiteral(node)) return Number(node.text);
-  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken) return -Number(literal(node.operand));
-  if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
-  if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
-  if (node.kind === ts.SyntaxKind.NullKeyword) return null;
-  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'fill') {
-    const array = node.expression.expression;
-    if (ts.isCallExpression(array) && ts.isIdentifier(array.expression) && array.expression.text === 'Array') {
-      const length = literal(array.arguments[0]);
-      if (Number.isInteger(length) && length >= 0 && length <= 1024) return Array(length).fill(literal(node.arguments[0]));
-    }
-  }
-  if (ts.isArrayLiteralExpression(node)) return node.elements.map(literal);
-  if (ts.isObjectLiteralExpression(node)) return Object.fromEntries(node.properties.filter(ts.isPropertyAssignment).map(p => [p.name.getText(source).replace(/^['"]|['"]$/g, ''), literal(p.initializer)]));
-  return undefined;
-};
-for (const statement of source.statements) {
-  if (!ts.isVariableStatement(statement)) continue;
-  for (const declaration of statement.declarationList.declarations) {
-    if (ts.isIdentifier(declaration.name) && declaration.name.text === 'EVENT_DEFAULTS' && declaration.initializer) defaultsNode = unwrap(declaration.initializer);
-  }
-}
-
-for (const statement of source.statements) {
-  if (!ts.isVariableStatement(statement)) continue;
-  for (const declaration of statement.declarationList.declarations) {
-    if (ts.isIdentifier(declaration.name) && declaration.name.text === 'EVENT_CATALOG' && declaration.initializer) {
-      const initializer = unwrap(declaration.initializer);
-      if (!ts.isArrayLiteralExpression(initializer)) continue;
-      catalog = initializer.elements.map((entry) => {
-        const values = new Map();
-        if (!ts.isObjectLiteralExpression(entry)) throw new Error('Unexpected event catalog entry shape.');
-        for (const property of entry.properties) {
-          if (!ts.isPropertyAssignment(property)) continue;
-          const key = property.name.getText(source).replace(/^['"]|['"]$/g, '');
-          values.set(key, property.initializer);
-        }
-        const payload = values.get('payload');
-        const fields = ts.isObjectLiteralExpression(payload) ? payload.properties.filter(ts.isPropertyAssignment).map(property => {
-          const definition = unwrap(property.initializer);
-          const field = new Map(ts.isObjectLiteralExpression(definition) ? definition.properties.filter(ts.isPropertyAssignment).map(p => [p.name.getText(source).replace(/^['"]|['"]$/g, ''), p.initializer]) : []);
-          return { name: property.name.getText(source).replace(/^['"]|['"]$/g, ''), type: literal(field.get('type')), required: literal(field.get('required')), min: literal(field.get('min')), max: literal(field.get('max')) };
-        }) : [];
-        const code = literal(values.get('code'));
-        const defaults = ts.isObjectLiteralExpression(defaultsNode) ? defaultsNode.properties.find(p => ts.isPropertyAssignment(p) && p.name.getText(source).replace(/^['"]|['"]$/g, '') === code)?.initializer : undefined;
-        return { code, version: literal(values.get('version')), category: literal(values.get('category')), execution: literal(values.get('execution')), payload: fields, defaults: literal(defaults) ?? {} };
-      });
-    }
-  }
-}
-
-if (!catalog?.length) throw new Error(`Could not read EVENT_CATALOG in ${catalogPath}`);
+const catalog = runtimeCatalog.EVENT_CATALOG.map(entry => ({
+  ...entry,
+  payload: Object.entries(entry.payload).map(([name, field]) => ({
+    name,
+    type: field.type,
+    required: field.required,
+    min: field.min,
+    max: field.max,
+  })),
+  defaults: runtimeCatalog.EVENT_DEFAULTS[entry.code] ?? {},
+}));
 const documentedByLocale = new Map();
 for (const { locale, file } of docsPaths) {
   const markdown = fs.readFileSync(file, 'utf8');

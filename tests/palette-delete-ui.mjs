@@ -16,7 +16,7 @@ const bundle = await build({ stdin: { contents: fixture, resolveDir: process.cwd
     plugin.onResolve({ filter: /TrackerModuleViewer$/ }, () => ({ path: 'viewer', namespace: 'fixture' }));
     plugin.onResolve({ filter: /AppContexts$/ }, () => ({ path: 'context', namespace: 'fixture' }));
     plugin.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ loader: 'tsx', resolveDir: root, contents: args.path === 'viewer' ? 'export default function Viewer(){return null}'
-      : 'import{useState}from"react";export default function useAppContexts(){const[resource,setResource]=useState({palettes:[]});window.paletteState=resource.palettes;return{palettes:resource,setPalettes:setResource}}' }));
+      : 'import{useState}from"react";export default function useAppContexts(){const[resource,setResource]=useState({palettes:[]});window.paletteResource=resource;window.paletteState=resource.palettes;return{palettes:resource,setPalettes:setResource}}' }));
   } }] });
 const browser = await chromium.launch({ headless: true });
 try {
@@ -40,12 +40,14 @@ try {
   await expect(dialog).toHaveCount(0);
   await expect(rows).toHaveCount(defaultCount + 1);
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('gba-studio:palette-delete-request')));
+  const deletedId = await page.evaluate(() => window.paletteState.find(palette => palette.custom).id);
   await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(rows).toHaveCount(defaultCount);
   await expect(dialog).toHaveCount(0);
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('gba-studio:palette-delete-request')));
   await expect(page.getByText('Default palettes cannot be deleted. Only custom palettes can be deleted.', { exact: true })).toBeVisible();
   await expect(dialog).toHaveCount(0);
+  assert.ok((await page.evaluate(() => window.paletteResource.deletedPaletteIds)).includes(deletedId));
   assert.ok((await page.evaluate(() => window.paletteState)).every(palette => !palette.custom), 'default palettes remain protected');
   assert.deepEqual(errors, []);
   console.log('Palettes: no trash icons, selected custom palette deletion, cancellation and default-palette protection passed.');

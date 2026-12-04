@@ -4,8 +4,8 @@ import type { RuntimeScript } from '../types/RuntimeScript';
 
 export type RuntimeModule = 'core' | 'graphics' | 'input' | 'camera' | 'startup' | 'audio-backend' | 'audio'
   | 'scripts' | 'variables' | 'numeric' | 'triggers' | 'actors' | 'physics' | 'motion' | 'pathfinding'
-  | 'fade' | 'scene-change' | 'layers' | 'wait' | 'wait-input' | 'wait-signal' | 'dialogue' | 'ui' | 'ui-animation'
-  | 'background-animation' | 'background-transform' | 'sprite-effects' | 'choices' | 'combat' | 'shooter' | 'spawner' | 'save' | 'rumble' | 'hbe' | 'script-inputs';
+  | 'fade' | 'transition-mask' | 'scene-change' | 'layers' | 'wait' | 'wait-input' | 'wait-signal' | 'dialogue' | 'ui' | 'ui-image' | 'ui-animation'
+  | 'background-animation' | 'background-fade' | 'background-transform' | 'sprite-effects' | 'choices' | 'combat' | 'shooter' | 'spawner' | 'save' | 'rumble' | 'hbe' | 'script-inputs';
 
 interface ModuleDefinition { dependencies: readonly RuntimeModule[]; sources: readonly string[]; headers: readonly string[] }
 const module = (dependencies: readonly RuntimeModule[], sources: readonly string[], headers: readonly string[]): ModuleDefinition => ({ dependencies, sources, headers });
@@ -13,8 +13,8 @@ const module = (dependencies: readonly RuntimeModule[], sources: readonly string
 /** Source ownership and dependency closure, independent of event display labels. */
 export const RUNTIME_MODULES: Readonly<Record<RuntimeModule, ModuleDefinition>> = {
   core: module(['graphics', 'input', 'camera', 'startup'], ['main.cpp', 'game.cpp', 'resource_registry.cpp', 'runtime_monitor.cpp'],
-    ['game.h', 'resource_registry.h', 'resource_types.h', 'local_variables.h', 'runtime_capacity.h', 'player_physics.h', 'runtime_monitor.h', 'utils.h', 'numeric_values.h', 'combat_config.h', 'shooter_config.h', 'spawner_timeline.h', 'event_change_layer.h', 'gba_studio_features.h']),
-  graphics: module([], ['graphics_manager.cpp'], ['graphics_manager.h', 'actor_motion_physics.h']),
+    ['game.h', 'resource_registry.h', 'resource_types.h', 'execution_pause.h', 'local_variables.h', 'ui_animation.h', 'runtime_capacity.h', 'player_physics.h', 'runtime_monitor.h', 'utils.h', 'numeric_values.h', 'combat_config.h', 'shooter_config.h', 'spawner_timeline.h', 'event_change_layer.h', 'gba_studio_features.h']),
+  graphics: module([], ['graphics_manager.cpp', 'graphics_registry.cpp'], ['graphics_manager.h', 'animation_lookup.h', 'sprite_animation_timing.h', 'actor_copy.h', 'actor_flip.h', 'graphics_registry.h', 'actor_motion_physics.h', 'background_tile_stream.h', 'background_tile_stream_state.h']),
   input: module([], ['input_manager.cpp'], ['input_manager.h', 'runtime_name.h']),
   camera: module(['graphics'], ['camera_manager.cpp'], ['camera_manager.h']),
   startup: module(['graphics', 'fade', 'audio-backend'], ['startup.cpp'], ['startup.h', 'startup_intro_frames.h']),
@@ -30,8 +30,10 @@ export const RUNTIME_MODULES: Readonly<Record<RuntimeModule, ModuleDefinition>> 
   motion: module(['graphics', 'camera', 'physics'], ['actor_motion_manager.cpp'], ['actor_motion_manager.h', 'actor_motion_physics.h', 'actor_motion_path.h', 'event_motion.h']),
   pathfinding: module(['motion'], [], ['actor_motion_path.h']),
   fade: module([], ['event_fade.cpp'], ['event_fade.h']),
+  'transition-mask': module(['fade', 'hbe'], [], []),
   'scene-change': module(['graphics', 'scripts', 'fade'], ['event_change_scene.cpp'], ['event_change_scene.h']),
   layers: module(['graphics'], ['event_change_layer.cpp'], ['event_change_layer.h']),
+  'background-fade': module(['graphics'], [], []),
   'background-transform': module(['layers'], [], []),
   'background-animation': module(['layers'], [], ['background_animation_clock.h', 'background_animation_bitmap.h']),
   wait: module([], ['event_wait.cpp'], ['event_wait.h']),
@@ -39,9 +41,10 @@ export const RUNTIME_MODULES: Readonly<Record<RuntimeModule, ModuleDefinition>> 
   'wait-signal': module(['shooter'], ['event_wait_signal.cpp'], ['event_wait_signal.h']),
   dialogue: module(['input', 'graphics', 'variables'], ['dialogue_manager.cpp'], ['dialogue_manager.h', 'menu_layout.h']),
   ui: module(['dialogue'], [], []),
+  'ui-image': module(['ui'], [], []),
   'ui-animation': module(['ui'], [], []),
   choices: module(['dialogue', 'input', 'variables'], [], []),
-  'sprite-effects': module(['graphics'], [], ['actor_visual_colors.h']),
+  'sprite-effects': module(['graphics'], [], ['actor_visual_colors.h', 'composed_scale_frames.h']),
   combat: module([], ['combat_manager.cpp'], ['combat_manager.h', 'combat_config.h']),
   shooter: module(['combat', 'spawner', 'actors', 'graphics'], ['shooter_kit.cpp'], ['shooter_kit.h', 'shooter_config.h']),
   spawner: module(['actors'], ['spawner_timeline_manager.cpp'], ['spawner_timeline_manager.h', 'spawner_timeline.h']),
@@ -51,18 +54,21 @@ export const RUNTIME_MODULES: Readonly<Record<RuntimeModule, ModuleDefinition>> 
 };
 
 const STRATEGY_MODULES: Readonly<Record<EventCompilerStrategy, readonly RuntimeModule[]>> = {
+  'execution-pause': ['scripts'],
   'button-action': ['input', 'scripts'], physics: ['graphics', 'physics', 'actors'], 'trigger-state': ['triggers'], 'actor-facing': ['actors', 'scripts'], 'actor-state': ['actors'], wait: ['wait'], fade: ['fade'], 'fade-options': ['fade'], 'scene-change': ['scene-change'], camera: ['camera'],
   layer: ['layers'], visibility: ['layers'], 'background-scroll': ['layers'], 'background-parallax': ['layers'], 'background-transform': ['background-transform'], 'background-animation': ['background-animation'], palette: ['layers'],
   variable: ['variables'], if: ['variables'], 'call-script': ['scripts'], while: ['variables'], for: ['variables'], break: [], continue: [],
   'actor-move': ['actors', 'graphics'], 'actor-spawn': ['actors'], 'actor-remove': ['actors'], 'actor-visible': ['actors'], 'actor-hide': ['actors'], 'actor-show': ['actors'], 'show-emote': ['graphics'],
+  'background-fade': ['background-fade'],
+  'actor-fade': ['actors', 'sprite-effects'],
   'actor-hide-all': ['graphics'], 'actor-show-all': ['graphics'], 'actor-animation-speed': ['actors'], 'actor-animation': ['actors', 'graphics'], 'actor-priority': ['actors'], 'sprite-effect': ['sprite-effects'],
   'audio-play': ['audio'], 'audio-sound': ['audio'], 'audio-sound-stop': ['audio'], 'audio-stop': ['audio'], 'audio-volume': ['audio'], 'audio-resume': ['audio'], 'audio-pause': ['audio'], 'audio-fade': ['audio'], rumble: ['rumble'],
   dialogue: ['dialogue'], 'dialogue-hide': ['dialogue'], 'dialogue-choice': ['choices'], 'variable-text': ['dialogue', 'variables'],
-  'ui-text': ['ui'], 'ui-value': ['ui'], 'ui-animate': ['ui-animation'], 'ui-lifecycle': ['ui'], save: ['save'],
+  'ui-image': ['ui-image'], 'ui-text': ['ui'], 'ui-value': ['ui'], 'ui-animate': ['ui-animation'], 'ui-lifecycle': ['ui'], save: ['save'],
   'wait-button': ['input'], 'wait-input': ['wait-input'], 'attach-button': ['input'], 'remove-button-script': ['input'], 'pause-until-button-pressed': ['input'], 'if-button-held': ['input'], 'input-group': ['input'],
   'shooter-start': ['shooter'], 'shooter-load-stage': ['shooter'], 'shooter-background-mode': ['shooter'], 'shooter-pause': ['shooter'], 'shooter-stop': ['shooter'],
   'shooter-player-enabled': ['shooter'], 'shooter-clear': ['shooter'], 'shooter-boss': ['shooter'], 'shooter-boss-phase': ['shooter'], 'shooter-wait-signal': ['wait-signal'], 'shooter-stat': ['shooter'], 'shooter-grant': ['shooter'],
-  hbe: ['hbe'], 'blend-alpha': ['graphics'],
+  hbe: ['hbe'], 'actor-copy': ['actors', 'graphics'], 'actor-blend': ['actors', 'graphics'], 'blend-alpha': ['graphics'], 'background-color': ['graphics'],
 };
 
 export interface RuntimeFeatureManifest {
@@ -114,6 +120,7 @@ export function createRuntimeFeatureManifest(resources: readonly RuntimeResource
       const reason = `event:${command.command}:${owner}:${command.id}`;
       requireModule('scripts', reason);
       for (const dependency of STRATEGY_MODULES[strategy]) requireModule(dependency, reason);
+      if ((strategy === 'fade' || strategy === 'scene-change') && command.args.transitionMask) requireModule('transition-mask', reason);
       if (numeric(command.args)) requireModule('numeric', reason);
       if (command.command === 'EVENT_CALL_SCRIPT' && (command.args.arguments as any[])?.length) requireModule('script-inputs', reason);
       if (command.command === 'EVENT_CALL_SCRIPT') {
@@ -137,6 +144,7 @@ export function createRuntimeFeatureManifest(resources: readonly RuntimeResource
     }
     if (resource._resourceType === 'variables' && resource.variables.length) requireModule('variables', 'resource:variables');
     if (resource._resourceType === 'scene') {
+      if (resource.playerSpriteId) requireModule('physics', `scene:${resource.id}:player:${resource.playerSpriteId}`);
       if (['SHOOTER', 'SHMUP', "Shoot Em'Up"].includes(resource.sceneType)) requireModule('shooter', `scene:${resource.id}:${resource.sceneType}`);
       if (resource.actors.length) requireModule('actors', `scene:${resource.id}:actors`);
       if (resource.collisions.length) requireModule('physics', `scene:${resource.id}:collisions`);
@@ -176,7 +184,7 @@ export function createRuntimeFeatureManifest(resources: readonly RuntimeResource
 
 /** Activate only module boundaries already guarded and covered by native tests. */
 export function selectNativeRuntime(manifest: RuntimeFeatureManifest): { manifest: RuntimeFeatureManifest; featureHeader: string } {
-  const selectiveModules: RuntimeModule[] = ['background-animation', 'background-transform', 'actors', 'audio', 'choices', 'combat', 'dialogue', 'hbe', 'layers', 'motion', 'numeric', 'pathfinding', 'rumble', 'save', 'scene-change', 'scripts', 'script-inputs', 'shooter', 'spawner', 'sprite-effects', 'triggers', 'ui', 'ui-animation', 'variables', 'wait', 'wait-input', 'wait-signal'];
+  const selectiveModules: RuntimeModule[] = ['background-animation', 'background-fade', 'background-transform', 'actors', 'audio', 'choices', 'combat', 'dialogue', 'hbe', 'layers', 'motion', 'numeric', 'pathfinding', 'rumble', 'save', 'scene-change', 'scripts', 'script-inputs', 'shooter', 'spawner', 'sprite-effects', 'triggers', 'ui', 'ui-image', 'ui-animation', 'variables', 'wait', 'wait-input', 'wait-signal'];
   const requested = new Set(manifest.modules);
   const compiled = [...manifest.modules];
   const selected: RuntimeFeatureManifest = {
@@ -185,6 +193,6 @@ export function selectNativeRuntime(manifest: RuntimeFeatureManifest): { manifes
     sourceFiles: [...new Set(compiled.flatMap(name => RUNTIME_MODULES[name].sources.map(file => `src/${file}`)))].sort(),
     headerFiles: [...new Set(compiled.flatMap(name => RUNTIME_MODULES[name].headers.map(file => `include/${file}`)))].sort(),
   };
-  const flags = selectiveModules.map(name => `#define GBA_STUDIO_FEATURE_${name.toUpperCase().replaceAll('-', '_')} ${requested.has(name) ? 1 : 0}`).join('\n');
+  const flags = [...selectiveModules, 'transition-mask' as const].map(name => `#define GBA_STUDIO_FEATURE_${name.toUpperCase().replaceAll('-', '_')} ${requested.has(name) ? 1 : 0}`).join('\n');
   return { manifest: selected, featureHeader: `#ifndef GBA_STUDIO_FEATURES_H\n#define GBA_STUDIO_FEATURES_H\n// Generated from runtime-feature-manifest.json\n${flags}\n#endif\n` };
 }

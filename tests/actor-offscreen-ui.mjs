@@ -21,6 +21,8 @@ function Harness(){
   builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: 'export default()=>window.context;', loader: 'js' }));
   builder.onLoad({ filter: /components[\\/]RightPanel\.tsx$/ }, args => ({ contents: fs.readFileSync(args.path, 'utf8') + '\nexport { SceneObjectSettingsForm, PrefabSettingsForm };', loader: 'tsx', resolveDir: path.dirname(args.path) }));
   builder.onLoad({ filter: /(?:SelectNewEvent|ActorSpriteSheetPicker)\.tsx$/ }, () => ({ contents: 'export default()=>null;', loader: 'tsx' }));
+  // This fixture has no glyph previews; keep the worker outside its inline IIFE.
+  builder.onLoad({ filter: /glyphPreviewRenderer\.ts$/ }, () => ({ contents: 'export const renderGlyphPreview=async()=>undefined;', loader: 'ts' }));
 } }] });
 const browser = await chromium.launch({ headless: true });
 try {

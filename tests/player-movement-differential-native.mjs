@@ -30,7 +30,7 @@ struct GraphicsManager {
  int player_slot=0,sprite_count=1,player_world_x=100,player_world_y=100;
  std::optional<Sprite> sprites[1]{Sprite{}};const Sprites* sprite_resources[1]{};const Scenes* currentScene=nullptr;
  PlayerPhysics player_physics;int player_vertical_velocity_q8=0,player_vertical_remainder_q8=0,player_diagonal_remainder_q16=0,player_ignored_platform_index=-1;
- bool player_grounded=false,player_climbing=false,player_drop_through_active=false;std::string player_direction="right",animation;
+ bool player_grounded=false,player_climbing=false,player_drop_through_active=false;const char* player_diagonal_direction=nullptr;std::string player_direction="right",animation;
  bool player_on_ladder(int,int)const;
  void set_player_animation(bool moving,const char* type=nullptr){animation=(moving?"moving:":"idle:")+std::string(type?type:"");}
  void set_sprite_group_position(int,int,int){}

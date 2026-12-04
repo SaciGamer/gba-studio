@@ -1,4 +1,6 @@
+import { BuildCancellation, managedExecFile } from '../../services/BuildCancellation';
 import fs from 'node:fs';
+import { writeBuildFileIfChanged } from './WriteBuildFile';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -10,7 +12,7 @@ import { indexedTransparency, encodeSpriteBmp } from './spriteCanvasPixels';
 import { fitRegularBgBmp } from './regularBgDimensions';
 import { withEventContext } from '../events/EventDiagnostics';
 
-const execute = promisify(execFile);
+
 const bitmapScene = (scene: any) => ['logo', 'pointclick', 'pointnclick'].includes(String(scene.sceneType).toLowerCase().replace(/[^a-z]/g, ''));
 
 /** Mark editor-only sheets so preparation emits one complete copy in each required native mode. */
@@ -19,8 +21,9 @@ export function prepareBackgroundAnimationSheets(resources: ResourceFile[]): voi
   const visit = (value: any): void => {
     if (!value || typeof value !== 'object' || value._deleted) return;
     if (Array.isArray(value)) { value.forEach(visit); return; }
+    if (value.command && (value.args?.__comment || value.disabled || value.enabled === false)) return;
     if (value.command === BACKGROUND_ANIMATE) {
-      if (!value.args?.__comment && !value.disabled && value.enabled !== false) sheets.add(value.args?.backgroundId);
+      sheets.add(value.args?.backgroundId);
       visit(value.children); return;
     }
     for (const [key, child] of Object.entries(value)) {
@@ -37,7 +40,9 @@ export function prepareBackgroundAnimationSheets(resources: ResourceFile[]): voi
 }
 
 /** Prepare one complete sheet per native graphics mode, never one asset per frame. */
-export async function materializeBackgroundAnimations(resources: ResourceFile[], assetsDir: string, graphicsDir: string, magick: string): Promise<JsonResourceDefault[]> {
+export async function materializeBackgroundAnimations(resources: ResourceFile[], assetsDir: string, graphicsDir: string, magick: string, cancellation?: BuildCancellation): Promise<JsonResourceDefault[]> {
+  const execute = managedExecFile(cancellation);
+  await cancellation?.checkpoint();
   const definitions = new Map<string, any>(), events = new Map<string, any>(), modes = new Map<string, Set<'regular' | 'bitmap'>>();
   for (const file of resources) if (file.jsonContent?._resourceType === 'scripts')
     for (const definition of (file.jsonContent as any).scripts ?? []) if (!definition._deleted) definitions.set(definition.id, definition);
@@ -79,17 +84,20 @@ export async function materializeBackgroundAnimations(resources: ResourceFile[],
         const destination = path.join(graphicsDir, name + '.bmp');
         if (!fs.existsSync(destination) || !fs.existsSync(path.join(graphicsDir, name + '.json'))) {
           if (mode === 'bitmap') {
-            await execute(magick, [source, '-background', 'black', '-alpha', 'remove', '-alpha', 'off', '-type', 'TrueColor', '-gravity', 'NorthWest', '-extent', `${geometry.paddedImageWidth}x${geometry.paddedImageHeight}`, '-compress', 'None', `BMP3:${destination}`], { windowsHide: true });
+            const converted = await execute(magick, [source, '-background', 'black', '-alpha', 'remove', '-alpha', 'off', '-type', 'TrueColor', '-gravity', 'NorthWest', '-extent', `${geometry.paddedImageWidth}x${geometry.paddedImageHeight}`, '-compress', 'None', 'BMP3:-'], {
+              encoding: 'buffer', maxBuffer: geometry.paddedImageWidth * geometry.paddedImageHeight * 4 + 65536, windowsHide: true,
+            });
+            const bitmap = converted.stdout;
             if (mask) {
-              const bitmap = fs.readFileSync(destination), offset = bitmap.readUInt32LE(10);
+              const offset = bitmap.readUInt32LE(10);
               if (bitmap.readUInt16LE(28) !== 24) throw new Error('Expected a 24-bit direct bitmap sheet');
               const stride = Math.ceil(geometry.paddedImageWidth * 3 / 4) * 4;
               for (let row = 0; row < dimensions[1]; ++row) for (let col = 0; col < dimensions[0]; ++col) if (mask[row * dimensions[0] + col]) {
                 const pixel = offset + (geometry.paddedImageHeight - 1 - row) * stride + col * 3;
                 bitmap.fill(0, pixel, pixel + 3);
               }
-              fs.writeFileSync(destination, bitmap);
             }
+            writeBuildFileIfChanged(destination, bitmap);
           } else {
             // Use the same indexed BMP padding as ordinary backgrounds.
             const width = geometry.paddedImageWidth, height = geometry.paddedImageHeight;
@@ -103,9 +111,9 @@ export async function materializeBackgroundAnimations(resources: ResourceFile[],
               if (mask) for (let pixel = 0; pixel < mask.length; ++pixel) if (mask[pixel]) rgba[pixel * 4 + 3] = 0;
               bmp = encodeSpriteBmp(rgba, dimensions[0], dimensions[1]);
             }
-            fs.writeFileSync(destination, fitRegularBgBmp(bmp, width, height).data);
+            writeBuildFileIfChanged(destination, fitRegularBgBmp(bmp, width, height).data);
           }
-          fs.writeFileSync(path.join(graphicsDir, name + '.json'), JSON.stringify({ type: mode === 'regular' ? 'regular_bg' : 'direct_bitmap', compression: 'none' }));
+          writeBuildFileIfChanged(path.join(graphicsDir, name + '.json'), JSON.stringify({ type: mode === 'regular' ? 'regular_bg' : 'direct_bitmap', compression: 'none' }));
         }
         generated.set(name, { _resourceType: 'background', id: name, name, filename: name + '.bmp', hd: mode === 'bitmap',
           imageWidth: mode === 'regular' ? Math.ceil(geometry.paddedImageWidth / 256) * 256 : geometry.paddedImageWidth,

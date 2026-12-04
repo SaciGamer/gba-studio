@@ -1,0 +1,19 @@
+{
+  "id": "f35ecd0c-89d6-4629-b1a3-91cff6aeff89",
+  "_resourceType": "image-asset",
+  "folder": "backgrounds",
+  "filename": "background.bmp",
+  "sourceFilename": "background.bmp",
+  "aliases": [
+    "background.bmp",
+    "background"
+  ],
+  "fingerprint": "a17073bfb3a8d2646a3d7408833a4947e63c3b03bbc25ca155a3a3eb46f3b3c7",
+  "sourceSize": 66614,
+  "sourceModifiedAt": 1793464289168.4065,
+  "sourceFileId": "1090506678:19984723347255940",
+  "paletteTreatment": {
+    "equalize": true,
+    "limit": 0
+  }
+}

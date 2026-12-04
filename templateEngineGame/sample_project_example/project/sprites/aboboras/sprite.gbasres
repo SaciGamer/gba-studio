@@ -1,0 +1,22 @@
+{
+  "id": "09f90c38-b531-48ae-823f-e1dbd61e8f19",
+  "name": "aboboras",
+  "filename": "aboboras.png",
+  "_resourceType": "sprite",
+  "_deleted": false,
+  "imageWidth": 0,
+  "imageHeight": 0,
+  "playerFrameWidth": 16,
+  "playerFrameHeight": 16,
+  "playerFramesPerDirection": 4,
+  "playerAnimSpeed": 6,
+  "playerIdleFrame": 0,
+  "playerCanvasOriginX": 0,
+  "playerCanvasOriginY": 8,
+  "playerCollisionX": 0,
+  "playerCollisionY": 0,
+  "playerCollisionWidth": 16,
+  "playerCollisionHeight": 8,
+  "playerAnimations": [],
+  "playerAnimationStates": []
+}

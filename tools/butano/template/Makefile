@@ -35,7 +35,11 @@ TARGET      	:=  $(notdir $(CURDIR))
 BUILD       	:=  build
 LIBBUTANO   	:=  $(BUTANO)/butano
 # LIBBUTANOTILED 	:=  $(BUTANOTILED)
-PYTHON      	:=  python
+ifeq ($(OS),Windows_NT)
+PYTHON ?= python
+else
+PYTHON ?= python3
+endif
 SOURCES     	:=  src $(BUILD)/src
 INCLUDES    	:=  include $(BUILD)/include common/include
 DATA        	:=

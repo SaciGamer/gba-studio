@@ -1,4 +1,10 @@
+import { initialPlayerSpriteId } from './playerSprite';
 import { actorSpriteId } from './actorSprite';
+import { dialogueSpriteCount, menuSpriteCount } from './dialogueSpriteBudget';
+import { normalizeNumericValue } from './numericValues';
+import { transitionMaskKey, type TransitionMaskRef } from './transitionMask';
+
+export const GBA_OBJ_LIMIT = 128;
 
 const shapes = [[8, 8], [16, 8], [8, 16], [16, 16], [32, 8], [8, 32], [32, 16], [16, 32], [32, 32], [64, 32], [32, 64], [64, 64]];
 export function spriteHardwareShape(width: number, height: number): number[] {
@@ -29,26 +35,41 @@ export function spriteObjectCount(sprite: any): number {
 export interface SceneSpriteBudget {
   initialSprites: number;
   peakSprites: number;
+  transitionSprites: number;
+  dialogueSprites: number;
+  transitionMasks: TransitionMaskRef[];
   unbounded: boolean;
   prefabCapacities: Record<string, number>;
 }
-interface State { actors: Set<string>; prefabs: Map<string, number>; player: boolean; stopped: boolean; flow?: 'break' | 'continue' }
+interface State { actors: Set<string>; prefabs: Map<string, number>; player: boolean; dialogue: number; stopped: boolean; flow?: 'break' | 'continue' }
+interface BudgetOptions {
+  sprites?: any[];
+  prefabs?: any[];
+  scripts?: any[];
+  playerSpriteId?: string;
+  hasPlayer?: boolean;
+  variables?: Parameters<typeof dialogueSpriteCount>[1];
+  transitionMaskSprites?: ReadonlyMap<string, number>;
+}
 
 /** Conservative simultaneous object demand, including script-created actors.
  * Hidden objects still occupy OAM. Mutually exclusive branches are alternatives;
  * despawn releases demand, while repeated persistent spawns reach the warning.
  */
-export function calculateSceneSpriteBudget(scene: any, options: { sprites?: any[]; prefabs?: any[]; scripts?: any[]; playerSpriteId?: string; hasPlayer?: boolean } = {}): SceneSpriteBudget {
+export function calculateSceneSpriteBudget(scene: any, options: BudgetOptions = {}): SceneSpriteBudget {
   const sprites = new Map((options.sprites ?? []).filter(value => !value._deleted).map(value => [value.id, value]));
   const prefabs = new Map((options.prefabs ?? []).filter(value => !value._deleted && value.type === 'actor').map(value => [value.id, value]));
   const scripts = new Map((options.scripts ?? []).filter(value => !value._deleted).map(value => [value.id, value]));
   const actors = new Map<string, any>((scene.actors ?? []).filter((value: any) => !value._deleted && !value.spawnPrefabId && actorSpriteId(value)).map((value: any) => [value.id, value]));
   const parts = (id: string) => spriteObjectCount(sprites.get(id));
-  const initial: State = { actors: new Set(actors.keys()), prefabs: new Map(), player: Boolean(options.hasPlayer), stopped: false };
-  const count = (state: State) => [...state.actors].reduce((sum, id) => sum + parts(actorSpriteId(actors.get(id))), state.player ? parts(options.playerSpriteId ?? '') : 0)
+  const playerSpriteId = initialPlayerSpriteId(scene, options);
+  const initial: State = { actors: new Set(actors.keys()), prefabs: new Map(), player: Boolean(options.hasPlayer), dialogue: 0, stopped: false };
+  const count = (state: State) => [...state.actors].reduce((sum, id) => sum + parts(actorSpriteId(actors.get(id))), state.dialogue + (state.player ? parts(playerSpriteId ?? '') : 0))
     + [...state.prefabs].reduce((sum, [id, amount]) => sum + amount * parts(actorSpriteId(prefabs.get(id)?.actor ?? {})), 0);
-  const result: SceneSpriteBudget = { initialSprites: count(initial), peakSprites: count(initial), unbounded: false, prefabCapacities: {} };
-  const clone = (state: State): State => ({ actors: new Set(state.actors), prefabs: new Map(state.prefabs), player: state.player, stopped: state.stopped, flow: state.flow });
+  const result: SceneSpriteBudget = { initialSprites: count(initial), peakSprites: count(initial), transitionSprites: 0, dialogueSprites: 0, transitionMasks: [], unbounded: false, prefabCapacities: {} };
+  const maskReferences = new Map<string, TransitionMaskRef>();
+  const dialogueCosts = new Map<object, number>();
+  const clone = (state: State): State => ({ ...state, actors: new Set(state.actors), prefabs: new Map(state.prefabs) });
   const observe = (states: State[]) => {
     for (const state of states) {
       result.peakSprites = Math.max(result.peakSprites, count(state));
@@ -56,7 +77,7 @@ export function calculateSceneSpriteBudget(scene: any, options: { sprites?: any[
     }
     return states;
   };
-  const signature = (state: State) => JSON.stringify([[...state.actors].sort(), [...state.prefabs].sort(), state.player, state.stopped, state.flow]);
+  const signature = (state: State) => JSON.stringify([[...state.actors].sort(), [...state.prefabs].sort(), state.player, state.dialogue, state.stopped, state.flow]);
   const compact = (states: State[]) => {
     const unique = [...new Map(states.map(state => [signature(state), state])).values()];
     if (unique.length <= 32) return unique;
@@ -88,6 +109,10 @@ export function calculateSceneSpriteBudget(scene: any, options: { sprites?: any[
       if (!event || event._deleted || event.args?.__comment) continue;
       if (++operations > 30000) { result.unbounded = true; result.peakSprites = Math.max(129, result.peakSprites); for(const id of spawned) result.prefabCapacities[id] = 128; return states; }
       const args = event.args ?? {}, command = event.command;
+      const changesScene = command === 'EVENT_CHANGE_SCENE' || command === 'EVENT_SCENE_CHANGE';
+      const changesFade = changesScene || command === 'EVENT_FADE_IN' || command === 'EVENT_FADE_OUT';
+      const showsDialogue = command === 'EVENT_DISPLAY_DIALOGUE' || command === 'EVENT_DIALOGUE_SHOW';
+      const showsMenu = command === 'EVENT_MENU_OPEN' || command === 'EVENT_DIALOGUE_CHOICE';
       const next: State[] = [];
       for (const state of states) {
         if (state.stopped || state.flow) { next.push(state); continue; }
@@ -114,9 +139,35 @@ export function calculateSceneSpriteBudget(scene: any, options: { sprites?: any[
             next.push(...run(scripts.get(args.scriptId)?.events, [state], nested, self)); continue;
           }
           if(count(state) > calls.get(args.scriptId)!) { result.unbounded = true; result.peakSprites = Math.max(129, result.peakSprites); for(const id of spawned) result.prefabCapacities[id] = 128; }
-        } else if (command === 'EVENT_BREAK') state.flow = 'break';
+        } else if (changesFade) {
+          if (typeof args.transitionMask === 'string' && args.transitionMask) {
+            const speed = normalizeNumericValue((changesScene ? args.fadeSpeed : args.speed) ?? 2);
+            if (speed.kind !== 'number' || speed.value > 0) {
+              const ref = { filename: args.transitionMask, invert: args.invertTransition === true };
+              const key = transitionMaskKey(ref.filename, ref.invert);
+              maskReferences.set(key, ref);
+              const cost = options.transitionMaskSprites?.get(key) ?? 0;
+              result.transitionSprites = Math.max(result.transitionSprites, cost);
+              result.peakSprites = Math.max(result.peakSprites, count(state) + cost);
+            }
+          }
+          if (changesScene) state.stopped = true;
+        } else if (showsDialogue || showsMenu) {
+          let cost = dialogueCosts.get(event);
+          if (cost === undefined) {
+            cost = showsMenu ? menuSpriteCount(args, options.variables, command === 'EVENT_MENU_OPEN') : dialogueSpriteCount(args, options.variables);
+            dialogueCosts.set(event, cost);
+          }
+          if (cost > 0) {
+            state.dialogue = cost;
+            result.dialogueSprites = Math.max(result.dialogueSprites, cost);
+            result.peakSprites = Math.max(result.peakSprites, count(state));
+            const waitsForAction = args.waitAction ?? command !== 'EVENT_DIALOGUE_SHOW';
+            if (showsMenu || waitsForAction) state.dialogue = 0;
+          }
+        } else if (command === 'EVENT_HIDE_DIALOGUE' || command === 'EVENT_DIALOGUE_CLOSE') state.dialogue = 0;
+        else if (command === 'EVENT_BREAK') state.flow = 'break';
         else if (command === 'EVENT_CONTINUE') state.flow = 'continue';
-        else if (['EVENT_CHANGE_SCENE', 'EVENT_SCENE_CHANGE'].includes(command)) state.stopped = true;
         else if (['EVENT_FOR', 'EVENT_WHILE'].includes(command)) {
           const start = literal(args.start), end = literal(args.end), step = literal(args.step);
           const known = command === 'EVENT_FOR' && start !== null && end !== null && step !== null && step !== 0;
@@ -172,5 +223,6 @@ export function calculateSceneSpriteBudget(scene: any, options: { sprites?: any[
     // Pools need at most 128 native objects, even when scripts demand more.
     for (const state of states) for (const [id, amount] of state.prefabs) if (amount > 128) { state.prefabs.set(id, 128); result.unbounded = true; }
   }
+  result.transitionMasks = [...maskReferences.values()];
   return result;
 }

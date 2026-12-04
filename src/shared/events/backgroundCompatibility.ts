@@ -16,7 +16,7 @@ export function collectBackgroundManipulations(scene: any, definitions: Readonly
     if (Array.isArray(value)) { value.forEach(visit); return; }
     if (value.command) {
       if (value.args?.__comment || value.disabled === true || value.enabled === false) return;
-      if (AFFINE_TRANSFORM_EVENTS.has(value.command) || (value.command === 'EVENT_CHANGE_LAYER' || value.command === BACKGROUND_ANIMATE)) events.set(value.id, value);
+      if (AFFINE_TRANSFORM_EVENTS.has(value.command) || (value.command === 'EVENT_CHANGE_LAYER' || value.command === 'EVENT_CHANGE_PALETTE_BACKGROUND' || value.command === 'EVENT_HBE_EFFECT_ENABLE' || value.command === BACKGROUND_ANIMATE)) events.set(value.id, value);
       if (value.command === 'EVENT_CALL_SCRIPT' && !visited.has(value.args?.scriptId)) {
         visited.add(value.args?.scriptId);
         const definition = definitions.get(value.args?.scriptId);

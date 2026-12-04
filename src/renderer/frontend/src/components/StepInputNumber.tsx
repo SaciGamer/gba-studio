@@ -1,5 +1,5 @@
 import { InputNumber as AntInputNumber } from 'antd';
-import { Space } from 'antd';
+import { ConfigProvider, Space } from 'antd';
 import React, { useEffect, useState } from 'react';
 
 type StepInputNumberProps = React.ComponentProps<typeof AntInputNumber>;
@@ -28,12 +28,13 @@ const StepInputNumber: React.FC<StepInputNumberProps> = ({ step, addonBefore, cl
     };
   }, []);
 
-  const input = <AntInputNumber
+  const input = <ConfigProvider direction="ltr"><AntInputNumber
+    dir="ltr"
     {...props}
     className={className}
     style={addonBefore ? { flex: 1, minWidth: 0 } : style}
     step={ctrlPressed ? 8 : normalStep}
-  />;
+  /></ConfigProvider>;
   return addonBefore ? <Space.Compact style={style}><Space.Addon>{addonBefore}</Space.Addon>{input}</Space.Compact> : input;
 };
 

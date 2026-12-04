@@ -1,8 +1,8 @@
-import { floatingPreviewTop } from '../../utils/floatingPreviewPosition';
+import useEventPreviewPosition from './useEventPreviewPosition';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Dropdown, Flex, Form, Segmented, Select, Space, Switch, Tooltip, Typography } from 'antd';
-import { DownOutlined, PauseOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons';
+import { DownOutlined, PauseOutlined, PlayCircleOutlined, ReloadOutlined } from '@/components/common/EditorIcons';
 import { InputNumber } from '../StepInputNumber';
 import useAppContexts from '@/providers/contexts/AppContexts';
 import { ETypeScene, type IArgs, type IScriptsElement } from '@/providers/contexts/interfaces/ISceneElement';
@@ -26,6 +26,7 @@ export default function BackgroundAnimationEvent({ event, onValueChange }: { eve
   const background = backgrounds.find(item => item.id === args.backgroundId && !item._deleted);
   const [image, setImage] = useState<HTMLImageElement | HTMLCanvasElement | null>(null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const placement = useEventPreviewPosition(anchor, 240, 184);
   const [paused, setPaused] = useState(false);
   const [restart, setRestart] = useState(0);
   const [assetRevision, setAssetRevision] = useState(0);
@@ -36,8 +37,10 @@ export default function BackgroundAnimationEvent({ event, onValueChange }: { eve
   const update = (patch: Record<string, unknown>) => onValueChange(event.id, mergeEventArgs(args, { layerId: bitmap ? 2 : Number(args.layerId ?? 0), ...patch }));
   useEffect(() => {
     const reload = () => setAssetRevision(value => value + 1);
+    const rename_reload = (event: Event) => { const detail = (event as CustomEvent).detail; if (['backgrounds', 'backgrounds-hd', 'tilesets', 'auto-tiles'].includes(detail.asset.folder)) reload(); };
+    window.addEventListener('gba-studio:image-renamed', rename_reload);
     window.addEventListener('gba-studio:assets-reloaded', reload);
-    return () => window.removeEventListener('gba-studio:assets-reloaded', reload);
+    return () => { window.removeEventListener('gba-studio:image-renamed', rename_reload); window.removeEventListener('gba-studio:assets-reloaded', reload); };
   }, []);
   useEffect(() => {
     let cancelled = false;
@@ -125,6 +128,6 @@ export default function BackgroundAnimationEvent({ event, onValueChange }: { eve
       <Space>{[<Button key="play" type="text" icon={paused ? <PlayCircleOutlined /> : <PauseOutlined />} aria-label={t(paused ? 'events.bgAnimation.play' : 'events.bgAnimation.pause')} onClick={() => setPaused(value => !value)} />, <Button key="restart" type="text" icon={<ReloadOutlined />} aria-label={t('events.bgAnimation.restart')} onClick={() => { frameRef.current = 0; setFrame(0); setPaused(false); setRestart(value => value + 1); }} />].map((button, index) => <Tooltip key={index} mouseEnterDelay={0.6} title={t(index ? 'events.bgAnimation.restart' : paused ? 'events.bgAnimation.play' : 'events.bgAnimation.pause')}>{button}</Tooltip>)}{geometry && <Typography.Text type="secondary">{t('events.bgAnimation.frames', { count: geometry.frameCount })}</Typography.Text>}</Space>
       {background && !geometry && <Typography.Paragraph type="warning">{t('events.bgAnimation.invalid')}</Typography.Paragraph>}
     </Form>
-    {anchor && geometry && image && createPortal(<div aria-label={t('events.bgAnimation.preview')} data-frame={frame} data-source-frame={geometry.frameIndices[frame] + 1} style={{ position: 'fixed', left: Math.max(8, anchor.left - 252), top: floatingPreviewTop(anchor.top, 184), zIndex: 2000, pointerEvents: 'none', background: '#222', boxShadow: '0 2px 12px #0008' }}><canvas ref={canvas} width={240} height={160} style={{ display: 'block', width: 240, height: 160, imageRendering: 'pixelated', background: '#000' }} /><div style={{ padding: '2px 6px', color: '#fff', fontSize: 11 }}>{t('events.bgAnimation.previewFrame', { frame: geometry.frameIndices[frame] + 1, current: frame + 1, count: geometry.frameCount })}</div></div>, document.body)}
+    {anchor && placement && geometry && image && createPortal(<div aria-label={t('events.bgAnimation.preview')} data-frame={frame} data-source-frame={geometry.frameIndices[frame] + 1} style={{ position: 'fixed', left: placement.left, top: placement.top, width: 240, zIndex: 2000, pointerEvents: 'none', background: '#222', boxShadow: '0 2px 12px #0008' }}><canvas ref={canvas} width={240} height={160} style={{ display: 'block', width: 240, height: 160, imageRendering: 'pixelated', background: '#000' }} /><div style={{ padding: '2px 6px', color: '#fff', fontSize: 11 }}>{t('events.bgAnimation.previewFrame', { frame: geometry.frameIndices[frame] + 1, current: frame + 1, count: geometry.frameCount })}</div></div>, document.body)}
   </div>;
 }

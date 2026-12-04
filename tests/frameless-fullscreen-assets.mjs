@@ -22,6 +22,6 @@ try {
  assert.equal(fs.existsSync(path.join(graphics,'menu_frame_fullscreen_sprite.bmp')),false);
  const runtime=fs.readFileSync('tools/butano/template/src/dialogue_manager.cpp','utf8');
  assert.doesNotMatch(runtime,/menu_frame_fullscreen_sprite/);
- assert.match(runtime,/render_frame = show_frame && !\(choice_visible && choice_data.menu_position == 1\)/);
+ assert.match(runtime,/render_frame = show_frame\s*#if GBA_STUDIO_FEATURE_CHOICES\s*&& !\(choice_visible && choice_data.menu_position == 1\)/);
  console.log('Full-screen frame is not generated; old assets are removed and dialogue/side frames remain available.');
 } finally {fs.rmSync(temp,{recursive:true,force:true});}

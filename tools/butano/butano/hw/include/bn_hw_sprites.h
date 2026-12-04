@@ -44,7 +44,11 @@ namespace bn::hw::sprites
                                               bool mosaic_enabled, bool blending_enabled, bool window_enabled,
                                               bool fade_enabled)
     {
-        if(fade_enabled)
+        if(window_enabled)
+        {
+            blending_enabled = false;
+        }
+        else if(fade_enabled)
         {
             blending_enabled = ! blending_enabled;
         }
@@ -293,7 +297,12 @@ namespace bn::hw::sprites
 
     inline void set_blending_enabled(bool blending_enabled, bool fade_enabled, handle_type& sprite)
     {
-        if(fade_enabled)
+        // OBJ window and alpha blending are mutually exclusive hardware modes.
+        if(sprite.attr0 & ATTR0_WINDOW)
+        {
+            blending_enabled = false;
+        }
+        else if(fade_enabled)
         {
             blending_enabled = ! blending_enabled;
         }

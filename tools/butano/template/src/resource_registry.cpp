@@ -9,6 +9,7 @@
 #include "bn_string.h"
 #include "resources.h"
 #include "resource_registry.h"
+#include "runtime_name.h"
 #include "gba_studio_features.h"
 #if GBA_STUDIO_FEATURE_SAVE
 #include "game_save_state.h"
@@ -39,6 +40,17 @@ static const Sprites SPRITES[{{SPRITES_ARRAY_SIZE}}] = {
 };
 
 static const Settings SETTINGS = {{SETTINGS_CONSTANTS}};
+
+const ScriptDefinition* get_script_by_id(const char* script_id)
+{
+    if(!script_id) return nullptr;
+    for(int index = 0; index < SCRIPT_DEFINITIONS_COUNT; ++index)
+    {
+        if(runtime_name_equal(SCRIPT_DEFINITIONS[index].id, script_id))
+            return &SCRIPT_DEFINITIONS[index];
+    }
+    return nullptr;
+}
 
 #if GBA_STUDIO_FEATURE_SAVE
 const Scenes* get_scene_by_save_key(uint32_t key) {
@@ -89,14 +101,14 @@ const Backgrounds* get_background_by_name(const char* name)
 const Backgrounds* get_background_by_id(const bn::string<64>& background_id)
 {
     return find_in_array(BACKGROUNDS, BACKGROUNDS_COUNT, [&](const Backgrounds& b) {
-        return bn::string<64>(b.id) == background_id;
+        return background_id == b.id;
     });
 }
 
 const BackgroundPalette* get_background_palette_by_id(const bn::string<64>& palette_id)
 {
     return find_in_array(BACKGROUND_PALETTES, BACKGROUND_PALETTES_COUNT, [&](const BackgroundPalette& palette) {
-        return bn::string<64>(palette.id) == palette_id;
+        return palette_id == palette.id;
     });
 }
 
@@ -110,7 +122,7 @@ const Scenes* get_scene_by_name(const char* name) {
 
 const Scenes* get_scene_by_id(const bn::string<64>& scene_id) {
     return find_in_array(SCENES, SCENES_COUNT, [&](const Scenes& s) {
-        return bn::string<64>(s.id) == scene_id;
+        return scene_id == s.id;
     });
 }
 
@@ -120,7 +132,7 @@ const Scenes* get_first_scene() {
 
 const Scenes* get_scene_by_id_and_type(const bn::string<64>& scene_id, ResourceType type) {
     return find_in_array(SCENES, SCENES_COUNT, [&](const Scenes& s) {
-        return bn::string<64>(s.id) == scene_id && s.type == type;
+        return scene_id == s.id && s.type == type;
     });
 }
 
@@ -136,7 +148,14 @@ const Sprites* get_sprite_by_name(const char* name)
 const Sprites* get_sprite_by_id(const bn::string<64>& sprite_id)
 {
     return find_in_array(SPRITES, SPRITES_COUNT, [&](const Sprites& sprite) {
-        return bn::string<64>(sprite.id) == sprite_id;
+        return sprite_id == sprite.id;
+    });
+}
+
+const Sprites* get_animated_image_sprite(const char* asset, bool portrait, bool ui)
+{
+    return find_in_array(SPRITES, SPRITES_COUNT, [&](const Sprites& sprite) {
+        return sprite.image_asset && sprite.portrait_asset == portrait && sprite.ui_asset == ui && runtime_name_equal(sprite.image_asset, asset);
     });
 }
 

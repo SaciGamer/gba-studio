@@ -1,11 +1,15 @@
 import { EVENT_CATALOG } from '../../../../shared/events/eventCatalog';
 import type { AppLanguage } from './I18n';
+import arabicCatalog from './ar.json';
 
 // Related codes can share help text. Their individual labels below keep the
 // picker unambiguous, including commands with equivalent runtime behavior.
 const events = [
+  ["EVENT_PAUSE_EXECUTION","Pausar execução","Pausar ejecución","Mettre l’exécution en pause","Pauses the selected groups in the current scene.","Pausa os grupos selecionados na cena atual.","Pausa los grupos seleccionados en la escena actual.","Met en pause les groupes sélectionnés dans la scène actuelle."],
+  ["EVENT_RESUME_EXECUTION","Retomar execução","Reanudar ejecución","Reprendre l’exécution","Resumes all groups paused in the current scene. Suspended scripts continue where they stopped.","Retoma todos os grupos pausados na cena atual. Os scripts continuam de onde pararam.","Reanuda todos los grupos pausados en la escena actual. Los scripts continúan donde se detuvieron.","Reprend tous les groupes mis en pause dans la scène actuelle. Les scripts continuent là où ils se sont arrêtés."],
+  ['EVENT_SET_BACKGROUND_COLOR', 'Definir cor de fundo', 'Definir color de fondo', 'Définir la couleur de fond', 'Changes the backdrop behind all background layers without changing the fade color.', 'Altera a cor atrás de todas as camadas de fundo sem alterar a cor do fade.', 'Cambia el color detrás de todas las capas de fondo sin cambiar el color de transición.', 'Modifie la couleur derrière tous les calques de fond sans changer la couleur de transition.'],
   ['EVENT_CAMERA_STOP_FOLLOW', 'Câmera: parar de seguir', 'Cámara: dejar de seguir', 'Caméra : arrêter le suivi', 'Stops camera follow and clears its target, axis locks, central area and persistence without changing the current camera position.', 'Para o Follow e limpa o alvo, as travas de eixo, a área central e a persistência sem mudar a posição atual da câmera.', 'Detiene el seguimiento y borra el objetivo, los bloqueos de eje, el área central y la persistencia sin cambiar la posición actual de la cámara.', 'Arrête le suivi et réinitialise la cible, les axes verrouillés, la zone centrale et la persistance sans changer la position actuelle de la caméra.'],
-  ['EVENT_ACTOR_SET_DIRECTION', 'Definir dire??o do ator', 'Definir direcci?n del actor', 'D?finir la direction de l?acteur', 'Faces an actor or player up, right, down or left without moving it.', 'Faz um ator ou player olhar para cima, direita, baixo ou esquerda sem mov?-lo.', 'Orienta un actor o jugador arriba, derecha, abajo o izquierda sin moverlo.', 'Oriente un acteur ou joueur en haut, ? droite, en bas ou ? gauche sans le d?placer.'],
+  ['EVENT_ACTOR_SET_DIRECTION', 'Definir direção do ator', 'Definir dirección del actor', 'Définir la direction de l’acteur', 'Faces an actor or player up, right, down or left without moving it.', 'Faz um ator ou player olhar para cima, direita, baixo ou esquerda sem movê-lo.', 'Orienta un actor o jugador arriba, derecha, abajo o izquierda sin moverlo.', 'Oriente un acteur ou joueur en haut, à droite, en bas ou à gauche sans le déplacer.'],
   ['EVENT_TRIGGER_SET_ENABLED', 'Ativar/desativar trigger', 'Activar/desactivar trigger', 'Activer/désactiver un déclencheur', 'Enables or disables a trigger in the current scene.', 'Ativa ou desativa um trigger da cena atual.', 'Activa o desactiva un trigger de la escena actual.', 'Active ou désactive un déclencheur de la scène actuelle.'],
   ['EVENT_ACTOR_SET_ROTATION', 'Rotacionar ator', 'Rotar actor', 'Tourner un acteur', 'Sets actor rotation without changing scale, color or visibility.', 'Define a rotação do ator sem alterar escala, cor ou visibilidade.', 'Define la rotación sin cambiar escala, color o visibilidad.', 'Définit la rotation sans changer échelle, couleur ou visibilité.'],
   ['EVENT_ACTOR_SET_SCALE', 'Redimensionar ator', 'Redimensionar actor', 'Redimensionner un acteur', 'Sets visual scale without changing rotation, color, visibility or collider.', 'Define a escala visual sem alterar rotação, cor, visibilidade ou colisor.', 'Define la escala visual sin cambiar rotación, color, visibilidad o colisión.', 'Définit l’échelle visuelle sans changer rotation, couleur, visibilité ou collision.'],
@@ -25,6 +29,8 @@ const events = [
   ['EVENT_APPLY_VERTICAL_IMPULSE', 'Aplicar impulso vertical', 'Aplicar impulso vertical', 'Appliquer une impulsion verticale', 'Applies an upward or downward impulse, including in midair.', 'Aplica um impulso para cima ou para baixo, inclusive no ar.', 'Aplica un impulso hacia arriba o abajo, incluso en el aire.', 'Applique une impulsion verticale, même en plein vol.'],
   ['EVENT_ACTOR_SET_STATE', 'Definir estado do ator', 'Definir estado del actor', 'Définir l’état de l’acteur', 'Selects the actor’s animation state.', 'Seleciona o estado de animação do ator.', 'Selecciona el estado de animación del actor.', 'Sélectionne l’état d’animation de l’acteur.'],
   ['EVENT_SHOW_EMOTE', 'Exibir expressão', 'Mostrar expresión', 'Afficher une expression', 'Shows an emote above the selected actor.', 'Exibe uma expressão acima do ator selecionado.', 'Muestra una expresión sobre el actor seleccionado.', 'Affiche une expression au-dessus de l’acteur sélectionné.'],
+  ['EVENT_EMOTE_ANIMATION', 'Animação da expressão', 'Animación de expresión', 'Animation de l’expression', 'Controls the animation of an actor’s active emote.', 'Controla a animação da expressão ativa do ator.', 'Controla la animación de la expresión activa del actor.', 'Contrôle l’animation de l’expression active de l’acteur.'],
+  ['EVENT_AVATAR_ANIMATION', 'Animação do avatar', 'Animación de avatar', 'Animation de l’avatar', 'Controls the animation of the current or next dialogue portrait.', 'Controla a animação do retrato atual ou do próximo diálogo.', 'Controla la animación del retrato actual o del siguiente diálogo.', 'Contrôle l’animation du portrait actuel ou du prochain dialogue.'],
   ['EVENT_WAIT', 'Aguardar', 'Esperar', 'Attendre', 'Pauses this script for a time or number of frames.', 'Pausa este script pelo tempo ou número de frames definido.', 'Pausa este script durante el tiempo o los frames indicados.', 'Suspend le script pendant la durée ou les frames indiquées.'],
   ['EVENT_FADE_IN', 'Revelar tela', 'Revelar pantalla', 'Révéler l’écran', 'Gradually reveals the scene.', 'Revela a cena gradualmente.', 'Revela la escena gradualmente.', 'Révèle progressivement la scène.'],
   ['EVENT_FADE_OUT', 'Ocultar tela gradualmente', 'Ocultar pantalla gradualmente', 'Masquer progressivement l’écran', 'Gradually covers the scene with the fade color.', 'Cobre a cena gradualmente com a cor de transição.', 'Cubre gradualmente la escena con el color de transición.', 'Recouvre progressivement la scène avec la couleur de transition.'],
@@ -55,6 +61,8 @@ const events = [
   ['EVENT_MUSIC_RESUME', 'Retomar música', 'Reanudar música', 'Reprendre la musique', 'Resumes the paused music track.', 'Retoma a música pausada.', 'Reanuda la música pausada.', 'Reprend la musique suspendue.'],
   ['EVENT_MUSIC_PAUSE', 'Pausar música', 'Pausar música', 'Suspendre la musique', 'Pauses the current music track.', 'Pausa a música atual.', 'Pausa la música actual.', 'Suspend la musique actuelle.'],
   ['EVENT_MUSIC_FADE', 'Alterar volume gradualmente', 'Cambiar volumen gradualmente', 'Modifier progressivement le volume', 'Gradually changes music to the target volume.', 'Altera gradualmente o volume da música até o valor escolhido.', 'Cambia gradualmente el volumen musical hasta el valor elegido.', 'Modifie progressivement la musique jusqu’au volume choisi.'],
+  ["EVENT_WINDOW_EFFECT_ENABLE","Ativar foco de luz","Activar foco de luz","Activer le projecteur","Darkens the screen outside an elliptical window.","Escurece a tela fora de uma janela elíptica.","Oscurece la pantalla fuera de una ventana elíptica.","Assombrit l’écran en dehors d’une fenêtre elliptique."],
+  ["EVENT_WINDOW_EFFECT_DISABLE","Desativar foco de luz","Desactivar foco de luz","Désactiver le projecteur","Removes the spotlight.","Remove o foco de luz.","Elimina el foco de luz.","Retire le projecteur."],
   ['EVENT_HBE_EFFECT_ENABLE', 'Ativar efeito H-Blank', 'Activar efecto H-Blank', 'Activer un effet H-Blank', 'Applies a scanline effect to the selected background layer.', 'Aplica um efeito por linha à camada de fundo selecionada.', 'Aplica un efecto por línea a la capa de fondo seleccionada.', 'Applique un effet par ligne au calque de fond sélectionné.'],
   ['EVENT_HBE_EFFECT_DISABLE', 'Desativar efeito H-Blank', 'Desactivar efecto H-Blank', 'Désactiver l’effet H-Blank', 'Removes the active scanline effect.', 'Remove o efeito por linha ativo.', 'Elimina el efecto por línea activo.', 'Retire l’effet par ligne actif.'],
   ['EVENT_BLEND_ALPHA', 'Definir transparência', 'Definir transparencia', 'Définir la transparence', 'Sets the alpha blending level.', 'Define o nível de mistura de transparência.', 'Define el nivel de mezcla de transparencia.', 'Définit le niveau de mélange de transparence.'],
@@ -72,7 +80,7 @@ const events = [
   ['EVENT_SHOOTER_ADD_STAT', 'Somar atributo do modo de tiro', 'Sumar atributo del modo de disparos', 'Ajouter à un attribut du mode de tir', 'Adds a value to a shooter statistic.', 'Soma um valor a um atributo do modo de tiro.', 'Suma un valor a un atributo del modo de disparos.', 'Ajoute une valeur à un attribut du mode de tir.'],
   ['EVENT_SHOOTER_SET_PLAYER_ENABLED', 'Habilitar jogador do modo de tiro', 'Habilitar jugador del modo de disparos', 'Activer le joueur du mode de tir', 'Enables or disables the shooter player.', 'Habilita ou desabilita o jogador do modo de tiro.', 'Habilita o deshabilita al jugador del modo de disparos.', 'Active ou désactive le joueur du mode de tir.'],
   ['EVENT_DISPLAY_DIALOGUE EVENT_DIALOGUE_SHOW', 'Exibir diálogo', 'Mostrar diálogo', 'Afficher un dialogue', 'Shows dialogue with configurable text, frame and portrait.', 'Exibe um diálogo com texto, moldura e retrato configuráveis.', 'Muestra un diálogo con texto, marco y retrato configurables.', 'Affiche un dialogue avec texte, cadre et portrait configurables.'],
-  ['EVENT_TEXT_SCROLL', 'Rolar texto', 'Desplazar texto', 'Faire défiler le texte', 'Displays text using the scrolling dialogue presentation.', 'Exibe texto com a apresentação de diálogo em rolagem.', 'Muestra texto con la presentación de diálogo desplazable.', 'Affiche le texte avec la présentation de dialogue défilant.'],
+  ['EVENT_DIALOGUE_SET_UI_IMAGES', 'Trocar imagens do diálogo', 'Cambiar imágenes del diálogo', 'Changer les images du dialogue', 'Changes the configured cursor, frame, or both during the game.', 'Troca o cursor, a moldura ou ambos durante o jogo.', 'Cambia el cursor, el marco o ambos durante el juego.', 'Change le curseur, le cadre ou les deux pendant le jeu.'],
   ['EVENT_SAVE_WRITE', 'Salvar jogo', 'Guardar partida', 'Sauvegarder la partie', 'Saves game data to the selected slot.', 'Salva os dados do jogo no slot selecionado.', 'Guarda los datos del juego en la ranura seleccionada.', 'Sauvegarde les données du jeu dans l’emplacement sélectionné.'],
   ['EVENT_SAVE_LOAD', 'Carregar jogo', 'Cargar partida', 'Charger la partie', 'Restores game data from the selected slot.', 'Restaura os dados do jogo a partir do slot selecionado.', 'Restaura los datos del juego desde la ranura seleccionada.', 'Restaure les données du jeu depuis l’emplacement sélectionné.'],
   ['EVENT_SAVE_REMOVE', 'Excluir jogo salvo', 'Eliminar partida guardada', 'Supprimer la sauvegarde', 'Deletes game data stored in the selected slot.', 'Exclui os dados do jogo armazenados no slot selecionado.', 'Elimina los datos del juego de la ranura seleccionada.', 'Supprime les données du jeu de l’emplacement sélectionné.'],
@@ -82,6 +90,7 @@ const events = [
   ['EVENT_UI_SET_TEXT', 'Definir texto da interface', 'Definir texto de interfaz', 'Définir le texte de l’interface', 'Creates or updates text at the chosen UI position.', 'Cria ou atualiza um texto na posição escolhida da interface.', 'Crea o actualiza un texto en la posición elegida de la interfaz.', 'Crée ou modifie un texte à la position choisie de l’interface.'],
   ['EVENT_UI_SET_VALUE', 'Definir valor da interface', 'Definir valor de interfaz', 'Définir une valeur de l’interface', 'Shows a label and numeric value in the UI.', 'Exibe um rótulo e um valor numérico na interface.', 'Muestra una etiqueta y un valor numérico en la interfaz.', 'Affiche un libellé et une valeur numérique dans l’interface.'],
   ['EVENT_UI_ANIMATE', 'Animar interface', 'Animar interfaz', 'Animer l’interface', 'Animates the selected UI element.', 'Anima o elemento selecionado da interface.', 'Anima el elemento seleccionado de la interfaz.', 'Anime l’élément sélectionné de l’interface.'],
+  ['EVENT_UI_IMAGE_ANIMATION', 'Animação da imagem da UI', 'Animación de imagen de interfaz', 'Animation d’image de l’interface', 'Plays a sprite animation from a selected state on a UI image, changes its speed, stops it or selects a frame.', 'Reproduz uma animação do estado selecionado na imagem da UI, muda a velocidade, para ou seleciona um quadro.', 'Reproduce una animación del estado seleccionado en la imagen de interfaz, cambia su velocidad, la detiene o selecciona un fotograma.', 'Joue une animation de l’état choisi sur l’image de l’interface, change sa vitesse, l’arrête ou sélectionne une image.'],
   ['EVENT_UI_DESTROY', 'Remover elemento da interface', 'Eliminar elemento de interfaz', 'Supprimer un élément de l’interface', 'Destroys the selected UI element.', 'Remove o elemento selecionado da interface.', 'Elimina el elemento seleccionado de la interfaz.', 'Supprime l’élément sélectionné de l’interface.'],
   ['EVENT_UI_HIDE', 'Ocultar elemento da interface', 'Ocultar elemento de interfaz', 'Masquer un élément de l’interface', 'Hides a UI element while preserving it.', 'Oculta um elemento da interface, mantendo-o disponível.', 'Oculta un elemento de interfaz conservándolo.', 'Masque un élément de l’interface en le conservant.'],
   ['EVENT_UI_SHOW', 'Exibir elemento da interface', 'Mostrar elemento de interfaz', 'Afficher un élément de l’interface', 'Shows an existing UI element.', 'Exibe um elemento existente da interface.', 'Muestra un elemento existente de interfaz.', 'Affiche un élément existant de l’interface.'],
@@ -139,14 +148,16 @@ const ui = [
   ['group.scene', 'Scene', 'Cena', 'Escena', 'Scène'],
   ['group.backgrounds', 'Background Layers', 'Camadas de fundo', 'Capas de fondo', 'Calques de fond'],
   ['group.physics', 'Physics', 'Física', 'Física', 'Physique'],
-  ['group.actors', 'Actor Functions', 'Funções de atores', 'Funciones de actores', 'Fonctions des acteurs'],
+  ['group.actors', 'Functions', 'Funções', 'Funciones', 'Fonctions'],
   ['group.visibility', 'Visibility', 'Visibilidade', 'Visibilidad', 'Visibilité'],
   ['group.animation', 'Animation', 'Animação', 'Animación', 'Animation'],
   ['group.game', 'Game', 'Jogo', 'Juego', 'Jeu'],
+  ["group.windowEffects","Window Effects","Efeitos de janela","Efectos de ventana","Effets de fenêtre"],
   ['group.hblank', 'H-Blank Effects', 'Efeitos H-Blank', 'Efectos H-Blank', 'Effets H-Blank'],
   ['group.transparency', 'Transparency', 'Transparência', 'Transparencia', 'Transparence'],
-  ['group.rumble', 'Rumble', 'Vibra??o', 'Vibraci?n', 'Vibration'],
+  ['group.rumble', 'Rumble', 'Vibração', 'Vibración', 'Vibration'],
   ['group.fade', 'Fade', 'Transição', 'Transición', 'Transition'],
+  ['group.backgroundColor', 'Background', 'Fundo', 'Fondo', 'Fond'],
   ['group.text', 'Text', 'Texto', 'Texto', 'Texte'],
   ['group.music', 'Music', 'Música', 'Música', 'Musique'],
   ['group.sound', 'Sound', 'Som', 'Sonido', 'Son'],
@@ -185,7 +196,7 @@ const movementPresetLabels = [
   ['EVENT_ACTOR_MOVE_TO', 'Move Actor with Animation', 'Mover ator com animação', 'Mover actor con animación', 'Déplacer un acteur avec animation'],
 ] as const;
 
-export const eventPickerCatalogs: Record<AppLanguage, Record<string, string>> = { en_US: {}, pt_BR: {}, es_ES: {}, fr_FR: {} };
+export const eventPickerCatalogs: Record<AppLanguage, Record<string, string>> = { en_US: {}, pt_BR: {}, es_ES: {}, fr_FR: {}, ar_SA: {} };
 const languages = ['en_US', 'pt_BR', 'es_ES', 'fr_FR'] as const;
 for (const [key, ...values] of [
   ['preview', 'Camera central area', 'Área central da câmera', 'Área central de la cámara', 'Zone centrale de la caméra'],
@@ -202,6 +213,31 @@ for (const [key, ...values] of [
   ['help', 'The camera stays still while the actor moves inside the central area. Zero follows that axis immediately.', 'A câmera fica parada enquanto o actor anda dentro da área central. Zero segue esse eixo imediatamente.', 'La cámara permanece quieta dentro del área central. Cero sigue ese eje inmediatamente.', 'La caméra reste immobile dans la zone centrale. Zéro suit immédiatement cet axe.'],
 ]) languages.forEach((language, index) => { eventPickerCatalogs[language][`events.cameraFollow.${key}`] = values[index]; });
 languages.forEach((language, index) => { eventPickerCatalogs[language]['events.actor.showColliders'] = ['Show actor colliders', 'Mostrar colisores dos actors', 'Mostrar colisiones de los actores', 'Afficher les collisions des acteurs'][index]; });
+for (const [key, ...labels] of [["spotlightPreview","Spotlight preview","Prévia do foco de luz","Vista previa del foco de luz","Aperçu du projecteur"],["spotlight","Spotlight","Foco de luz","Foco de luz","Projecteur"],["colorStart","Start color","Cor inicial","Color inicial","Couleur initiale"],["colorEnd","End color","Cor final","Color final","Couleur finale"],["centerX","Center X","Centro X","Centro X","Centre X"],["centerY","Center Y","Centro Y","Centro Y","Centre Y"],["radiusX","Radius X","Raio X","Radio X","Rayon X"],["radiusY","Radius Y","Raio Y","Radio Y","Rayon Y"],["edgeSoftness","Edge softness (px)","Suavidade da borda (px)","Suavidad del borde (px)","Douceur du contour (px)"],["followActor","Follow actor","Seguir ator","Seguir actor","Suivre un acteur"]]) {
+  languages.forEach((language, index) => { eventPickerCatalogs[language][`events.hblank.${key}`] = labels[index]; });
+}
+for (const [key, ...labels] of [
+  ['spotlightDeadZone', 'Spotlight dead zone', 'Área morta do Spotlight', 'Zona muerta del foco de luz', 'Zone morte du projecteur'],
+  ['spotlightDeadZoneHelp', 'The light stays in place while the actor is inside this area. Zero follows that axis immediately.', 'A luz fica parada enquanto o ator estiver dentro dessa área. Zero faz a luz acompanhar imediatamente nesse eixo.', 'La luz permanece fija mientras el actor esté dentro de esta zona. Cero hace que la luz siga ese eje de inmediato.', 'La lumière reste fixe tant que l’acteur est dans cette zone. Zéro active le suivi immédiat sur cet axe.'],
+  ['positionWave', 'Position wave', 'Onda de posição', 'Onda de posición', 'Onde de position'],
+  ['target', 'Target', 'Alvo', 'Objetivo', 'Cible'],
+  ['background', 'Background layer', 'Camada de fundo', 'Capa de fondo', 'Calque de fond'],
+  ['waveform', 'Waveform', 'Forma da onda', 'Forma de onda', "Forme de l’onde"],
+  ['sine', 'Sine', 'Senoidal', 'Sinusoidal', 'Sinusoïdale'],
+  ['triangle', 'Triangle', 'Triangular', 'Triangular', 'Triangulaire'],
+  ['saw', 'Sawtooth', 'Dente de serra', 'Diente de sierra', 'Dent de scie'],
+  ['square', 'Square', 'Quadrada', 'Cuadrada', 'Carrée'],
+  ['amplitude', 'Amplitude (px)', 'Amplitude (px)', 'Amplitud (px)', 'Amplitude (px)'],
+  ['wavelength', 'Wavelength (lines)', 'Comprimento da onda (linhas)', 'Longitud de onda (líneas)', "Longueur d’onde (lignes)"],
+  ['phase', 'Initial phase', 'Fase inicial', 'Fase inicial', 'Phase initiale'],
+  ['phaseSpeed', 'Phase speed', 'Velocidade da fase', 'Velocidad de fase', 'Vitesse de phase'],
+  ['phaseSpeedHelp', '256 steps make a cycle. Zero holds the phase. Negative values reverse it.', '256 passos completam um ciclo. Zero fixa a fase. Valores negativos invertem o movimento.', '256 pasos completan un ciclo. Cero fija la fase. Los valores negativos invierten el movimiento.', '256 pas forment un cycle. Zéro fige la phase. Une valeur négative inverse le mouvement.'],
+  ['startLine', 'First screen line', 'Primeira linha da tela', 'Primera línea de pantalla', "Première ligne de l’écran"],
+  ['endLine', 'Last screen line', 'Última linha da tela', 'Última línea de pantalla', "Dernière ligne de l’écran"],
+  ['durationFrames', 'Duration (frames)', 'Duração (quadros)', 'Duración (fotogramas)', 'Durée (images)'],
+  ['durationFramesHelp', 'The amplitude fades to zero over this duration. Zero keeps the wave running.', 'A amplitude cai até zero nesse tempo. Zero mantém a onda ativa.', 'La amplitud baja a cero durante ese tiempo. Cero mantiene activa la onda.', "L’amplitude diminue jusqu’à zéro sur cette durée. Zéro maintient l’onde active."],
+]) languages.forEach((language, index) => { eventPickerCatalogs[language][`events.hblank.${key}`] = labels[index]; });
+languages.forEach((language, index) => { eventPickerCatalogs[language]['events.actor.collideActors'] = ['Collide with actors', 'Colidir com Actors', 'Colisionar con actores', 'Collision avec les acteurs'][index]; });
 for (const [key, ...values] of [
   ['title', 'Default palette slots', 'Slots de paleta padrão', 'Slots de paleta predeterminados', 'Emplacements de palette par défaut'],
   ['help', 'All users of a slot update together. Leave empty to use its Settings default.', 'Todos que usam um slot mudam juntos. Deixe vazio para usar o padrão desse slot em Settings.', 'Todos los usuarios de un slot cambian juntos. Déjalo vacío para usar su valor de Settings.', 'Tous les utilisateurs d’un emplacement changent ensemble. Laissez vide pour utiliser sa valeur de Settings.'],
@@ -379,13 +415,30 @@ for (const [key, ...values] of waitFields) languages.forEach((language, index) =
 
 const actorTransformFields = [
   ['rotation', 'Rotation (degrees)', 'Rotação (graus)', 'Rotación (grados)', 'Rotation (degrés)'],
-  ['scale', 'Scale (%)', 'Escala (%)', 'Escala (%)', 'Échelle (%)'],
+  ['scaleX', 'Scale X (%)', 'Escala X (%)', 'Escala X (%)', 'Échelle X (%)'],
+  ['scaleY', 'Scale Y (%)', 'Escala Y (%)', 'Escala Y (%)', 'Échelle Y (%)'],
   ['duration', 'Duration (frames)', 'Duração (frames)', 'Duración (frames)', 'Durée (frames)'],
   ['hint', 'Changes only this visual property. One frame applies immediately; longer durations animate independently. The collider is unchanged.', 'Altera apenas esta propriedade visual. Um frame aplica imediatamente; durações maiores animam independentemente. O colisor permanece igual.', 'Cambia solo esta propiedad visual. Un frame aplica inmediatamente; duraciones mayores animan independientemente. El colisionador no cambia.', 'Modifie seulement cette propriété visuelle. Une frame applique immédiatement ; les durées plus longues animent indépendamment. La collision ne change pas.'],
 ] as const;
 for (const [key, ...values] of actorTransformFields) languages.forEach((language, index) => {
   eventPickerCatalogs[language][`events.transform.${key}`] = values[index];
 });
+
+const dialogueSkinFields = [
+  ['changeCursor', 'Change cursor', 'Trocar cursor', 'Cambiar cursor', 'Changer le curseur'],
+  ['changeFrame', 'Change frame', 'Trocar moldura', 'Cambiar marco', 'Changer le cadre'],
+  ['cursorSource', 'Cursor image source', 'Origem da imagem do cursor', 'Origen de la imagen del cursor', 'Source de l’image du curseur'],
+  ['frameSource', 'Frame image source', 'Origem da imagem da moldura', 'Origen de la imagen del marco', 'Source de l’image du cadre'],
+  ['cursorImage', 'Cursor image', 'Imagem do cursor', 'Imagen del cursor', 'Image du curseur'],
+  ['frameImage', 'Frame image', 'Imagem da moldura', 'Imagen del marco', 'Image du cadre'],
+  ['original', 'Original', 'Original', 'Original', 'Original'],
+  ['configured', 'Settings default', 'Padrão das configurações', 'Predeterminado de Settings', 'Valeur de Settings'],
+  ['custom', 'Choose image', 'Selecionar imagem', 'Elegir imagen', 'Choisir une image'],
+  ['noImages', 'No images are available in the UI assets folder.', 'Nenhuma imagem disponível na pasta de assets UI.', 'No hay imágenes disponibles en la carpeta de recursos UI.', 'Aucune image disponible dans le dossier des ressources UI.'],
+] as const;
+dialogueSkinFields.forEach(([key, ...values]) => languages.forEach((language, index) => {
+  eventPickerCatalogs[language][`events.dialogueSkin.${key}`] = values[index];
+}));
 
 const triggerStateFields = [
   ['target', 'Trigger', 'Trigger', 'Trigger', 'Déclencheur'],
@@ -405,3 +458,23 @@ for (const [code, ...values] of splitPhysicsLabels) languages.forEach((language,
   eventPickerCatalogs[language][`events.${code}`] = values[index];
   eventPickerCatalogs[language][`events.description.${code}`] = values[index] + '. ' + eventPickerCatalogs[language][code === 'EVENT_PHYSICS_RESET' ? 'events.physics.resetHint' : 'events.physics.singleSettingHint'];
 });
+
+const executionPauseFields = [
+  ["actors","Actor scripts","Scripts de atores","Scripts de actores","Scripts des acteurs"],
+  ["triggers","Trigger scripts","Scripts de triggers","Scripts de activadores","Scripts des déclencheurs"],
+  ["world","World updates","Atualização do mundo","Actualización del mundo","Mise à jour du monde"],
+  ["hint","World updates include movement, physics, camera and scene animations. UI and button scripts stay active. Use Resume Execution from a script that stays active.","A atualização do mundo inclui movimento, física, câmera e animações da cena. A interface e os scripts de botão continuam ativos. Use Retomar execução em um script que permaneça ativo.","La actualización del mundo incluye el movimiento, la física, la cámara y las animaciones de la escena. La interfaz y los scripts de botones siguen activos. Usa Reanudar ejecución desde un script que siga activo.","La mise à jour du monde comprend les déplacements, la physique, la caméra et les animations de la scène. L’interface et les scripts de boutons restent actifs. Utilisez Reprendre l’exécution depuis un script qui reste actif."],
+] as const;
+for (const [key, ...values] of executionPauseFields) languages.forEach((language, index) => {
+  eventPickerCatalogs[language][`events.executionPause.${key}`] = values[index];
+});
+
+const uiImageIdleLabels = ['Return to idle', 'Voltar para o idle', 'Volver a reposo', 'Revenir au repos'];
+languages.forEach((language, index) => {
+  eventPickerCatalogs[language]['events.ui.imageIdle'] = uiImageIdleLabels[index];
+});
+
+// Arabic uses the same English keys, including labels assembled above.
+for (const key of Object.keys(eventPickerCatalogs.en_US)) {
+  if (key in arabicCatalog) eventPickerCatalogs.ar_SA[key] = arabicCatalog[key as keyof typeof arabicCatalog];
+}

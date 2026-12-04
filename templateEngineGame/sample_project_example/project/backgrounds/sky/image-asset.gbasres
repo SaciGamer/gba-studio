@@ -1,0 +1,19 @@
+{
+  "id": "9857e70f-2185-48ab-986f-4001cbe87e5c",
+  "_resourceType": "image-asset",
+  "folder": "backgrounds",
+  "filename": "sky.bmp",
+  "sourceFilename": "sky.bmp",
+  "aliases": [
+    "sky.bmp",
+    "sky"
+  ],
+  "fingerprint": "14c78526abd5811de7141e7c7b90f4f6aa7863a99c6a7b80f71d23196f10e871",
+  "sourceSize": 132150,
+  "sourceModifiedAt": 1789602721019.849,
+  "sourceFileId": "1090506678:17732923533570702",
+  "paletteTreatment": {
+    "equalize": true,
+    "limit": 0
+  }
+}

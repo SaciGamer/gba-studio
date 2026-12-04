@@ -4,6 +4,7 @@
  */
 
 import fs from 'fs';
+import { writeBuildFileIfChanged, copyBuildFileIfChanged } from './WriteBuildFile';
 import path from 'path';
 import { GameConfig } from '../types/BuildTypes';
 
@@ -56,6 +57,7 @@ export class CppBuilder {
       // Copy graphics manager class and state
       await this.generateGraphicsClassSupport(config);
       await this.generateGraphicsStateSupport(config);
+      await this.generateGraphicsRegistry();
 
       // Copy script commands manager class and state
       if (!nativeSourceFiles || nativeSourceFiles.includes('src/script_command_manager.cpp')) {
@@ -82,7 +84,7 @@ export class CppBuilder {
           let tpl = fs.readFileSync(tplPath, 'utf8');
           tpl = tpl.replace(/\{\{PROJECT_NAME_UPPER\}\}/g, guard);
           tpl = tpl.replace(/\{\{PROJECT_NAME\}\}/g, config.projectName);
-          fs.writeFileSync(gameHPath, tpl, 'utf8');
+          writeBuildFileIfChanged(gameHPath, tpl, 'utf8');
           console.log('..: Copied template game.h from template dir');
           return;
         }
@@ -108,7 +110,7 @@ export class CppBuilder {
           tpl = tpl.replace(/\{\{PROJECT_NAME\}\}/g, config.projectName);
           tpl = tpl.replace(/\{\{AUTHOR\}\}/g, config.authorName || '');
           tpl = tpl.replace(/\{\{VERSION\}\}/g, config.version || '1.0.0');
-          fs.writeFileSync(srcPath, tpl, 'utf8');
+          writeBuildFileIfChanged(srcPath, tpl, 'utf8');
           console.log('..: Copied template game.cpp from template dir');
           return;
         }
@@ -133,7 +135,7 @@ export class CppBuilder {
           tpl = tpl.replace(/\{\{PROJECT_NAME\}\}/g, config.projectName);
           tpl = tpl.replace(/\{\{AUTHOR\}\}/g, config.authorName || '');
           tpl = tpl.replace(/\{\{VERSION\}\}/g, config.version || '1.0.0');
-          fs.writeFileSync(mainPath, tpl, 'utf8');
+          writeBuildFileIfChanged(mainPath, tpl, 'utf8');
           console.log('..: Copied template main.cpp from template dir');
           return;
         }
@@ -215,7 +217,7 @@ public:
 `;
 
     const threadPath = path.join(this.includeDir, 'threading.h');
-    fs.writeFileSync(threadPath, content, 'utf8');
+    writeBuildFileIfChanged(threadPath, content, 'utf8');
     console.log('..: Generated threading.h');
   }
 
@@ -229,7 +231,7 @@ public:
     if (this.templateDir) {
       const templateAudioPath = path.join(this.templateDir, 'include', 'audio_manager.h');
       if (fs.existsSync(templateAudioPath)) {
-        fs.copyFileSync(templateAudioPath, path.join(this.includeDir, 'audio_manager.h'));
+        copyBuildFileIfChanged(templateAudioPath, path.join(this.includeDir, 'audio_manager.h'));
         console.log('..: Copied template audio_manager.h from template dir');
         return;
       }
@@ -303,7 +305,7 @@ public:
 `;
 
     const audioPath = path.join(this.includeDir, 'audio_manager.h');
-    fs.writeFileSync(audioPath, content, 'utf8');
+    writeBuildFileIfChanged(audioPath, content, 'utf8');
     console.log('..: Generated audio_manager.h');
   }
 
@@ -320,7 +322,7 @@ public:
           let content = fs.readFileSync(tplPath, 'utf8');
           content = content.replace(/\{\{GRAPHICS_NAME_UPPER\}\}/g, 'GRAPHICS_MANAGER');
           content = content.replace(/\{\{PROJECT_NAME\}\}/g, config.projectName);
-          fs.writeFileSync(graphicHPath, content, 'utf8');
+          writeBuildFileIfChanged(graphicHPath, content, 'utf8');
           console.log('..: Copied template graphics_manager.h from template dir');
           return;
         }
@@ -398,11 +400,7 @@ public:
           content = content.replace(/\{\{PROJECT_NAME\}\}/g, config.projectName);
           content = content.replace(/\{\{AUTHOR\}\}/g, config.authorName || '');
           content = content.replace(/\{\{VERSION\}\}/g, config.version || '1.0.0');
-          content = content.replace(/\{\{BACKGROUND_CONDITIONALS_FROM_NAME\}\}/g, this.conditionalToShowBackgroundsIfElse(this.graphicHeadersGeneratedByButano || []));
-          content = content.replace(/\{\{AFFINE_BACKGROUND_CONDITIONALS_FROM_NAME\}\}/g, this.conditionalToShowAffineBackgroundsIfElse(this.graphicHeadersGeneratedByButano || []));
-          content = content.replace(/\{\{BITMAP_BACKGROUND_CONDITIONALS_FROM_NAME\}\}/g, this.conditionalToShowBitmapBackgroundsIfElse(this.graphicHeadersGeneratedByButano || []));
-          content = content.replace(/\{\{SPRITE_CONDITIONALS_FROM_NAME\}\}/g, this.conditionalToShowSpritesIfElse(this.graphicHeadersGeneratedByButano || []));
-          fs.writeFileSync(graphicSrcPath, content, 'utf8');
+          writeBuildFileIfChanged(graphicSrcPath, content, 'utf8');
           console.log('..: Copied template graphics_manager.cpp from template dir');
           return;
         }
@@ -410,6 +408,18 @@ public:
     } catch (e) {
       console.warn('..: Error using template graphics_manager.cpp, falling back to generated content', e);
     }
+  }
+
+  private async generateGraphicsRegistry(): Promise<void> {
+    if (!this.templateDir) return;
+    const template = path.join(this.templateDir, 'src', 'graphics_registry.cpp');
+    if (!fs.existsSync(template)) return;
+    let content = fs.readFileSync(template, 'utf8');
+    content = content.replace(/\{\{BACKGROUND_CONDITIONALS_FROM_NAME\}\}/g, this.conditionalToShowBackgroundsIfElse(this.graphicHeadersGeneratedByButano));
+    content = content.replace(/\{\{AFFINE_BACKGROUND_CONDITIONALS_FROM_NAME\}\}/g, this.conditionalToShowAffineBackgroundsIfElse(this.graphicHeadersGeneratedByButano));
+    content = content.replace(/\{\{BITMAP_BACKGROUND_CONDITIONALS_FROM_NAME\}\}/g, this.conditionalToShowBitmapBackgroundsIfElse(this.graphicHeadersGeneratedByButano));
+    content = content.replace(/\{\{SPRITE_CONDITIONALS_FROM_NAME\}\}/g, this.conditionalToShowSpritesIfElse(this.graphicHeadersGeneratedByButano));
+    writeBuildFileIfChanged(path.join(this.srcDir, 'graphics_registry.cpp'), content);
   }
 
   private async generateScriptCommandsManagerClassSupport(config: GameConfig): Promise<void> {
@@ -420,7 +430,7 @@ public:
         const tplPath = path.join(this.templateDir, 'src', 'script_command_manager.cpp');
         if (fs.existsSync(tplPath)) {
           let tpl = fs.readFileSync(tplPath, 'utf8');
-          fs.writeFileSync(scriptCmdMngPathSrc, tpl, 'utf8');
+          writeBuildFileIfChanged(scriptCmdMngPathSrc, tpl, 'utf8');
           console.log('..: Copied template script_command_manager.cpp from template dir');
           return;
         }
@@ -440,7 +450,7 @@ public:
         if (fs.existsSync(tplPath)) {
           let content = fs.readFileSync(tplPath, 'utf8');
           content = content.replace(/\{\{PROJECT_NAME\}\}/g, config.projectName);
-          fs.writeFileSync(scriptCmdMngPathInclude, content, 'utf8');
+          writeBuildFileIfChanged(scriptCmdMngPathInclude, content, 'utf8');
           console.log('..: Copied template script_command_manager.h from template dir');
           return;
         }
@@ -460,11 +470,11 @@ public:
         const tplInclude = path.join(this.templateDir, 'include', 'event_fade.h');
 
         if (fs.existsSync(tplSrc)) {
-          fs.copyFileSync(tplSrc, fadePathSrc);
+          copyBuildFileIfChanged(tplSrc, fadePathSrc);
           console.log('..: Copied template event_fade.cpp');
         }
         if (fs.existsSync(tplInclude)) {
-          fs.copyFileSync(tplInclude, fadePathInclude);
+          copyBuildFileIfChanged(tplInclude, fadePathInclude);
           console.log('..: Copied template event_fade.h');
         }
       }

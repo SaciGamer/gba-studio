@@ -30,9 +30,11 @@ const Scenes* get_scene_by_id_and_type(const bn::string<64>& scene_id, ResourceT
 // FUNCOES PARA SPRITE
 const Sprites* get_sprite_by_name(const char* name);
 const Sprites* get_sprite_by_id(const bn::string<64>& sprite_id);
+const Sprites* get_animated_image_sprite(const char* asset, bool portrait, bool ui = false);
 
 // FUNCOES PARA SETTINGS
 const Settings* get_settings();
+const ScriptDefinition* get_script_by_id(const char* script_id);
 const Scenes* get_scene_by_save_key(uint32_t key);
 const Sprites* get_sprite_by_save_key(uint32_t key);
 const GameSavePoint* get_game_save_point(uint32_t key);

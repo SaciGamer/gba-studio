@@ -1,11 +1,13 @@
 import { IFileSettings } from "./IBaseSettings";
 
 export interface IProjectSettings extends IFileSettings {
+    id?: string;
     _resourceType: 'project';
     name: string;
     author: string;
     notes: string;
     cartridgeImage?: string | null;
+    webCartridgeIntro?: boolean;
 }
 
 export interface ProjectContextType {

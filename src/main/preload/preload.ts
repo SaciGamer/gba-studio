@@ -28,6 +28,7 @@ const loadSharedPreferences = (): Promise<any> => {
 };
 
 const electronAPI = {
+  getImageAssetCatalog: () => ipcRenderer.invoke('get-image-asset-catalog'),
   writeMusicNoteClipboard: (text: string) => ipcRenderer.invoke('write-music-note-clipboard', text),
   readMusicNoteClipboard: () => ipcRenderer.invoke('read-music-note-clipboard'),
   // Default ---------------------------------------------
@@ -47,6 +48,9 @@ const electronAPI = {
   getTempProjectBackupLimit: () => ipcRenderer.invoke('get-temp-project-backup-limit'),
   setTempProjectBackupLimit: (limit: number) => ipcRenderer.invoke('set-temp-project-backup-limit', limit),
   getHistoryLimit: () => ipcRenderer.invoke('get-history-limit'),
+  selectImageEditor: () => ipcRenderer.invoke('select-image-editor'),
+  setImageEditorPath: (value: string) => ipcRenderer.invoke('set-image-editor-path', value),
+  editImage: (source: string) => ipcRenderer.invoke('edit-image', source),
   setHistoryLimit: (limit: number) => ipcRenderer.invoke('set-history-limit', limit),
   clearTempProjectData: () => ipcRenderer.invoke('clear-temp-project-data'),
   getBuildConfig: () => ipcRenderer.invoke('get-build-config'),
@@ -54,6 +58,7 @@ const electronAPI = {
   getCpuCount: () => ipcRenderer.invoke('get-cpu-count'),
   exportBuildAs: () => ipcRenderer.invoke('export-build-as'),
   exportExecutable: () => ipcRenderer.invoke('export-executable'),
+  exportWeb: (configuration?: { settings?: Record<string, unknown>; appearance?: { colorPrimary?: string; colorBgContainer?: string; colorText?: string }; webCartridgeIntro?: boolean }) => ipcRenderer.invoke('export-web', configuration),
   // -------------------------------------------------------
   importTools: (toolsName: string, srcPath: string) => ipcRenderer.invoke('import-tools', toolsName, srcPath),
   openBrowser: (url: string) => ipcRenderer.invoke('abrir-navegador', url),
@@ -64,6 +69,7 @@ const electronAPI = {
   createProjectPath: (projectPath: any, template?: string) => ipcRenderer.invoke('create-project-path', projectPath, template),
   checkProjectFile: (projectPath: any) => ipcRenderer.invoke('check-project-file', projectPath),
   loadPreferences: loadSharedPreferences,
+  setEmulatorPreferences: (values: { emulatorPauseWhenHidden: boolean }) => ipcRenderer.invoke('set-emulator-preferences', values),
   setGameWorldPreferences: (values: { panInertia: boolean; movementMode: 'free' | 'grid'; sceneObjectSnapSize?: 8 | 16; recenterEnabled?: boolean; recenterScenes?: boolean; recenterActors?: boolean; recenterTriggers?: boolean }) => ipcRenderer.invoke('set-game-world-preferences', values),
   removePreferences: (key: any, value: any) => ipcRenderer.invoke('removePreferences', key, value),
   loadLastUsedPath: () => ipcRenderer.invoke('loadLastUsedPath'),
@@ -83,6 +89,8 @@ const electronAPI = {
   saveGeneratedSpriteImage: (filename: string, data: string) => ipcRenderer.invoke('save-generated-sprite-image', { filename, data }),
   fetchImages: (folderName: string) => ipcRenderer.invoke('fetch-images', folderName),
   deleteProjectMusicAsset: (filename: string) => ipcRenderer.invoke('delete-project-music-asset', filename),
+  deleteProjectSpriteAsset: (filename: string) => ipcRenderer.invoke('delete-project-sprite-asset', filename),
+  deleteProjectImageAsset: (folder: string, filename: string) => ipcRenderer.invoke('delete-project-image-asset', folder, filename),
   deleteProjectSound: (filename: string, projectSource: boolean) => ipcRenderer.invoke('delete-project-sound', filename, projectSource),
   loadMusicMetadata: (filename: string) => ipcRenderer.invoke('load-music-metadata', filename),
   saveMusicMetadata: (filename: string, metadata: { artist?: string; instruments?: Record<string, unknown>; channelInstrumentTypes?: Record<string, 'Duty' | 'Wave' | 'Noise'>; channelSettings?: Record<string, { name?: string; instrumentType?: 'Any' | 'Duty' | 'Wave' | 'Noise' | 'Other'; hidden?: boolean }> }) => ipcRenderer.invoke('save-music-metadata', filename, metadata),
@@ -90,11 +98,16 @@ const electronAPI = {
   getCartridgeImage: (projectDirectory: string | null, filename: string) => ipcRenderer.invoke('get-cartridge-image', projectDirectory, filename),
   getCommonFontImages: () => ipcRenderer.invoke('get-common-font-images'),
   readImageBytes: (source: string) => ipcRenderer.invoke('read-image-bytes', source),
+  getTreatedImage: (source: string) => ipcRenderer.invoke('get-treated-image', source),
+  setImagePaletteTreatment: (source: string, value: unknown) => ipcRenderer.invoke('set-image-palette-treatment', source, value),
   saveGeneratedSfx: (sourceFilename: string, sourceJson: string, wavFilename: string, wavData: string, mode: 'source' | 'wav', overwriteExisting = false) => ipcRenderer.invoke('save-generated-sfx', sourceFilename, sourceJson, wavFilename, wavData, mode, overwriteExisting),
   listProjectSfx: () => ipcRenderer.invoke('list-project-sfx'),
   loadProjectSfx: (filename: string) => ipcRenderer.invoke('load-project-sfx', filename),
   loadMusicEditorSource: (filename: string) => ipcRenderer.invoke('load-music-editor-source', filename),
   listTrackerProjects: () => ipcRenderer.invoke('list-tracker-projects'),
+  listMusicAssets: () => ipcRenderer.invoke('list-music-assets'),
+  listSoundAssets: () => ipcRenderer.invoke('list-sound-assets'),
+  convertMusicToXm: (filename: string, pcm: Uint8Array) => ipcRenderer.invoke('convert-music-to-xm', filename, pcm),
   loadTrackerProject: (filename: string) => ipcRenderer.invoke('load-tracker-project', filename),
   deleteTrackerProject: (filename: string) => ipcRenderer.invoke('delete-tracker-project', filename),
   saveTrackerProject: (filename: string, data: string, overwriteExisting = false) => ipcRenderer.invoke('save-tracker-project', filename, data, overwriteExisting),
@@ -114,7 +127,7 @@ const electronAPI = {
     ipcRenderer.on('get-data', listener);
     return () => ipcRenderer.removeListener('get-data', listener);
   },
-  responseProjectToSave: (dataToSave: any) => ipcRenderer.invoke('send-data', dataToSave),
+  responseProjectToSave: (dataToSave: any, requestId?: number) => ipcRenderer.invoke('send-data', dataToSave, requestId),
   // Serialized project (fallback) --------------------------------
   onRequestSerializedProject: (callback: any) => ipcRenderer.on('request-serialized-project', (event: any, requestToSave: string) => callback(requestToSave)),
   responseSerializedProject: (dataSerialized: any) => ipcRenderer.invoke('send-serialized', dataSerialized),

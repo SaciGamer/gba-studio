@@ -15,7 +15,7 @@ context.complete(61);assert.equal(edits.length,1,'one gesture creates one undo s
 const history=parse('providers/HistoryProvider.tsx');let keyHandler;
 function find(n){if(ts.isVariableDeclaration(n)&&n.name.getText(history)==='onKeyDown'&&n.initializer?.getText(history).includes('gba-studio:editor-undo'))keyHandler=n.initializer.getText(history);ts.forEachChild(n,find);}find(history);
 assert.ok(keyHandler);
-Object.assign(context,{document:{querySelector:()=>({})},HTMLInputElement:class{},HTMLTextAreaElement:class{}});
+Object.assign(context,{isModalOpen:()=>false,document:{querySelector:()=>({})},HTMLInputElement:class{},HTMLTextAreaElement:class{}});
 vm.runInContext(ts.transpile(`var keyDown=${keyHandler};`,{target:ts.ScriptTarget.ES2022}),context);
-for(const [key,shiftKey,action]of [['z',false,'gba-studio:editor-undo'],['z',true,'gba-studio:editor-redo']]){let prevented=false;context.keyDown({key,shiftKey,ctrlKey:true,metaKey:false,altKey:false,target:{closest:()=>null},preventDefault:()=>prevented=true});assert.equal(prevented,true);assert.equal(events.at(-1).type,action,'inspector/body focus must use music history');}
+for(const [key,shiftKey,action]of [['z',false,'gba-studio:editor-undo'],['z',true,'gba-studio:editor-redo']]){let prevented=false;context.keyDown({key,shiftKey,ctrlKey:true,metaKey:false,altKey:false,target:{closest:()=>null},preventDefault:()=>prevented=true,stopPropagation:()=>{},stopImmediatePropagation:()=>{}});assert.equal(prevented,true);assert.equal(events.at(-1).type,action,'inspector/body focus must use music history');}
 console.log('Pitch gesture commits once; Ctrl+Z / Ctrl+Shift+Z route to music history from outside the center panel.');

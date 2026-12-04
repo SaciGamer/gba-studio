@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { build } from 'esbuild';
+import express from 'express';
 import { chromium, expect } from '@playwright/test';
 
 const frontend=path.resolve('src/renderer/frontend/src');
@@ -13,13 +14,15 @@ window.electronAPI=new Proxy({getCommonFontImages:async()=>({})},{get:(target,ke
 function Harness(){const[language,setLanguage]=useState('en_US');const[event,setEvent]=useState({id:'105a9686-2e3f-487e-b226-4627594d34b3',command:'EVENT_CAMERA_FOLLOW',args:{...EVENT_DEFAULTS.EVENT_CAMERA_FOLLOW}});
 window.setLanguage=setLanguage;window.args=event.args;window.setEvent=setEvent;window.pending=()=>getEventPendingFields(event.command,event.args);
 window.context={elementSelected:{id:'f10391c9-68d2-49d3-9167-79b6f45b8d28',actors:[]},variables:{variables:[]},settings:{},settingUtils:{},scenes:[],backgrounds:[],palettes:{palettes:[]},spriteResources:[],prefabs:{prefabs:[]}};
-return <ConfigProvider theme={{token:{motion:false}}}><App><I18nProvider language={language}><div data-testid="panel" style={{width:400,padding:20,marginLeft:400}}><Panel event={event} onValueChange={(_id,args)=>setEvent(previous=>({...previous,args}))}/></div></I18nProvider></App></ConfigProvider>;
+return <ConfigProvider theme={{token:{motion:false}}}><App><I18nProvider language={language}><div data-event-preview-center-view style={{position:'absolute',left:0,top:0,width:350,height:700}}/><div data-testid="panel" style={{width:400,padding:20,marginLeft:400}}><Panel event={event} onValueChange={(_id,args)=>setEvent(previous=>({...previous,args}))}/></div></I18nProvider></App></ConfigProvider>;
 }createRoot(document.getElementById('root')).render(<Harness/>);
-`},bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',alias:{'@':frontend},loader:{'.png':'dataurl','.jpg':'dataurl','.css':'empty'},define:{'process.env.NODE_ENV':'"production"'},plugins:[{name:'context',setup(builder){builder.onResolve({filter:/AppContexts$/},()=>({path:'context',namespace:'fixture'}));builder.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export default()=>window.context;',loader:'js'}));}}]});
+`},bundle:true,write:false,platform:'browser',format:'esm',jsx:'automatic',alias:{'@':frontend},loader:{'.png':'dataurl','.jpg':'dataurl','.css':'empty'},define:{'process.env.NODE_ENV':'"production"'},plugins:[{name:'context',setup(builder){builder.onResolve({filter:/AppContexts$/},()=>({path:'context',namespace:'fixture'}));builder.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export default()=>window.context;',loader:'js'}));}}]});
+const app=express();app.get('/',(_,response)=>response.type('html').send('<div id="root"></div><script type="module" src="/test.js"></script>'));app.get('/test.js',(_,response)=>response.type('js').send(bundle.outputFiles[0].text));
+const server=await new Promise(resolve=>{const value=app.listen(0,'127.0.0.1',()=>resolve(value));});const origin=`http://127.0.0.1:${server.address().port}`;
 const browser=await chromium.launch({headless:true});
 try {
  const page=await browser.newPage();const errors=[];page.on('pageerror',error=>errors.push(error.message));
- await page.setContent('<div id="root"></div>');await page.addScriptTag({content:bundle.outputFiles[0].text});
+ await page.goto(origin);await expect.poll(()=>page.locator('#root').innerText()).not.toBe('');
  await expect(page.getByText('Keep camera inside scene',{exact:true})).toBeVisible();
  await expect(page.getByText('Follow actor',{exact:true})).toHaveCount(0);
  assert.equal(await page.evaluate(()=>Object.hasOwn(window.args,'enabled')),false);
@@ -77,4 +80,4 @@ try {
  await page.evaluate(()=>window.setEvent({id:'105a9686-2e3f-487e-b226-4627594d34b3',command:'EVENT_CHANGE_PALETTE_BACKGROUND',args:{layerId:0,paletteIds:[]}}));
  await expect(page.getByRole('combobox').first()).toBeVisible();
  assert.deepEqual(errors,[]);console.log('Follow Actor UI passed: registered form, player selection, scene clamp, central area editing and Portuguese labels.');
-} finally {await browser.close();}
+} finally {await browser.close();await new Promise(resolve=>server.close(resolve));}

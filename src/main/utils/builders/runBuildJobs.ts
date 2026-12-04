@@ -1,5 +1,6 @@
+import type { BuildCancellation } from '../../services/BuildCancellation';
 /** Run independent build jobs with bounded concurrency and stable result order. */
-export async function runBuildJobs<T>(jobs: Array<() => Promise<T>>, parallel = 1): Promise<T[]> {
+export async function runBuildJobs<T>(jobs: Array<() => Promise<T>>, parallel = 1, cancellation?: BuildCancellation): Promise<T[]> {
   const count = Number.isFinite(parallel) ? Math.max(1, Math.floor(parallel)) : 1;
   const results: T[] = new Array(jobs.length);
   let next = 0;
@@ -8,7 +9,7 @@ export async function runBuildJobs<T>(jobs: Array<() => Promise<T>>, parallel = 
   await Promise.all(Array.from({ length: Math.min(count, jobs.length) }, async () => {
     while (!failed && next < jobs.length) {
       const index = next++;
-      try { results[index] = await jobs[index](); }
+      try { await cancellation?.checkpoint(); results[index] = await jobs[index](); }
       catch (error) { if (!failed) failure = error; failed = true; }
     }
   }));

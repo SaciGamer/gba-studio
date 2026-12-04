@@ -1,30 +1,35 @@
 import { resolveTextTemplate } from '../../../../../shared/textTemplate';
 import { Input, theme } from 'antd';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { useI18n } from '@/i18n/I18n';
 import { isActiveProjectEntry } from '../../../../../shared/projectCollectionEntries';
 import { DIALOGUE_MAX_BYTES, utf8ByteLength } from '@/utils/dialogueText';
+import useThrottledTextDraft from './useThrottledTextDraft';
 
-type Props = { value: string; rows: number; variables: any[]; onChange: (value: string) => void; onFocus?: () => void; onBlur?: () => void };
+type Props = { value: string; rows: number; variables: any[]; onChange: (value: string) => string | void; maxBytes?: number; onDraftChange?: (value: string | undefined) => void; onFocus?: () => void; onBlur?: () => void; dir?: 'auto' | 'ltr' | 'rtl' };
 
-export default function VariableTextArea({ value, rows, variables, onChange, onFocus, onBlur }: Props) {
+export default function VariableTextArea({ value, rows, variables, onChange, maxBytes = DIALOGUE_MAX_BYTES, onDraftChange, onFocus, onBlur, dir = 'auto' }: Props) {
   const { t } = useI18n();
   const { token } = theme.useToken();
   const input = useRef<TextAreaRef>(null);
   const listId = useId();
+  const { draft, changeDraft, focus, blur } = useThrottledTextDraft(value, onChange);
+  const onDraftChangeRef = useRef(onDraftChange);
+  onDraftChangeRef.current = onDraftChange;
+  useLayoutEffect(() => () => { onDraftChangeRef.current?.(undefined); }, []);
   const [caret, setCaret] = useState(value.length);
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [active, setActive] = useState(0);
   useEffect(() => {
-    const compact = value.replace(/\$\{([^}]+)\}/g, (reference, id) => {
+    const compact = draft.replace(/\$\{([^}]+)\}/g, (reference, id) => {
       const variable = variables?.find(entry => isActiveProjectEntry(entry) && entry.id === id);
       return variable?.symbol && !id.startsWith('__PARAM__:') ? '${' + String(variable.symbol).replace(/^\$/, '') + '}' : reference;
     });
-    if (compact !== value) onChange(compact);
-  }, [value, variables, onChange]);
-  const match = value.slice(0, caret).match(/\$(?:\{)?([A-Za-z0-9_]*)$/);
+    if (compact !== draft) { changeDraft(compact); onDraftChange?.(compact); }
+  }, [draft, variables]);
+  const match = draft.slice(0, caret).match(/\$(?:\{)?([A-Za-z0-9_]*)$/);
   const suggestions = focused && !dismissed && match ? (variables ?? []).filter(isActiveProjectEntry)
     .filter(variable => `${variable.symbol ?? ''} ${variable.name ?? ''}`.toLowerCase().includes(match[1].toLowerCase())) : [];
   const selected = Math.min(active, Math.max(0, suggestions.length - 1));
@@ -35,21 +40,21 @@ export default function VariableTextArea({ value, rows, variables, onChange, onF
     // Replace the rest of a partially typed token while preserving surrounding prose.
     const tail = value.slice(caret).match(/^[A-Za-z0-9_]*\}?/)?.[0].length ?? 0;
     const replacement = '${' + reference + '}';
-    const next = value.slice(0, start) + replacement + value.slice(caret + tail);
+    const next = draft.slice(0, start) + replacement + draft.slice(caret + tail);
 
     const position = start + replacement.length;
-    onChange(next);
+    changeDraft(next);
     setCaret(position);
     setDismissed(true);
     requestAnimationFrame(() => { input.current?.focus(); input.current?.resizableTextArea?.textArea.setSelectionRange(position, position); });
   };
   return <div style={{ position: 'relative' }}>
-    <Input.TextArea ref={input} aria-label="Text" rows={rows} status={utf8ByteLength(resolveTextTemplate(value, variables)) > DIALOGUE_MAX_BYTES ? 'error' : undefined}
+    <Input.TextArea ref={input} dir={dir} aria-label="Text" rows={rows} status={utf8ByteLength(resolveTextTemplate(draft, variables)) > maxBytes ? 'error' : undefined}
       aria-autocomplete="list" aria-controls={suggestions.length ? listId : undefined}
-      showCount={{ formatter: ({ value: text }) => `${utf8ByteLength(resolveTextTemplate(text, variables))}/${DIALOGUE_MAX_BYTES} bytes` }} value={value}
-      onFocus={() => { setFocused(true); onFocus?.(); }} onBlur={() => { setFocused(false); onBlur?.(); }}
+      showCount={{ formatter: ({ value: text }) => `${utf8ByteLength(resolveTextTemplate(text, variables))}/${maxBytes} bytes` }} value={draft}
+      onFocus={() => { focus(); setFocused(true); onDraftChange?.(draft); onFocus?.(); }} onBlur={() => { blur(); onDraftChange?.(undefined); setFocused(false); onBlur?.(); }}
       onSelect={event => { const position = event.currentTarget.selectionStart; if (position !== caret) { setCaret(position); setDismissed(false); } }}
-      onChange={event => { setCaret(event.target.selectionStart); setActive(0); setDismissed(false); onChange(event.target.value); }}
+      onChange={event => { setCaret(event.target.selectionStart); setActive(0); setDismissed(false); changeDraft(event.target.value); onDraftChange?.(event.target.value); }}
       onKeyDown={event => {
         if (!suggestions.length || event.nativeEvent.isComposing) return;
         if (event.key === 'Escape') { event.preventDefault(); setDismissed(true); }

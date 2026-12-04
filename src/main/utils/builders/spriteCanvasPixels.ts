@@ -1,7 +1,7 @@
 import { inflateSync } from 'node:zlib';
 import type { SpriteCanvasPlan } from './spriteCanvasPlan';
 /** Decode palette indices before RGBA conversion so duplicate palette colors stay distinct. */
-export function indexedTransparency(data: Buffer): Uint8Array | null {
+export function indexedPixelIndices(data: Buffer): Uint8Array | null {
     if (data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
         let width = 0, height = 0, depth = 0, color = 0, interlace = 0;
         const chunks: Buffer[] = [];
@@ -44,7 +44,7 @@ export function indexedTransparency(data: Buffer): Uint8Array | null {
                 }
                 for (let x = 0; x < w; x++) {
                     const bit = x * depth, index = (row[bit >> 3] >> (8 - depth - (bit & 7))) & ((1 << depth) - 1);
-                    mask[(sy + y * dy) * width + sx + x * dx] = index === 0 ? 1 : 0;
+                    mask[(sy + y * dy) * width + sx + x * dx] = index;
                 }
                 previous = row;
             }
@@ -64,19 +64,37 @@ export function indexedTransparency(data: Buffer): Uint8Array | null {
         for (let y = 0; y < height; y++)
             for (let x = 0; x < width; x++) {
                 const bit = x * depth, at = offset + (signedHeight < 0 ? y : height - 1 - y) * stride + (bit >> 3), index = (data[at] >> (8 - depth - (bit & 7))) & ((1 << depth) - 1);
-                mask[y * width + x] = index === 0 ? 1 : 0;
+                mask[y * width + x] = index;
             }
         return mask;
     }
     return null;
 }
-export function composeSpriteCanvas(source: Uint8Array, sourceWidth: number, sourceHeight: number, plan: SpriteCanvasPlan): Uint8Array {
+/** Index zero is transparent regardless of its RGB value. */
+export function indexedTransparency(data: Buffer): Uint8Array | null {
+    return indexedPixelIndices(data)?.map(index => index === 0 ? 1 : 0) ?? null;
+}
+export function composeSpriteCanvas(source: Uint8Array, sourceWidth: number, sourceHeight: number, plan: SpriteCanvasPlan, paletteSlots: Array<string[] | undefined> = [], indices: Uint8Array | null = null): Uint8Array {
     if (source.length !== sourceWidth * sourceHeight * 4)
         throw new Error('Sprite RGBA dimensions do not match the decoded source');
     const output = new Uint8Array(plan.width * plan.height * 4);
+    const palettes = paletteSlots.map(colors => colors?.map(color => {
+        const match = /^#?([a-f\d]{6})$/i.exec(color);
+        return match ? parseInt(match[1], 16) : undefined;
+    }));
+    const sourceColor = (offset: number) => (source[offset] << 16) | (source[offset + 1] << 8) | source[offset + 2];
+    const rgbIndices = new Map<number, number>();
+    if (!indices && palettes.some(Boolean)) {
+        for (let offset = 0; offset < source.length && rgbIndices.size < 16; offset += 4) {
+            if (source[offset + 3] === 0) continue;
+            const color = sourceColor(offset);
+            if (!rgbIndices.has(color)) rgbIndices.set(color, rgbIndices.size);
+        }
+    }
     plan.frames.forEach((frame, index) => {
         const ox = plan.orientation === 'horizontal' ? index * plan.frameWidth : 0, oy = plan.orientation === 'vertical' ? index * plan.frameHeight : 0;
-        for (const piece of frame.pieces)
+        for (const piece of frame.pieces) {
+            const palette = piece.paletteSlot === undefined ? undefined : palettes[piece.paletteSlot];
             for (let y = 0; y < piece.height; y++)
                 for (let x = 0; x < piece.width; x++) {
                     const tx = piece.x + x, ty = piece.y + y;
@@ -88,17 +106,51 @@ export function composeSpriteCanvas(source: Uint8Array, sourceWidth: number, sou
                     if (!alpha)
                         continue;
                     const oldAlpha = output[to + 3] / 255, outAlpha = alpha + oldAlpha * (1 - alpha);
-                    for (let c = 0; c < 3; c++)
-                        output[to + c] = Math.round((source[from + c] * alpha + output[to + c] * oldAlpha * (1 - alpha)) / outAlpha);
+                    const paletteIndex = palette ? indices?.[from / 4] ?? rgbIndices.get(sourceColor(from)) : undefined;
+                    const replacement = paletteIndex === undefined ? undefined : palette?.[paletteIndex];
+                    for (let c = 0; c < 3; c++) {
+                        const channel = replacement === undefined ? source[from + c] : (replacement >> (16 - c * 8)) & 255;
+                        output[to + c] = Math.round((channel * alpha + output[to + c] * oldAlpha * (1 - alpha)) / outAlpha);
+                    }
                     output[to + 3] = Math.round(outAlpha * 255);
                 }
+        }
     });
     return output;
 }
+/** Read palette order independently of decoded RGB pixels and transparency. */
+export function indexedPalette(data: Buffer): number[] | null {
+    if (data.toString('ascii', 0, 2) === 'BM' && data.length >= 54 && data.readUInt16LE(28) <= 8) {
+        const start = 14 + data.readUInt32LE(14);
+        const count = data.readUInt32LE(46) || (1 << data.readUInt16LE(28));
+        if (start + count * 4 > data.length) throw new Error('Truncated indexed BMP palette');
+        return Array.from({ length: count }, (_, index) => {
+            const at = start + index * 4;
+            return data[at + 2] << 16 | data[at + 1] << 8 | data[at];
+        });
+    }
+    if (data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+        if (data[25] !== 3) return null;
+        for (let offset = 8; offset + 12 <= data.length;) {
+            const size = data.readUInt32BE(offset), start = offset + 8;
+            if (start + size + 4 > data.length) throw new Error('Truncated indexed PNG palette');
+            if (data.toString('ascii', offset + 4, offset + 8) === 'PLTE')
+                return Array.from({ length: size / 3 }, (_, index) => data.readUIntBE(start + index * 3, 3));
+            offset = start + size + 4;
+        }
+    }
+    return null;
+}
+
 /** GBA palette entry zero is reserved exclusively for transparent pixels. */
-export function encodeSpriteBmp(pixels: Uint8Array, width: number, height: number): Buffer {
+export function encodeSpriteBmp(pixels: Uint8Array, width: number, height: number, sourcePalette?: readonly number[] | null, paletteCapacity = 256): Buffer {
     const colors: number[] = [], map = new Map<number, number>(), indices = new Uint8Array(width * height);
     const q = (c: number) => Math.round(Math.round(c * 31 / 255) * 255 / 31);
+    for (const color of sourcePalette?.slice(1) ?? []) {
+        const native = q(color >> 16 & 255) << 16 | q(color >> 8 & 255) << 8 | q(color & 255);
+        colors.push(native);
+        if (!map.has(native)) map.set(native, colors.length);
+    }
     for (let index = 0; index < indices.length; index++) {
         const p = index * 4;
         if (!pixels[p + 3])
@@ -114,9 +166,10 @@ export function encodeSpriteBmp(pixels: Uint8Array, width: number, height: numbe
         }
         indices[index] = slot;
     }
-    const count = colors.length < 16 ? 16 : 256;
-    let transparent = 0xff00ff;
-    for (let color = 0; map.has(transparent); color++)
+    const count = colors.length < 16 ? 16 : paletteCapacity;
+    if (colors.length >= count) throw new Error(`Generated image exceeds its ${count}-entry palette`);
+    let transparent = sourcePalette?.[0] ?? 0xff00ff;
+    for (let color = 0; !sourcePalette?.length && map.has(transparent); color++)
         transparent = (q((color & 31) * 255 / 31) << 16) | (q(((color >> 5) & 31) * 255 / 31) << 8) | q(((color >> 10) & 31) * 255 / 31);
     const palette = [transparent, ...colors];
     const stride = Math.ceil(width / 4) * 4, offset = 54 + count * 4, data = Buffer.alloc(offset + stride * height);

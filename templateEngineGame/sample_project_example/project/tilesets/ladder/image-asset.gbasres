@@ -1,0 +1,16 @@
+{
+  "id": "af00c3bf-6366-40e9-a970-cb6e6ca08371",
+  "_resourceType": "image-asset",
+  "folder": "tilesets",
+  "filename": "Ladder.png",
+  "sourceFilename": "Ladder.png",
+  "aliases": [
+    "Ladder.png",
+    "Ladder",
+    "ladder"
+  ],
+  "fingerprint": "a0a7ed7cf8e5d185ec8c5ece0911fbbf20b3f7ae8ab672340f8981bac4c69e36",
+  "sourceSize": 365,
+  "sourceModifiedAt": 1697461424000,
+  "sourceFileId": "1090506678:31243722415072589"
+}

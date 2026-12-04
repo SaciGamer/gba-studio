@@ -1,0 +1,15 @@
+{
+  "id": "e3b0f8a9-70ab-4f3e-86c6-a63ce84638b3",
+  "_resourceType": "image-asset",
+  "folder": "ui",
+  "filename": "frame.png",
+  "sourceFilename": "frame.png",
+  "aliases": [
+    "frame.png",
+    "frame"
+  ],
+  "fingerprint": "b895ae381b40ee4af1ae3f240b4b0d262fc0c456ab9ec7dd64200eed7d988878",
+  "sourceSize": 248,
+  "sourceModifiedAt": 1791762611310.4182,
+  "sourceFileId": "1090506678:15762598696596145"
+}

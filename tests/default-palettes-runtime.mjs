@@ -60,9 +60,11 @@ try {
   assert.match(registry, /return 17;/, 'the second identical palette retains slot 1, color 1');
   assert.match(registry, new RegExp(`DEFAULT_PALETTE_IDS\\[16\\].*${paletteId}.*${paletteId}`));
   const source = fs.readFileSync('tools/butano/template/src/graphics_manager.cpp', 'utf8');
-  const methods = source.slice(source.indexOf('const BackgroundPalette* GraphicsManager::resolve_slot_palette('), source.indexOf('void GraphicsManager::change_palette_layer('));
+  const methods = source.slice(source.indexOf('const BackgroundPalette* GraphicsManager::resolve_slot_palette('), source.indexOf('void GraphicsManager::set_layer_visible('));
   const fixture = `
 #include <cassert>
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -71,29 +73,41 @@ try {
 #define BN_ASSERT(value, ...) assert(value)
 #define BN_ERROR(...) assert(false)
 namespace bn {
+using std::array;
+using std::clamp;
+using std::max;
+using std::min;
 template<int N> using string = std::string;
 using string_view = std::string_view;
-struct color { int value; int data() const { return value; } };
+struct color { int value = 0; color() = default; color(int r, int g, int b) : value(r | g << 5 | b << 10) {} int data() const { return value; } };
 struct colors_span { const color* ptr; int count; const color* data() const { return ptr; } int size() const { return count; } const color& operator[](int i) const { return ptr[i]; } };
-struct palette_item { colors_span colors_ref() const; };
+enum class bpp_mode { BPP_4, BPP_8 };
+template<class T> struct span { span(T*, int) {} };
+struct bg_palette_item { bg_palette_item(span<const color>, bpp_mode) {} };
+struct palette_item { colors_span colors_ref() const; bpp_mode bpp() const { return bpp_mode::BPP_8; } };
 struct regular_bg_item { bn::palette_item palette_item() const { return {}; } };
-struct bg_palette_ptr { int index; int id() const { return index; } int colors_count() const { return 2; } void set_color(int i, color c); };
+struct bg_palette_ptr { int index; int id() const { return index; } int colors_count() const { return 3; } void set_color(int i, color c); };
 }
 struct BackgroundPalette { const char* id; const bn::color* colors; int colors_count; };
-struct Backgrounds { const char* name; };
-const bn::color original[] = {{0}, {123}};
-const bn::color red[] = {{0}, {31}};
-const bn::color blue[] = {{0}, {31744}};
+struct Backgrounds { const char* name; const char* id = name; };
+const bn::color original[] = {{0,0,0}, {1,0,0}, {0,0,0}};
+const bn::color red[] = {{0,0,0}, {31,0,0}};
+const bn::color blue[] = {{0,0,0}, {0,0,31}};
 const BackgroundPalette definitions[] = {{"a", red, 2}, {"b", blue, 2}};
-bn::color live[4][2] = {};
-bn::colors_span bn::palette_item::colors_ref() const { return {original, 2}; }
+bn::color live[4][3] = {};
+bn::colors_span bn::palette_item::colors_ref() const { return {original, 3}; }
 void bn::bg_palette_ptr::set_color(int i, bn::color c) { live[index][i] = c; }
 const char* get_default_palette_id(int slot) { return slot == 0 ? "a" : slot == 1 ? "b" : ""; }
 const BackgroundPalette* get_background_palette_by_id(const std::string& id) { for(const auto& p : definitions) if(id == p.id) return &p; return nullptr; }
 const Backgrounds* get_background_by_id(const std::string&) { static const Backgrounds b = {"bg"}; return &b; }
 int graphics_lookups=0;
 std::optional<bn::regular_bg_item> get_bg_item_from_name(const char*) { ++graphics_lookups; return bn::regular_bg_item{}; }
-int get_slot_palette_binding(const std::string&, int marker) { return marker == 123 ? 1 : -1; }
+int get_slot_palette_binding(const std::string&, int marker) { return marker == 1 ? 1 : -1; }
+struct Scene { const char* scene_type = "Adventure"; };
+struct BG {
+   template<class T> void set_palette(const T&) { assert(false && "Bound colors must not replace the native palette"); }
+   bn::bg_palette_ptr palette() const { return {0}; }
+};
 class GraphicsManager {
 public:
 const BackgroundPalette* default_palette_overrides[16] = {};
@@ -103,13 +117,15 @@ const Backgrounds* slot_palette_backgrounds[4] = {};
 int slot_palette_native_ids[4] = {-1,-1,-1,-1};
 uint32_t slot_palette_scene_revision = 0, scene_revision = 1;
 struct Ids : std::vector<std::string> { int size() const { return int(std::vector<std::string>::size()); } } current_bgs_id;
+Scene scene;
+const Scene* currentScene = &scene;
+struct Layers : std::array<std::optional<BG>,4> { int size() const { return 4; } } current_bgs;
 std::optional<bn::bg_palette_ptr> get_layer_palette(int layer) { return bn::bg_palette_ptr{layer}; }
 const BackgroundPalette* resolve_slot_palette(int) const;
 const BackgroundPalette* resolve_palette_reference(const char*, int) const;
 void change_default_palettes(const char* const*);
 void update_default_palettes();
-int override_updates = 0;
-void change_palette_layer(int, const char* const*, bool) { ++override_updates; }
+void change_palette_layer(int, const char* const*, bool);
 };
 ${methods}
 int main() {
@@ -125,8 +141,13 @@ assert(gm.resolve_palette_reference("a", 1) == &definitions[1]);
 assert(gm.resolve_palette_reference("__slot__:0", 1) == &definitions[1]);
 assert(gm.resolve_palette_reference(nullptr, 0) == &definitions[1]);
 gm.current_bgs_id.push_back("bg"); gm.update_default_palettes(); assert(live[2][1].value == 31744);
-const char* layer[16] = {}; gm.layer_palette_overrides[0] = layer;
-gm.change_default_palettes(nullptr); assert(gm.override_updates == 1);
+gm.current_bgs[0] = BG{};
+live[0][2].value = 99;
+const char* layer[16] = {"__slot__:1"};
+gm.change_palette_layer(0, layer, false);
+gm.change_default_palettes(nullptr);
+assert(live[0][1].value == 31744 && live[1][1].value == 31 && live[0][2].value == 99);
+gm.change_palette_layer(0, nullptr, true);
 assert(live[0][1].value == 31 && live[1][1].value == 31 && live[2][1].value == 31);
 assert(gm.resolve_palette_reference("__slot__:1", 0) == &definitions[1]);
 ++gm.scene_revision; gm.update_default_palettes(); assert(!gm.layer_palette_overrides[0]);

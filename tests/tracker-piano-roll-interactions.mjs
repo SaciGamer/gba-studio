@@ -19,8 +19,8 @@ const state = { preview: [], erased: [], box: null, created: [], deleted: [], cu
 const noop = () => {};
 const grid = { getBoundingClientRect: () => ({ left: 0, top: 0 }), setPointerCapture: noop };
 const context = {
-  view: 'roll', pattern: 0, selectedOrder: 0, selectedChannel: 1, patternRowCount: 64, rowCount: 128,
-  gridWidth: 20, cellHeight: 16, BOTTOM_PITCH: 13, TOP_PITCH: 96, instrument: 1, trackerTool: 'pencil',
+  view: 'roll', playMode: 'song', pattern: 0, selectedOrder: 0, selectedChannel: 1, patternRowCount: 64, rowCount: 128,
+  gridWidth: 20, cellHeight: 16, BOTTOM_PITCH: 13, TOP_PITCH: 96, instrument: 1, trackerSlotCount: 8, trackerTool: 'pencil',
   selectedTimelineSegment: { patternIndex: 0, orderIndex: 0, start: 0, end: 64 },
   timelineSegments: [{ patternIndex: 0, orderIndex: 0, start: 0, end: 64 }, { patternIndex: 3, orderIndex: 1, start: 64, end: 128 }],
   noteClipboard: { baseNote: 49, notes: [{ rowOffset: 0, noteDelta: 0, instrument: 1, length: 4 }, { rowOffset: 8, noteDelta: 7, instrument: 2, length: 6 }] },

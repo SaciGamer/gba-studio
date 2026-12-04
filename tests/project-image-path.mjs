@@ -15,6 +15,9 @@ for (const root of roots) {
   const image = path.join(root, 'assets', 'backgrounds', 'image name.png');
   assert.equal(resolve(image, roots), image);
   assert.equal(resolve(`local://${encodeURIComponent(image)}`, roots), image);
+  assert.equal(resolve(`local://${encodeURIComponent(image)}?sprite=uuid&revision=updated`, roots), image);
+  const named = path.join(root, 'assets', 'sprites', 'Sprite #1.png');
+  assert.equal(resolve(`local://${encodeURIComponent(named)}?sprite=uuid`, roots), named, 'Encoded filename symbols must survive preview cache revisions');
   if (process.platform === 'win32') {
     assert.equal(resolve(image.toUpperCase(), roots), image.toUpperCase());
     assert.equal(resolve(`local://${image.replace(':', '').replaceAll('\\', '/')}`, roots), image);

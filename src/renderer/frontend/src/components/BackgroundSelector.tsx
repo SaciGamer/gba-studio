@@ -1,8 +1,9 @@
 import { WarningField } from './WarningIndicator';
-import { hasAssetReferenceWarning } from '../../../../shared/events/sceneReferenceCleanup';
+import { resizeSceneTileMaps } from '@/utils/resizeSceneTileMaps';
+import { clearAssetReferenceWarning, hasAssetReferenceWarning } from '../../../../shared/events/sceneReferenceCleanup';
 import useAppContexts from '@/providers/contexts/AppContexts';
 import { ETypeScene } from '@/providers/contexts/interfaces/ISceneElement';
-import { EditOutlined, EyeInvisibleOutlined, EyeOutlined } from '@ant-design/icons';
+import { EditOutlined, EyeInvisibleOutlined, EyeOutlined } from '@/components/common/EditorIcons';
 import { Button, Flex, message, Select, Space, Tag, theme, Tooltip, Typography } from 'antd';
 import StepInputNumber from './StepInputNumber';
 import React, { useEffect, useState } from 'react';
@@ -67,7 +68,7 @@ export const BackgroundSelector: React.FC<BackgroundSelectorProps> = ({
       if (current.some(bg => bg.layerId === layerKey)) {
         return current.map(bg =>
         bg.layerId === layerKey
-          ? { ...bg, backgroundId: newBackgroundId }
+          ? clearAssetReferenceWarning({ ...bg, backgroundId: newBackgroundId }, 'backgroundId')
           : bg);
       }
       return [...current, { layerId: layerKey, backgroundId: newBackgroundId }];
@@ -81,7 +82,7 @@ export const BackgroundSelector: React.FC<BackgroundSelectorProps> = ({
         background.filename,
       )));
       if (projectedTileCount > 4096) {
-        message.error(`A cena ultrapassa o limite de 4096 tiles distintos (${projectedTileCount}/4096).`);
+        message.error(t("backgrounds.interface.aCenaUltrapassaOLimiteDe4096", { value0: String(projectedTileCount) }));
         return;
       }
     } catch {
@@ -105,11 +106,10 @@ export const BackgroundSelector: React.FC<BackgroundSelectorProps> = ({
     }
 
     // Atualiza o elementSelected com width, height e backgrounds projetados
+    const resizedScene = resizeSceneTileMaps({ ...elementSelected, backgrounds: projectedBackgrounds }, maxWidth, maxHeight);
     const updatedElement = {
-      ...elementSelected,
-      width: maxWidth,
-      height: maxHeight,
-      backgrounds: projectedBackgrounds.map(bg => bg.layerId === layerKey ? { ...bg, name: "", path: "" } : bg),
+      ...resizedScene,
+      backgrounds: resizedScene.backgrounds?.map(bg => bg.layerId === layerKey ? { ...bg, name: "", path: "" } : bg),
       _saved: false
     };
 
@@ -136,6 +136,7 @@ export const BackgroundSelector: React.FC<BackgroundSelectorProps> = ({
   });
 
   const layer = elementSelected?.backgrounds?.find(item => item.layerId === layerKey);
+  const hasBackgroundWarning = hasAssetReferenceWarning(layer, 'backgroundId');
   const hasLayerAutoTiles = Boolean(layer?.autoTileMap?.some(row => row.some(tile => Number.isInteger(tile) && tile >= 0)));
   const hasCustomContent = hasTilesetTag || hasLayerAutoTiles;
   const enterCustomLayerEdit = () => setSettingUtils(previous => ({
@@ -178,7 +179,7 @@ export const BackgroundSelector: React.FC<BackgroundSelectorProps> = ({
   return (
     <Space direction="vertical" size={8} style={{ width: '100%' }}>
     <Space.Compact block>
-    <WarningField warning={hasAssetReferenceWarning(layer, 'backgroundId')} message={t('events.missingReference')} style={{ flex: 1, minWidth: 0, width: 0 }}>
+    <WarningField warning={hasBackgroundWarning} message={t('events.missingReference')} style={{ flex: 1, minWidth: 0, width: 0 }}>
     <Select
       onMouseEnter={() => setPreviewHovered(true)}
       onMouseLeave={() => setPreviewHovered(false)}
@@ -189,11 +190,13 @@ export const BackgroundSelector: React.FC<BackgroundSelectorProps> = ({
         const searchableText = data?.title ?? data?.value ?? '';
         return String(searchableText).toLowerCase().includes(input.trim().toLowerCase());
       }}
-      status={hasAssetReferenceWarning(layer, 'backgroundId') ? 'warning' : undefined}
+      status={hasBackgroundWarning ? 'warning' : undefined}
       suffixIcon={null}
-      placeholder={'No background'}
+      placeholder={t("backgrounds.interface.noBackground")}
       value={ initialValue() }
-      onChange={(newBackgroundId) => updateSceneBackground(newBackgroundId)}
+      onSelect={(newBackgroundId) => {
+        if (newBackgroundId !== initialValue() || hasBackgroundWarning) void updateSceneBackground(newBackgroundId);
+      }}
       dropdownRender={menu => hasCustomContent ? <Flex gap={0} align="stretch" style={{ width: 600, maxWidth: 'calc(100vw - 64px)', maxHeight: 420 }}>
         <div style={{ flex: '1 1 50%', width: '50%', minWidth: 0, boxSizing: 'border-box', overflow: 'auto' }}>{menu}</div>
         <div style={{ flex: '1 1 50%', width: '50%', minWidth: 0, boxSizing: 'border-box', paddingLeft: 12, borderLeft: `1px solid ${token.colorBorder}`, overflow: 'auto' }}>
@@ -207,7 +210,7 @@ export const BackgroundSelector: React.FC<BackgroundSelectorProps> = ({
       style={{ width: '100%', minWidth: 0, height: 40 }}
     >
       <Select.Option value={null} key="none">
-        <em>No background</em>
+        <em>{t("backgrounds.interface.noBackground")}</em>
       </Select.Option>
 
       {[...backgroundsAvaible]
@@ -253,7 +256,7 @@ export const BackgroundSelector: React.FC<BackgroundSelectorProps> = ({
       />
     </Tooltip>}
     </Space.Compact>
-    <Typography.Text type="secondary">Image position</Typography.Text>
+    <Typography.Text type="secondary">{t("backgrounds.interface.imagePosition")}</Typography.Text>
     <Flex gap={8} style={{ width: '100%' }}
       onMouseEnter={() => setPreviewHovered(true)} onMouseLeave={() => setPreviewHovered(false)}
       onFocusCapture={() => setPositionFocused(true)}

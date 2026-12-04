@@ -46,9 +46,16 @@
 }
 
 /* Shared alignment for searchable select inputs across the editor. */
+/* Paths, formulas and other explicitly LTR fields override Ant Design RTL. */
+.ant-input[dir='ltr'],
+.ant-input-number-input[dir='ltr'] {
+  direction: ltr;
+  text-align: left;
+}
+
 .ant-select-single .ant-select-selector {
   align-items: center !important;
-  text-align: left !important;
+  text-align: start !important;
 }
 
 .ant-select-single .ant-select-selection-item,
@@ -56,7 +63,7 @@
   display: flex !important;
   align-items: center !important;
   justify-content: flex-start !important;
-  text-align: left !important;
+  text-align: start !important;
 }
 
 /* Ant Design message toasts use compact default padding; give app-wide status
@@ -191,6 +198,22 @@ html[data-hide-button-focus-ring='true'] button:focus-visible {
   color: #51463B !important;
 }
 
+/* Let SVGs use the full button interior without resizing the toolbar. */
+.gba-floating-toolbar .ant-float-btn .ant-float-btn-body {
+  width: 100%;
+}
+
+.gba-floating-toolbar .ant-float-btn .ant-float-btn-body .ant-float-btn-content {
+  width: 100%;
+  padding-inline: 0;
+}
+
+.gba-floating-toolbar .ant-float-btn .ant-float-btn-content .ant-float-btn-icon {
+  display: grid;
+  place-items: center;
+  width: auto;
+}
+
 /* FloatButton is the button itself in Ant Design 6; keep group layout neutral. */
 .gba-theme-glass .ant-float-btn-group,
 .gba-theme-bootstrap .ant-float-btn-group,
@@ -223,6 +246,26 @@ html[data-hide-button-focus-ring='true'] button:focus-visible {
   left: 50%;
   margin: 0;
   transform: translate(-50%, -50%);
+}
+
+:is(.gba-theme-glass, .gba-theme-bootstrap, .gba-theme-cartoon) .gba-floating-toolbar .ant-float-btn > .ant-badge {
+  display: block;
+}
+
+:is(.gba-theme-glass, .gba-theme-bootstrap, .gba-theme-cartoon) .gba-floating-toolbar .ant-float-btn .ant-float-btn-body,
+:is(.gba-theme-glass, .gba-theme-bootstrap, .gba-theme-cartoon) .gba-floating-toolbar .ant-float-btn .ant-float-btn-content {
+  height: 100%;
+}
+
+:is(.gba-theme-glass, .gba-theme-bootstrap, .gba-theme-cartoon) .gba-floating-toolbar .ant-float-btn .ant-float-btn-content {
+  padding: 0;
+  min-height: 0;
+}
+
+:is(.gba-theme-glass, .gba-theme-bootstrap, .gba-theme-cartoon) .gba-floating-toolbar .ant-float-btn .ant-float-btn-icon {
+  position: static;
+  margin: auto;
+  transform: none;
 }
 
 .gba-theme-glass .ant-float-btn {
@@ -323,6 +366,27 @@ body, html {
 /* CaretRight starts pointing right; prevent Ant Design's default closed rotation. */
 .custom-tree.ant-tree .ant-tree-switcher_close .left-panel-switcher svg {
   transform: rotate(0deg);
+}
+
+.project-hierarchy .lucide {
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+@keyframes gba-icon-spin {
+  to { rotate: 360deg; }
+}
+
+.gba-icon-spin {
+  animation: gba-icon-spin 1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gba-icon-spin { animation: none; }
+}
+
+.project-hierarchy .ant-tree .ant-tree-switcher_close .left-panel-chevron {
+  transform: none;
 }
 
 .left-navigation-section.ant-collapse > .ant-collapse-item > .ant-collapse-header {
@@ -462,9 +526,15 @@ body, html {
 .palette-slot-select .ant-select-selector {
   padding: 0 !important;
   overflow: hidden;
+  position: relative;
 }
-.palette-slot-select .ant-select-selection-item { padding: 0 !important; height: 46px !important; display: flex; align-items: stretch; }
-.palette-slot-select .ant-select-selection-item > span { width: 100% !important; height: 46px !important; border: 0 !important; border-radius: 0 !important; }
+.palette-slot-select .ant-select-selection-wrap { position: absolute; inset: 0; width: auto !important; min-width: 0; }
+.palette-slot-select .ant-select-selection-search { position: absolute; inset: 0; pointer-events: none; opacity: 0; }
+.palette-slot-select .ant-select-selection-item { position: absolute; inset: 0; padding: 0 !important; width: auto !important; max-width: none !important; height: 46px !important; display: flex; align-items: stretch; }
+.palette-slot-select .ant-select-selection-item > span { width: 100% !important; min-width: 0; height: 46px !important; flex: 1 1 100% !important; border: 0 !important; border-radius: 0 !important; }
+[data-testid="settings-palette-slots"] .ant-select-selection-item > span {
+  flex-basis: 100% !important;
+}
 .palette-slot-default .ant-select-selection-item { opacity: .35; filter: grayscale(1); }
 .palette-slot-select .ant-select-selection-placeholder {
   opacity: 1;

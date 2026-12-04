@@ -21,7 +21,7 @@ try {
  const method=signature=>{const start=handlers.indexOf(signature);assert.ok(start>=0);return handlers.slice(start,handlers.indexOf('\n}\n',start)+2);};
  fs.writeFileSync(path.join(include,'camera_state.h'),'#pragma once\ninline int camera_x=0,camera_y=0,stop_calls=0;\nclass CameraManager {public:static CameraManager& instance(){static CameraManager value;return value;}void set_position(int x,int y){camera_x=x;camera_y=y;}void stop_follow(){++stop_calls;}};\n');
  const host=fs.readFileSync(path.join(scheduler,'handlers.cpp'),'utf8').replace('UNTESTED_HANDLER(CameraEventHandler, execute)',method('bool CameraEventHandler::execute(const void* args)')+'\n'+method('bool CameraEventHandler::execute(const CameraEventData& data)')).replace('bool CameraEventHandler::stop_follow() { std::abort(); }',method('bool CameraEventHandler::stop_follow()'));
- fs.writeFileSync(path.join(output,'handlers.cpp'),'#include "camera_state.h"\n'+host);
+ fs.writeFileSync(path.join(output,'handlers.cpp'),'#include "camera_state.h"\n#include "dialogue_manager.h"\n'+host+'\nDialogueManager& DialogueManager::instance(){static DialogueManager manager;return manager;}\nvoid DialogueManager::dismiss_choice(const void*){}\nbool DialogueManager::animate_portrait(const UiImageAnimationEventData&){return false;}\nbool HbeEventHandler::execute(const HbeEffectEventData&){return false;}\nbool UiEventHandler::animate_image(const void*){return false;}\n');
  fs.writeFileSync(path.join(output,'main.cpp'),`#include <cassert>
 #include <iostream>
 #include "script_command_manager.h"

@@ -1,6 +1,7 @@
+import { useI18n } from '@/i18n/I18n';
 import useAppContexts from '@/providers/contexts/AppContexts';
 import { ISceneSettings } from '@/providers/contexts/interfaces/ISceneElement';
-import { AimOutlined, BorderlessTableOutlined, DeleteOutlined, EditOutlined, PictureFilled, ReloadOutlined, TagOutlined, ZoomInOutlined, ZoomOutOutlined } from '@ant-design/icons';
+import { AimOutlined, BorderlessTableOutlined, DeleteOutlined, EditOutlined, PictureFilled, ReloadOutlined, TagOutlined, ZoomInOutlined, ZoomOutOutlined } from '@/components/common/EditorIcons';
 import { Layout } from 'antd';
 import { Affix, Row } from 'antd/lib';
 import React, { useEffect, useRef, useState } from 'react';
@@ -46,6 +47,7 @@ interface TileEditorProps {
 }
 
 const TileEditor: React.FC<TileEditorProps> = ({ scene, resetPanelSize, setShowFloatButton, showFloatButton }) => {
+  const { t } = useI18n();
   const { token } = AntdToken();
   // const { setScenes } = useSceneContext();
   // const { elementSelected, setElementSelected } = useElementContext();
@@ -55,8 +57,10 @@ const TileEditor: React.FC<TileEditorProps> = ({ scene, resetPanelSize, setShowF
   const [assetReloadVersion, setAssetReloadVersion] = useState(0);
   useEffect(() => {
     const reload = () => setAssetReloadVersion(version => version + 1);
+    const rename_reload = (event: Event) => { const detail = (event as CustomEvent).detail; if (['tilesets'].includes(detail.asset.folder)) reload(); };
+    window.addEventListener('gba-studio:image-renamed', rename_reload);
     window.addEventListener('gba-studio:assets-reloaded', reload);
-    return () => window.removeEventListener('gba-studio:assets-reloaded', reload);
+    return () => { window.removeEventListener('gba-studio:image-renamed', rename_reload); window.removeEventListener('gba-studio:assets-reloaded', reload); };
   }, []);
 
   const [isSelecting, setIsSelecting] = useState(false);
@@ -85,16 +89,16 @@ const TileEditor: React.FC<TileEditorProps> = ({ scene, resetPanelSize, setShowF
     {
       key: 'move',
       icon: <AimOutlined />,
-      tooltip: 'Move',
+      tooltip: t("backgrounds.interface.move"),
       active: settingUtils.activeButton == 'move',
       onClick: () => setPaintMode('move'),
       subMenu: {
         type: SubMenuType.TOOLTIP,
         items: [
-          { key: 'zoomIn', icon: <ZoomInOutlined />, iconSize: 28, tooltip: 'Zoom In', onClick: zoomIn },
-          { key: 'zoomOut', icon: <ZoomOutOutlined />, iconSize: 28, tooltip: 'Zoom Out', onClick: zoomOut },
-          { key: 'reset', icon: <ReloadOutlined />, iconSize: 28, tooltip: 'Reset', onClick: resetTransform },
-          { key: 'grid', icon: <BorderlessTableOutlined />, iconSize: 36, tooltip: 'Toggle Grid', active: showGrid, onClick: () => setShowGrid(prev => !prev) },
+          { key: 'zoomIn', icon: <ZoomInOutlined />, iconSize: 28, tooltip: t("backgrounds.interface.zoomIn"), onClick: zoomIn },
+          { key: 'zoomOut', icon: <ZoomOutOutlined />, iconSize: 28, tooltip: t("backgrounds.interface.zoomOut"), onClick: zoomOut },
+          { key: 'reset', icon: <ReloadOutlined />, iconSize: 28, tooltip: t("backgrounds.interface.reset"), onClick: resetTransform },
+          { key: 'grid', icon: <BorderlessTableOutlined />, iconSize: 36, tooltip: t("backgrounds.interface.toggleGrid"), active: showGrid, onClick: () => setShowGrid(prev => !prev) },
         ],
       }
     },
@@ -107,16 +111,16 @@ const TileEditor: React.FC<TileEditorProps> = ({ scene, resetPanelSize, setShowF
       subMenu: {
         // type: SubMenuType.POPOVER,
         items: [
-          { key: 'Brush', icon: <EditOutlined />, tooltip: 'Edit with Brush', active: settingUtils.activeSubButton == 'Brush', onClick: () => setPaintMode('brush') },
-          { key: 'Stamp', icon: <TagOutlined />, tooltip: 'Edit with Stamp', active: settingUtils.activeSubButton == 'Stamp', onClick: () => setPaintMode('stamp') },
-          { key: 'Fill', icon: <PictureFilled />, tooltip: 'Edit with Fill', active: settingUtils.activeSubButton == 'Fill', onClick: () => setPaintMode('fill') },
+          { key: 'Brush', icon: <EditOutlined />, tooltip: t("backgrounds.interface.editWithBrush"), active: settingUtils.activeSubButton == 'Brush', onClick: () => setPaintMode('brush') },
+          { key: 'Stamp', icon: <TagOutlined />, tooltip: t("backgrounds.interface.editWithStamp"), active: settingUtils.activeSubButton == 'Stamp', onClick: () => setPaintMode('stamp') },
+          { key: 'Fill', icon: <PictureFilled />, tooltip: t("backgrounds.interface.editWithFill"), active: settingUtils.activeSubButton == 'Fill', onClick: () => setPaintMode('fill') },
         ],
       },
     },
     {
       key: 'erase',
       icon: <DeleteOutlined />,
-      tooltip: 'Erase',
+      tooltip: t("backgrounds.interface.erase"),
       active: settingUtils.activeButton == 'erase',
       onClick: () => setPaintMode('erase')
     }
@@ -168,9 +172,8 @@ const TileEditor: React.FC<TileEditorProps> = ({ scene, resetPanelSize, setShowF
         try {
           const tilesetData = await window.electronAPI.fetchImages('tilesets');
           if (tilesetData.status === 'success' && tilesetData.fileImages) {
-            const selectedTilesetFile = tilesetData.fileImages.find((filename: string) =>
-              filename.replace(/\.[^/.]+$/, '') === elementSelected.selectedTilesetId
-            );
+            const selectedTilesetFile = tilesetData.assets?.find((asset: any) => asset.id === elementSelected.selectedTilesetId)?.sourceFilename
+              ?? tilesetData.fileImages.find((filename: string) => filename.replace(/\.[^/.]+$/, '') === elementSelected.selectedTilesetId);
             if (selectedTilesetFile) {
               const imagePath = `${tilesetData.localPath}/${selectedTilesetFile}`;
               const img = new Image();
@@ -445,7 +448,7 @@ const TileEditor: React.FC<TileEditorProps> = ({ scene, resetPanelSize, setShowF
                     <div
                       style={{
                         display: 'grid',
-                        gridTemplateColumns: `repeat(${mapWidth}, 16px)`,
+                        gridTemplateColumns: `repeat(${mapWidth}, 16px)`, direction: 'ltr',
                         gridTemplateRows: `repeat(${mapHeight}, 16px)`,
                         gap: 0,
                         position: 'relative'
@@ -497,7 +500,7 @@ const TileEditor: React.FC<TileEditorProps> = ({ scene, resetPanelSize, setShowF
                           {paintMode === 'stamp' && selectedTiles.length > 0 && (
                             <div style={{ 
                               display: 'grid', 
-                              gridTemplateColumns: `repeat(${getSelectionDimensions(selectedTiles).width}, 16px)`,
+                              gridTemplateColumns: `repeat(${getSelectionDimensions(selectedTiles).width}, 16px)`, direction: 'ltr',
                               gridTemplateRows: `repeat(${getSelectionDimensions(selectedTiles).height}, 16px)`
                             }}>
                               {selectedTiles.map((tileIndex: number, index: number) => {

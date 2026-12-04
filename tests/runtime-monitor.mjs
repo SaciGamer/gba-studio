@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
-const source = fs.readFileSync('src/renderer/frontend/src/utils/runtimeMonitor.ts', 'utf8');
+const source = fs.readFileSync('src/shared/runtimeMonitor.ts', 'utf8');
 const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const context = { exports: {} }; vm.runInNewContext(code, context);
 const { parseRuntimeSnapshot: parse, memoryLevel, resourceLevel } = context.exports;

@@ -43,11 +43,17 @@ const bundle=await build({entryPoints:['src/main/handlers/preferenceHandlers.ts'
     '@/states/tempProjectState':`export const getCurrentActiveSandboxDirectory=()=>'';`,
   })[args.path]}));
 }}]});
-const {getPreferences,updatePreferences,setGameWorldPreferences}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+const {getPreferences,updatePreferences,setGameWorldPreferences,setEmulatorPreferences}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 const first=getPreferences();first.recentProjects.push({path:'not-saved'});
 for(let index=0;index<12;index++)assert.deepEqual(getPreferences().recentProjects,[]);
 assert.equal(preferenceTest.reads,1,'internal BE consumers must not reread storage on every call');
 updatePreferences('language','fr_FR');assert.equal(getPreferences().language,'fr_FR');assert.equal(preferenceTest.stored.preferences.language,'fr_FR');
 setGameWorldPreferences({panInertia:false,movementMode:'free'});assert.equal(getPreferences().gameWorldPanInertia,false);
 assert.deepEqual(preferenceTest.notices,['preferences-updated','preferences-updated']);assert.equal(preferenceTest.reads,1);
+setEmulatorPreferences({emulatorThreads:false,emulatorPreferEditor:true,emulatorPauseWhenHidden:false});
+assert.equal(getPreferences().emulatorThreads,undefined);
+assert.equal(preferenceTest.stored.preferences.emulatorPreferEditor,undefined);
+assert.equal(preferenceTest.stored.preferences.emulatorPauseWhenHidden,false);
+assert.equal(getPreferences().language,'fr_FR');assert.equal(getPreferences().gameWorldPanInertia,false);
+assert.equal(preferenceTest.notices.at(-1),'preferences-updated');
 console.log('Startup preferences: 12 concurrent/sequential FE reads -> 1 IPC; BE consumers -> 1 store read; updates, isolation, in-flight invalidation, retry and startup request sharing passed.');

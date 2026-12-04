@@ -20,7 +20,7 @@ const viewerAst=ts.createSourceFile(viewerPath,fs.readFileSync(viewerPath,'utf8'
 let buildSamples;
 const visit=node=>{if(ts.isVariableDeclaration(node)&&node.name.getText(viewerAst)==='buildInstrumentSamples')buildSamples=node.initializer.getText(viewerAst);ts.forEachChild(node,visit);};visit(viewerAst);assert.ok(buildSamples);
 const buildViewerSamples=project=>{
- const context={projectPackage:true,musicComposition:{current:project},info:{format:project.targetFormat},mod:null,trackerSamples:new Map(),
+ const context={projectPackage:true,musicComposition:{current:project},info:{format:project.targetFormat},mod:null,originalModuleBytes:{current:null},trackerSamples:new Map(),
   Float32Array,Uint8Array,DataView,Map,base64ToBytes:encoded=>new Uint8Array(Buffer.from(encoded,'base64')),
   isMusicCompositionDocument:composition.isMusicCompositionDocument,factorySamplePreviewTuning:tuning.factorySamplePreviewTuning};
  vm.createContext(context);vm.runInContext(ts.transpile(`var buildInstrumentSamples = ${buildSamples};`,{target:ts.ScriptTarget.ES2022}),context);

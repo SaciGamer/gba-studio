@@ -4,6 +4,7 @@
  */
 
 import fs from 'fs';
+import { writeBuildFileIfChanged, copyBuildFileIfChanged } from './WriteBuildFile';
 import path from 'path';
 import { createHash } from 'crypto';
 import { TemplateConfig, BuildConfig } from '../types/BuildTypes';
@@ -71,8 +72,18 @@ export class TemplateBuilder {
    * Copy template files to build directory
    */
   private async copyTemplateStructure(deferNativeFiles = false): Promise<void> {
+    const sourceMakefile = path.join(this.templateDir, 'Makefile');
+    const destinationMakefile = path.join(this.buildDir, 'Makefile');
+    const makefileMarker = path.join(this.buildDir, '.makefile-template.sha256');
+    if (fs.existsSync(sourceMakefile)) {
+      const digest = createHash('sha256').update(fs.readFileSync(sourceMakefile)).digest('hex') + '\n';
+      const previousDigest = fs.existsSync(makefileMarker) ? fs.readFileSync(makefileMarker, 'utf8') : '';
+      if (digest !== previousDigest || !fs.existsSync(destinationMakefile)) {
+        copyBuildFileIfChanged(sourceMakefile, destinationMakefile);
+        writeBuildFileIfChanged(makefileMarker, digest);
+      }
+    }
     const structureToCopy = [
-      { src: 'Makefile', dst: 'Makefile' },
       { src: 'include', dst: 'include' },
       { src: 'graphics', dst: 'graphics' },
       { src: 'dmg_audio', dst: 'dmg_audio' },
@@ -95,7 +106,7 @@ export class TemplateBuilder {
       if (stat.isDirectory()) {
         this.copyRecursive(srcPath, dstPath);
       } else {
-        fs.copyFileSync(srcPath, dstPath);
+        copyBuildFileIfChanged(srcPath, dstPath);
       }
     }
   }
@@ -130,21 +141,38 @@ export class TemplateBuilder {
     const current = new Set(files);
     for (const relative of previous.files) {
       const destination = checked(relative);
-      if (!current.has(relative)) fs.rmSync(destination, { force: true });
-    }
-    if (previous.fingerprint !== fingerprint) {
-      // Objects are named after project sources by the Butano Makefile. This
-      // invalidates affected project code while preserving bn_* library cache.
-      for (const relative of new Set([...previous.files, ...files])) {
-        checked(relative);
-        if (!relative.startsWith('src/')) continue;
-        const stem = path.basename(relative, '.cpp');
-        for (const extension of ['.o', '.d']) fs.rmSync(path.join(this.buildDir, 'build', stem + extension), { force: true });
+      if (!current.has(relative)) {
+        fs.rmSync(destination, { force: true });
+        // Retired sources must not leave linkable objects behind. Changed
+        // sources and headers are rebuilt through Make's normal dependencies.
+        if (relative.startsWith('src/')) {
+          const stem = path.basename(relative, '.cpp');
+          for (const extension of ['.o', '.d']) fs.rmSync(path.join(this.buildDir, 'build', stem + extension), { force: true });
+        }
       }
     }
-    for (const relative of files) fs.copyFileSync(path.join(this.templateDir, relative), checked(relative));
-    fs.writeFileSync(path.join(this.buildDir, 'include/gba_studio_features.h'), featureHeader, 'utf8');
-    fs.writeFileSync(marker, JSON.stringify({ files, fingerprint }, null, 2) + '\n');
+    for (const relative of files) this.copyTemplateFile(path.join(this.templateDir, relative), checked(relative));
+    writeBuildFileIfChanged(path.join(this.buildDir, 'include/gba_studio_features.h'), featureHeader, 'utf8');
+    writeBuildFileIfChanged(marker, JSON.stringify({ files, fingerprint }, null, 2) + '\n');
+  }
+
+  /**
+   * Placeholder templates are finalized by CppBuilder/ResourceBuilder. Do not
+   * replace their existing output with an intermediate, unexpanded template.
+   */
+  private copyTemplateFile(source: string, destination: string): void {
+    // Only files finalized by CppBuilder/ResourceBuilder need this protection.
+    // Other native files may contain placeholders in comments; they must still
+    // receive runtime fixes when an existing workspace is rebuilt.
+    const finalized = new Set([
+      'src/game.cpp', 'src/main.cpp', 'src/graphics_manager.cpp',
+      'src/graphics_registry.cpp', 'src/resource_registry.cpp',
+      'include/game.h', 'include/graphics_manager.h', 'include/script_command_manager.h',
+    ]);
+    const relative = path.relative(this.templateDir, source).replace(/\\/g, '/');
+    if (finalized.has(relative) && fs.existsSync(destination)
+      && /\{\{[A-Z_]+\}\}/.test(fs.readFileSync(source, 'utf8'))) return;
+    copyBuildFileIfChanged(source, destination);
   }
 
   /**
@@ -163,7 +191,7 @@ export class TemplateBuilder {
       if (entry.isDirectory()) {
         this.copyRecursive(srcPath, dstPath);
       } else {
-        fs.copyFileSync(srcPath, dstPath);
+        this.copyTemplateFile(srcPath, dstPath);
       }
     }
   }
@@ -197,7 +225,7 @@ export class TemplateBuilder {
       `ROMCODE\t\t:= ${buildConfig.romCode || 'GBAS'}`
     );
 
-    fs.writeFileSync(makefilePath, content, 'utf8');
+    writeBuildFileIfChanged(makefilePath, content, 'utf8');
     console.log('..: Makefile configured for project:', buildConfig.projectName);
   }
 
@@ -223,7 +251,7 @@ export class TemplateBuilder {
       content = content.replace(/^AUDIO\s*:=\s*.*/m, audioLine);
     }
 
-    fs.writeFileSync(makefilePath, content, 'utf8');
+    writeBuildFileIfChanged(makefilePath, content, 'utf8');
   }
 
   /**

@@ -193,17 +193,22 @@ public:
 class DialogueEventHandler
 {
 public:
-    static bool show(const void* args);
-    static bool display(const DialogueEventData& data);
-    static bool display(const void* args);
+    static bool display(const DialogueEventData& data, const char* actor_id = nullptr);
+    static bool display(const void* args, const char* actor_id = nullptr);
+    static bool reveal_finished();
+    static bool set_ui_images(const DialogueSkinEventData& data);
+    static bool set_ui_images(const void* args);
     static bool hide(const void* args);
-    static bool choice(const DialogueChoiceEventData& data);
-    static bool choice(const void* args);
+    static bool choice(const void* args, const void* owner, const char* actor_id = nullptr);
 };
 
 class UiEventHandler
 {
 public:
+#if GBA_STUDIO_FEATURE_UI_IMAGE
+    static bool set_image(const void* args);
+    static bool animate_image(const void* args);
+#endif
     static bool set_text(const UiSetTextEventData& data);
     static bool set_text(const void* args);
     static bool set_value(const UiSetValueEventData& data);
@@ -238,6 +243,7 @@ class HbeEventHandler
 {
 public:
     static bool execute(const HbeEffectEventData& data);
+    static bool execute_window(const void* args);
     static bool execute(const void* args);
 };
 
@@ -246,6 +252,13 @@ class BlendEventHandler
 public:
     static bool set_alpha(const BlendAlphaEventData& data);
     static bool set_alpha(const void* args);
+};
+
+class BackgroundColorEventHandler
+{
+public:
+    static bool execute(const BackgroundColorEventData& data);
+    static bool execute(const void* args);
 };
 
 #endif // SCRIPT_EVENT_HANDLERS_H

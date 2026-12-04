@@ -1,4 +1,5 @@
 export const DIALOGUE_MAX_BYTES = 255;
+export const DEFAULT_DIALOGUE_PAUSE_ICON = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M6 4h4v2h3v2l-5 4-5-4V6h3V4z" fill="white" stroke="#181818"/></svg>');
 
 const encoder = new TextEncoder();
 

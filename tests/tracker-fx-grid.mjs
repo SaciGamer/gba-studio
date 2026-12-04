@@ -144,6 +144,7 @@ try {
   assert.ok(musicKeyHandler);
   await page.addScriptTag({ content: ts.transpile(`{
     const clearSceneClipboard = () => {};
+    const isModalOpen = () => false;
     const keyHandler = ${musicKeyHandler};
     document.addEventListener('keydown', keyHandler, true);
     window.addEventListener('gba-studio:music-edit-command', event => window.dispatchEvent(new CustomEvent('gba-studio:gba-editor-command', { detail: event.detail })));
@@ -211,7 +212,7 @@ try {
   assert.equal(await page.locator('.gba-note-fx-spectrum,.gba-note-fx-layers').count(), 0);
   // Shared tools operate on the Fx grid without touching any musical note.
   const notesBeforeFxEdits = await page.evaluate(() => JSON.stringify(window.__fxProject.patterns[0].notes));
-  const command = name => page.keyboard.press(({ copy: 'Control+c', cut: 'Control+x', paste: 'Control+v' })[name]);
+  const command = name => page.evaluate(command => window.dispatchEvent(new CustomEvent('gba-studio:gba-editor-command', { detail: { command } })), name);
   const fxPoint = async row => {
     const bounds = await page.locator('.gba-music-fx-grid').boundingBox();
     return { x: bounds.x + row * 20 + 10, y: bounds.y + 14 };

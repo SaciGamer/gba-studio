@@ -1,7 +1,12 @@
 #ifndef {{GRAPHICS_NAME_UPPER}}_H
 #define {{GRAPHICS_NAME_UPPER}}_H
+#include "animation_lookup.h"
+#include "sprite_animation_timing.h"
 
 #include "bn_core.h"
+#include "bn_unique_ptr.h"
+#include "background_tile_stream_state.h"
+#include "actor_flip.h"
 #include "runtime_capacity.h"
 #include "gba_studio_features.h"
 #include "bn_sprite_ptr.h"
@@ -33,8 +38,6 @@
 #include "actor_motion_physics.h"
 
 
-#include "graphics_items.h"
-#include "resources.h"
 #include "resource_registry.h"
 
 class ShooterKit;
@@ -44,7 +47,9 @@ class ShooterKit;
  * Handles sprite, background, tilemap rendering
  */
 class GraphicsManager {
+    friend class HbeManager;
 private:
+    bn::unique_ptr<BackgroundTileStreamState> tile_streams[4];
     static constexpr int MAX_SPRITES = 128;
     bn::optional<bn::sprite_ptr> sprites[MAX_SPRITES];
     bn::optional<bn::sprite_tiles_item> sprite_tiles_items[MAX_SPRITES];
@@ -57,12 +62,20 @@ private:
     // 0 = normal looping, 1 = play once, 2 = paused on the current frame.
     int8_t sprite_animation_modes[MAX_SPRITES] = {};
     bool sprite_animation_reverse[MAX_SPRITES] = {};
+    ActorFlipState sprite_flip_states[MAX_SPRITES];
+    actor_animation::LookupCache<1> player_animation_lookup;
+    actor_animation::LookupCache<4> copied_animation_lookup;
     int sprite_composite_part_index[MAX_SPRITES] = {};
+#if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
+    uint16_t sprite_group_scale_percent[MAX_SPRITES] = {};
+    uint16_t sprite_group_scale_y_percent[MAX_SPRITES] = {};
+#endif
     bool sprite_script_motion[MAX_SPRITES] = {};
     int8_t sprite_script_climb_direction[MAX_SPRITES] = {};
     int sprite_count = 0;
     int player_slot = -1;
     bn::string<16> player_direction = "right";
+    const char* player_diagonal_direction = nullptr;
     const ScriptCommandData* actor_interaction_script = nullptr;
     int actor_interaction_count = 0;
     const char* actor_interaction_actor_id = nullptr;
@@ -95,6 +108,10 @@ private:
         int x = 0, y = 0;
         bool enabled = false, visible = true;
         bool active = false;
+        bool blend = false;
+        bool flip_horizontal = false;
+        bool flip_vertical = false;
+        const Sprites* sprite_override = nullptr;
     };
     bn::vector<ActorResidence, GBA_STUDIO_MAX_ACTOR_DEFINITIONS> actor_residences;
     ActorResidence* actor_residence(const char* id);
@@ -108,6 +125,12 @@ private:
         bn::optional<bn::sprite_ptr> sprite;
         int elapsed_frames = 0;
         int distance = 12;
+        int duration_frames = 36;
+        bool move = true;
+        bool fade_in = false;
+        bool fade_out = false;
+        sprite_animation::ImagePlayback playback;
+        int displayed_frame = -1;
         bool occupied = false;
     };
     bn::array<EmoteAnimationState, 16> emote_animations;
@@ -125,6 +148,22 @@ private:
     PlayerPhysics player_physics;
     const Scenes* currentScene = nullptr;
     uint32_t scene_revision = 0;
+    int blend_top_weight = 100;
+    int blend_bottom_weight = 0;
+    bool blend_fade_active = false;
+    int ui_fade_opacity = -1;
+    ActorFadeState* actor_fade_owner = nullptr;
+    int actor_fade_opacity = 16;
+#if GBA_STUDIO_FEATURE_BACKGROUND_FADE
+    BackgroundFadeState* background_fade_owner = nullptr;
+    int background_fade_opacity = 16;
+    bn::optional<bool> layer_visibility(int layer) const;
+    void interrupt_background_fade();
+#endif
+    bool player_blend = false;
+    bool background_blend_top[4] = {};
+    bool background_blend_bottom[4] = {};
+
 
     bn::vector<bn::string<64>, 4> current_bgs_id;
     bn::vector<bn::optional<bn::regular_bg_ptr>, 4> current_bgs;
@@ -173,9 +212,18 @@ private:
 
     void update_tile_animations();
     void update_sprite_effects();
+#if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
+    void apply_sprite_group_scale(int root_slot, int value_x, int value_y);
+#if __has_include("generated_composed_scale_assets.h")
+    void render_composed_scale();
+#endif
+#endif
     void update_emote_animations();
+    void sync_emote_frame(EmoteAnimationState& state);
     void set_sprite_group_position(int root_slot, int world_x, int world_y);
     int sprite_group_parts(int root_slot) const;
+    void apply_sprite_group_flip(int root_slot);
+    void set_sprite_group_animation_flip(int root_slot, bool horizontal);
 
     // Tilemap support
     // bn::optional<PaletteBitmapManager> tilemap_manager;
@@ -188,11 +236,34 @@ public:
 #endif
 #if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
     bool set_actor_visual_effect(const char* actor_id, int operation, int value, int color);
-    void set_global_sprite_blending();
 #endif
 #if GBA_STUDIO_FEATURE_BACKGROUND_TRANSFORM
     bool transform_background(int layer_id, int operation, int x, int y);
 #endif
+    bool set_scene_blend(int top, int bottom = -1);
+    bool set_actor_blend(const ActorBlendEventData& data);
+    bool set_actor_flip(const ActorFlipEventData& data);
+    bool set_actor_position(const char* actor_id, int x, int y);
+    bool copy_actor_properties(const ActorCopyPropertiesEventData& data);
+    bool set_background_blend(const BackgroundBlendEventData& data);
+    void begin_blend_fade();
+    void end_blend_fade();
+    [[nodiscard]] bool is_blend_fade_active() const { return blend_fade_active; }
+    void apply_scene_blend();
+    void set_ui_fade_opacity(int opacity);
+    bool actor_fade_running() const { return actor_fade_owner != nullptr; }
+    bool local_fade_running() const {
+#if GBA_STUDIO_FEATURE_BACKGROUND_FADE
+        if(background_fade_owner) return true;
+#endif
+        return actor_fade_running();
+    }
+#if GBA_STUDIO_FEATURE_BACKGROUND_FADE
+    EventStatus fade_background(const BackgroundFadeEventData& data, bool fade_in, BackgroundFadeState& state);
+    void cancel_background_fade(BackgroundFadeState* state = nullptr);
+#endif
+    EventStatus fade_actor(const ActorFadeEventData& data, bool fade_in, ActorFadeState& state);
+    void cancel_actor_fade(ActorFadeState* state = nullptr);
     GraphicsManager();
     ~GraphicsManager();
 
@@ -210,8 +281,11 @@ public:
      * Getter and Setter Manage Scene
      */
     void setScene(const Scenes* scene) {
+        ExecutionPause::resume();
         update_input_scene_type(scene);
-        player_physics.reset();
+        player_physics.reset_for_scene(scene ? scene->scene_type : nullptr);
+        player_diagonal_direction = nullptr;
+        player_diagonal_remainder_q16 = 0;
         for(int i = 0; i < GBA_STUDIO_MAX_ACTORS; ++i) {
             actor_physics[i].reset();
             actor_physics_state[i] = {};
@@ -269,21 +343,28 @@ public:
     bool set_all_actors_visible(bool visible);
     bool set_actor_animation_speed(const char* actor_id, int speed);
     bool control_actor_animation(const ActorAnimationControlEventData& data);
+    bool change_actor_palette(const char* actor_id, const char* palette_id);
+    bool change_actor_sprite(const char* actor_id, const char* sprite_id);
     bool set_actor_state(const char* actor_id, const char* state_id);
     bool set_actor_priority(const char* actor_id, int priority);
     bool set_actor_transform(const char* actor_id, int operation, int value, int duration_frames, int color = 0xffffff);
     bool set_actor_effect(const char* actor_id, int rotation, int scale_percent, bool visible, const char* fade_color, int fade_intensity, int duration_frames);
     bool actor_is_facing(const char* actor_id, const char* target_actor_id, bool look_x = true, bool look_y = true, int distance_x = 0, int distance_y = 0) const;
     bool player_overlaps_trigger(const ScriptTrigger& trigger, int x, int y) const;
+    int trigger_actor_count() const;
+    TriggerActorBody trigger_actor_body(int index) const;
     bool update_actor_interaction(bool interact_pressed);
     void update_actor_initialization(bool allow_scene_actors = true);
     void update_actor_scripts(bool allow_scene_actors = true);
-    bool show_emote(const char* actor_id, const char* emote_id, int distance = 12);
+    bool show_emote(const char* actor_id, const ShowEmoteEventData& data);
+    bool animate_emote(const char* actor_id, const UiImageAnimationEventData& data);
     void move_player_from_input();
     void set_player_animation(bool moving, const char* requested_type = nullptr);
     bool player_on_ladder(int x, int y) const;
     void set_camera_position(int x, int y);
     int read_numeric_actor_property(const char* actor_id, int property) const;
+    const char* actor_facing(const char* actor_id) const;
+    bool actor_screen_position(const char* actor_id, int& x, int& y) const;
     bool write_numeric_actor_property(const char* actor_id, int property, int value);
     ScriptTrigger get_script_trigger(int index, const ScriptTrigger& source) const;
     const ScriptTrigger& resolve_script_trigger(int index, const ScriptTrigger& source, ScriptTrigger& modified) const;
@@ -315,7 +396,7 @@ public:
     /**
      * Create sprite
      */
-    bn::optional<bn::sprite_ptr> create_sprite(const bn::sprite_item& item, int x, int y);
+    bn::optional<bn::sprite_ptr> create_sprite(const bn::sprite_item& item, int x, int y, int frame = 0);
     bn::optional<bn::sprite_ptr> create_ui_sprite(const char* graphics_name, int x, int y);
     bn::optional<bn::sprite_ptr> create_ui_sprite_frame(const char* graphics_name, int x, int y, int frame);
     bn::optional<bn::regular_bg_ptr> create_ui_frame_bg(const char* graphics_name);

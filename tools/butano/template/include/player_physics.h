@@ -24,6 +24,13 @@ struct PlayerPhysics {
     bool impulse_pending = false;
 
     void reset() { *this = PlayerPhysics{}; }
+    void reset_for_scene(const char* scene_type) {
+        reset();
+        if(!scene_type) return;
+        const char* adventure = "Adventure";
+        while(*scene_type && *scene_type == *adventure) { ++scene_type; ++adventure; }
+        config.allow_diagonal = *scene_type != *adventure;
+    }
     bool set(PhysicsSetting setting, int value) {
         switch(setting) {
         case PhysicsSetting::gravity: config.gravity_q8 = std::clamp(value, 0, 4096); break;

@@ -20,7 +20,7 @@
       "type": "actor",
       "folderId": "prefab-folder-actors",
       "actor": {
-        "spriteId": "door",
+        "spriteId": "f7d732cf-3516-4c3e-84ee-02692108000d",
         "moveSpeed": 0.25,
         "animationSpeed": 0,
         "onInteractScript": [
@@ -40,8 +40,8 @@
             "args": {
               "actorId": "__SELF__",
               "action": "once",
-              "stateId": "player",
-              "animationId": "idle",
+              "stateId": "15832446-6cd1-49d0-add1-4184cdeab6fa",
+              "animationId": "ba98c52e-c9e5-48c3-8cec-8a3d2020100d",
               "speed": 4,
               "frame": 0,
               "__collapse": false
@@ -98,8 +98,8 @@
             "args": {
               "actorId": "__SELF__",
               "action": "once",
-              "stateId": "player",
-              "animationId": "idle",
+              "stateId": "15832446-6cd1-49d0-add1-4184cdeab6fa",
+              "animationId": "ba98c52e-c9e5-48c3-8cec-8a3d2020100d",
               "speed": 4,
               "frame": 0,
               "__collapse": false,
@@ -201,8 +201,8 @@
             "args": {
               "actorId": "__SELF__",
               "action": "stop",
-              "stateId": "player",
-              "animationId": "idle",
+              "stateId": "15832446-6cd1-49d0-add1-4184cdeab6fa",
+              "animationId": "ba98c52e-c9e5-48c3-8cec-8a3d2020100d",
               "speed": 6,
               "frame": 0,
               "reverse": false,
@@ -236,7 +236,7 @@
             "version": 1,
             "command": "EVENT_SHOW_EMOTE",
             "args": {
-              "emoteId": "a_action",
+              "emoteId": "e48028b7-e196-40fd-a8fc-910474d96fa1",
               "actorId": "__PLAYER__",
               "__collapse": true
             }
@@ -247,7 +247,8 @@
         "onInitScript": [],
         "onUpdateScript": []
       },
-      "_resourceType": "prefab"
+      "_resourceType": "prefab",
+      "_saved": false
     },
     {
       "id": "1cf4005e-af3c-4ffc-887c-8a2bce9e049c",
@@ -313,7 +314,7 @@
       "type": "actor",
       "folderId": "prefab-folder-actors",
       "actor": {
-        "spriteId": "dead_puff",
+        "spriteId": "0c054d09-6a89-48b5-aabe-f28f064c8027",
         "onInteractScript": [],
         "onInitScript": [
           {
@@ -323,8 +324,8 @@
             "args": {
               "actorId": "__SELF__",
               "action": "once",
-              "stateId": "player",
-              "animationId": "idle",
+              "stateId": "4690d75f-3622-4d89-bbc7-76585325624c",
+              "animationId": "5d968801-5f79-4d51-be89-97eca2797613",
               "speed": 6,
               "frame": 0,
               "reverse": false,

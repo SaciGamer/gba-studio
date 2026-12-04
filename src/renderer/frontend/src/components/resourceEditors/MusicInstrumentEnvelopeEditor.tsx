@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button, Checkbox, Flex, InputNumber, Space, Typography } from 'antd';
-import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import { DeleteOutlined, PlusOutlined } from '@/components/common/EditorIcons';
 import { useI18n } from '@/i18n/I18n';
 import { MusicCompositionEnvelope } from '@/utils/trackerComposition';
 

@@ -1,7 +1,25 @@
 const transparentImageCache = new Map<string, Promise<HTMLCanvasElement | null>>();
+const paletteCache = new Map<string, Promise<ImagePalette>>();
 
 export function clearPaletteTransparentImageCache() {
+  treatedImageSources.clear();
   transparentImageCache.clear();
+  paletteCache.clear();
+}
+
+const treatedImageSources = new Map<string, Promise<string>>();
+function resolveTreatedImage(src: string): Promise<string> {
+  if (!src.startsWith('local://') || !window.electronAPI?.getTreatedImage) return Promise.resolve(src);
+  const cached = treatedImageSources.get(src);
+  if (cached) return cached;
+  const pending: Promise<string> = window.electronAPI.getTreatedImage(src)
+    .then((value: string | null) => value ?? src)
+    .catch((error: unknown) => {
+      console.warn('Image palette preview could not be prepared:', error);
+      return src;
+    });
+  treatedImageSources.set(src, pending);
+  return pending;
 }
 
 interface RgbColor {
@@ -170,7 +188,15 @@ function readIndexedBmpPixels(bytes: Uint8Array): Uint8Array | undefined {
   return indexes;
 }
 
-async function getImagePalette(src: string): Promise<ImagePalette> {
+function getImagePalette(src: string): Promise<ImagePalette> {
+  const cached = paletteCache.get(src);
+  if (cached) return cached;
+  const pending = readSourcePalette(src);
+  paletteCache.set(src, pending);
+  return pending;
+}
+
+async function readSourcePalette(src: string): Promise<ImagePalette> {
   try {
     const bytes = src.startsWith('data:')
       ? await (await fetch(src)).arrayBuffer()
@@ -185,12 +211,33 @@ async function getImagePalette(src: string): Promise<ImagePalette> {
   }
 }
 
+export async function getImagePaletteColors(src: string): Promise<string[]> {
+  const prepared = await resolveTreatedImage(src);
+  const palette = await getImagePalette(prepared);
+  const hex = (color: RgbColor) => '#' + [color.red, color.green, color.blue].map(value => value.toString(16).padStart(2, '0')).join('').toUpperCase();
+  if (palette.colors.length) {
+    let colors = palette.colors;
+    if (prepared !== src && palette.indexes) {
+      let lastIndex = 0;
+      for (const index of palette.indexes) lastIndex = Math.max(lastIndex, index);
+      colors = colors.slice(0, lastIndex + 1);
+    }
+    return colors.map(hex);
+  }
+  const canvas = await loadPaletteTransparentImage(src);
+  const context = canvas?.getContext('2d');
+  if (!canvas || !context) return [];
+  const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+  const colors = new Set<string>();
+  for (let index = 0; index < pixels.length; index += 4) {
+    if (pixels[index + 3]) colors.add(hex({ red: pixels[index], green: pixels[index + 1], blue: pixels[index + 2] }));
+  }
+  return [...colors];
+}
+
 export async function getPaletteIndexZeroColor(src: string): Promise<string | null> {
   try {
-    const bytes = src.startsWith('data:')
-      ? new Uint8Array(await (await fetch(src)).arrayBuffer())
-      : new Uint8Array(await window.electronAPI.readImageBytes(src));
-    const color = readImagePalette(bytes)[0];
+    const color = (await getImagePalette(src)).colors[0];
     return color ? `rgb(${color.red}, ${color.green}, ${color.blue})` : null;
   } catch {
     return null;
@@ -218,6 +265,10 @@ export function quantizeGbaColor(color: RgbColor): RgbColor {
 }
 
 export function loadPaletteTransparentImage(src: string, replacementColors?: string[]): Promise<HTMLCanvasElement | null> {
+  return resolveTreatedImage(src).then(prepared => loadTransparentSource(prepared, replacementColors));
+}
+
+function loadTransparentSource(src: string, replacementColors?: string[]): Promise<HTMLCanvasElement | null> {
   const cacheKey = `${src}:${replacementColors?.join(',') ?? ''}`;
   const cached = transparentImageCache.get(cacheKey);
   if (cached) return cached;
@@ -269,6 +320,10 @@ export function loadPaletteTransparentImage(src: string, replacementColors?: str
           // palette color differs from the original image's color.
           if (imagePalette.colors.length > 0 && paletteIndex === 0) {
             pixels.data[index + 3] = 0;
+          } else if (pixels.data[index + 3] > 0) {
+            // GBA assets have a transparent index, not per-pixel alpha.
+            // Hardware blending is an independent runtime effect.
+            pixels.data[index + 3] = 255;
           }
         }
         context.putImageData(pixels, 0, 0);

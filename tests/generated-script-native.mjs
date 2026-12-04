@@ -74,8 +74,9 @@ try {
   }
   fs.writeFileSync(path.join(output, 'include/generated_scripts.h'), headers.join('\n'));
   const executable = path.join(output, process.platform === 'win32' ? 'generated.exe' : 'generated');
+  fs.writeFileSync(path.join(output, 'native-features.h'), fs.readFileSync(path.join(template, 'include/gba_studio_features.h'), 'utf8').replace('#define GBA_STUDIO_FEATURE_SAVE 1', '#define GBA_STUDIO_FEATURE_SAVE 0'));
   const build = spawnSync(process.env.CXX || 'g++', [
-    '-std=c++17', '-Wall', '-Wextra', '-Werror',
+    '-std=c++17', '-include', path.join(output, 'native-features.h'), '-Wall', '-Wextra', '-Werror',
     '-I', path.join(output, 'include'), '-I', scheduler, '-I', path.join(root, 'tests/native/support'),
     '-I', path.join(template, 'include'),
     ...['script_command_manager.cpp', 'event_wait.cpp', 'event_wait_input.cpp', 'variable_manager.cpp', 'script_trigger_manager.cpp'].map(file => path.join(template, 'src', file)),

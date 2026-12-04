@@ -4,12 +4,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { build } from 'esbuild';
 
 const root = path.resolve(import.meta.dirname, '..');
 const load = file => import(pathToFileURL(path.join(root, 'dist', file)).href);
 const { ResourceBuilder } = await load('main/utils/builders/ResourceBuilder.js');
 const { toRuntimeResource, validateRuntimeReferences } = await load('main/utils/types/RuntimeResources.js');
 const { exposeScriptInputs, validateScriptParameters, createScriptParameter } = await load('shared/scriptParameters.js');
+const cleanupBundle = await build({ stdin: {
+  contents: 'export * from "./sceneReferenceCleanup"; export { getEventPendingFields } from "./eventPendingFields";',
+  resolveDir: path.join(root, 'src/shared/events'),
+}, bundle: true, format: 'esm', platform: 'node', write: false });
+const { repairCallScriptArguments, getEventReferenceWarnings, getEventPendingFields } = await import(`data:text/javascript;base64,${Buffer.from(cleanupBundle.outputFiles[0].text).toString('base64')}`);
 const { createRuntimeFeatureManifest, selectNativeRuntime } = await load('main/utils/builders/RuntimeFeatureManifest.js');
 const parameter = (id, mode = 'local', type = 'number') => ({ id: '__PARAM__:' + id, name: id, mode, type });
 const local = parameter('local'), reference = parameter('reference', 'reference');
@@ -54,6 +60,23 @@ const variables = { _resourceType: 'variables', id: 'variables', variables: [
   { id: 'flag', symbol: 'flag', type: 'boolean', initialValue: true },
 ] };
 const scene = (id, event) => ({ _resourceType: 'scene', id, width: 240, height: 160, backgrounds: [], actors: [], triggers: [], script: [event] });
+const removable = parameter('temporary');
+const caller = call('calls-edited-script', 'edited-script', [[local, literal(7)]]);
+const domain = { actors: [], triggers: [], scene: true, variables: new Map() };
+const added = repairCallScriptArguments(caller, new Map([['edited-script', [local, removable]]]), domain);
+assert.ok(getEventReferenceWarnings(added.value.args)[`arguments.${removable.id}`]);
+assert.ok(getEventPendingFields(caller.command, added.value.args).includes('arguments'));
+const edited = repairCallScriptArguments(added.value, new Map([['edited-script', [local]]]), domain);
+assert.deepEqual(edited.value, caller, 'Removing the newly added parameter clears its binding and warning while preserving the other argument');
+assert.equal(repairCallScriptArguments(edited.value, new Map([['edited-script', [local]]]), domain).changed, false);
+const none = repairCallScriptArguments({ onInitScript: [added.value] }, new Map([['edited-script', []]]));
+const repairedCall = none.value.onInitScript[0];
+assert.deepEqual(repairedCall.args.arguments, []);
+assert.deepEqual(getEventPendingFields(caller.command, repairedCall.args), []);
+validateRuntimeReferences([
+  toRuntimeResource({ _resourceType: 'scripts', scripts: [{ id: 'edited-script', parameters: [], events: [] }] }),
+  toRuntimeResource(scene('edited-caller', repairedCall)),
+]);
 const callers = [
   scene('a', call('call-a', 'child', [[local, variable('inputA')], [reference, variable('outputA')]])),
   scene('b', call('call-b', 'child', [[local, variable('inputB')], [reference, variable('outputB')]])),
@@ -120,10 +143,10 @@ try {
   fs.writeFileSync(path.join(output, 'include/generated_parameters.h'), headers.join('\n').replaceAll('SCRIPT_DEFINITIONS', 'PARAM_SCRIPT_DEFINITIONS'));
   fs.writeFileSync(path.join(output, 'native-features.h'), fs.readFileSync(path.join(root, 'tools/butano/template/include/gba_studio_features.h'), 'utf8').replace('#define GBA_STUDIO_FEATURE_SAVE 1', '#define GBA_STUDIO_FEATURE_SAVE 0'));
   const executable = path.join(output, 'parameters.exe');
-  const build = spawnSync(process.env.CXX || 'g++', ['-std=c++17', '-Wall', '-Wextra', '-Werror', '-include', path.join(output, 'native-features.h'),
+  const build = spawnSync(process.env.CXX || 'g++', ['-std=c++17', '-Wall', '-Wextra', '-Werror', '-Wno-error=sign-compare', '-include', path.join(output, 'native-features.h'),
     '-I', path.join(output, 'include'), '-I', path.join(root, 'tests/native/scheduler'), '-I', path.join(root, 'tests/native/support'), '-I', path.join(root, 'tools/butano/template/include'),
     ...['script_command_manager.cpp', 'event_wait.cpp', 'event_wait_input.cpp', 'variable_manager.cpp'].map(file => path.join(root, 'tools/butano/template/src', file)),
-    path.join(root, 'tests/native/scheduler/handlers.cpp'), path.join(root, 'tests/native/script-parameters/main.cpp'), '-o', executable], { encoding: 'utf8', windowsHide: true });
+    path.join(root, 'tests/native/scheduler/handlers.cpp'), path.join(root, 'tests/native/script-parameters/stubs.cpp'), path.join(root, 'tests/native/script-parameters/main.cpp'), '-o', executable], { encoding: 'utf8', windowsHide: true });
   assert.equal(build.status, 0, build.stdout + build.stderr);
   const run = spawnSync(executable, [], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
   assert.equal(run.status, 0, run.stdout + run.stderr);

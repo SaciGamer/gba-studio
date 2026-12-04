@@ -3,6 +3,7 @@ import { ISpriteAnimation, ISpriteAnimationState } from './ISettingElement';
 
 export interface ISpriteSettings extends IResourceSettings {
     _resourceType: 'sprite';
+    sourceFolder?: 'sprites' | 'emotes' | 'avatars' | 'ui';
     /** Keep newly generated sprites while the asset catalog catches up. */
     _pendingAssetRefresh?: boolean;
     imageWidth: number;

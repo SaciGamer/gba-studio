@@ -1,12 +1,25 @@
 const schema = 'gba-studio/gbatracker-package';
 const blobMarker = '__gbaTrackerBlob';
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const reservedAudioSymbols = new Set(`
+  alignas alignof and and_eq asm auto bitand bitor bool break case catch char char8_t char16_t
+  char32_t class compl concept const const_cast consteval constexpr constinit continue co_await
+  co_return co_yield decltype default delete do double dynamic_cast else enum explicit export extern
+  false float for friend goto if inline int long mutable namespace new noexcept not not_eq nullptr
+  operator or or_eq private protected public register reinterpret_cast requires return short signed
+  sizeof static static_assert static_cast struct switch template this thread_local throw true try
+  typedef typeid typename union unsigned using virtual void volatile wchar_t while xor xor_eq
+`.trim().split(/\s+/));
 
 /** Same identifier for the generated audio filename and Butano C++ registry. */
 export function musicAssetSymbol(id: string): string {
   const normalized = id.normalize('NFD').replace(/\p{Diacritic}/gu, '')
     .replace(/[^A-Za-z0-9_]/g, '_').toLowerCase().replace(/_+/g, '_');
-  return /^[a-z]/.test(normalized) ? normalized : `a_${normalized}`;
+  if (!/^[a-z]/.test(normalized)) return `a_${normalized.replace(/^_/, '')}`;
+  if (reservedAudioSymbols.has(normalized) || /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(normalized)) {
+    return `a_${normalized}`;
+  }
+  return normalized;
 }
 
 const crcTable = (() => {

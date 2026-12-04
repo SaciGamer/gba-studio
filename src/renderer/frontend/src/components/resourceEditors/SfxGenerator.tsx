@@ -1,4 +1,4 @@
-import { AudioOutlined, DownloadOutlined, PlayCircleOutlined, StopOutlined } from '@ant-design/icons';
+import { AudioOutlined, DownloadOutlined, PlayCircleOutlined, StopOutlined } from '@/components/common/EditorIcons';
 import { App, Button, Card, Flex, Input, Select, Slider, Space, Tag, theme, Tooltip, Typography } from 'antd';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { SFX_LIMITS, SFX_WAVEFORMS, DEFAULT_SFX_HARMONICS, isSfxWaveform, defaultSfxParameters, encodePcm16Wav, generateSfx, SfxParameters, SfxWaveform } from '@/utils/sfxGenerator';
@@ -203,14 +203,14 @@ export default function SfxGenerator({ sourceDocument, sourceFilename, onSaved, 
       {!onApply && <Input aria-label={t('sfx.name')} placeholder={t('sfx.namePlaceholder')} value={name} onChange={event => setName(event.target.value)} />}
       <Card size="small" styles={{ body: { padding: 12 } }}>
         <Flex justify="space-between" style={{ marginTop: 8 }}>
-          <Typography.Text type="secondary">{playing ? t('sfx.playheadTime', { elapsed: (playProgress * duration).toFixed(2), duration: duration.toFixed(2) }) : `${duration.toFixed(3)} s`} · {generated.parameters.sampleRate} Hz · Peak {generated.peak.toFixed(2)} · RMS {generated.rms.toFixed(2)}</Typography.Text>
+          <Typography.Text type="secondary">{playing ? t('sfx.playheadTime', { elapsed: (playProgress * duration).toFixed(2), duration: duration.toFixed(2) }) : `${duration.toFixed(3)} s`} · {generated.parameters.sampleRate}  {t("sound.interface.hzPeak")} {generated.peak.toFixed(2)}  {t("sound.interface.rms")} {generated.rms.toFixed(2)}</Typography.Text>
           <Typography.Text type="secondary">{parameters.waveform === 'noise' ? t('sfx.noise') : t('sfx.frequency', { value: generated.parameters.frequency })}</Typography.Text>
         </Flex>
         <div style={{ marginTop: 10, marginBottom: 18, padding: '8px 10px 4px', border: `1px solid ${token.colorBorderSecondary}`, borderRadius: 6, background: token.colorBgElevated }}>
           <Typography.Text type="secondary">{t('sfx.spectrum')}</Typography.Text>
           <Spectrum pcm={generated.pcm} ariaLabel={t('sfx.spectrum')} />
         </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.2fr) minmax(240px, 1fr)', gap: 20, alignItems: 'stretch' }}>
+      <div className="gba-sfx-generator-controls">
         <div className="gba-sfx-design-panel"><Typography.Text strong>{t('sfx.waveform')}</Typography.Text><Space.Compact block direction="vertical"><Select aria-label={t('sfx.waveform')} value={parameters.waveform} options={SFX_WAVEFORMS.map(value => ({ value, label: t(`sfx.${value}`) }))} onChange={(waveform: SfxWaveform) => update({ waveform })} style={{ width: '100%' }} /><div style={{ width: '100%', padding: 8 }}><Waveform pcm={generated.pcm} fadeInMs={generated.parameters.fadeInMs} fadeOutMs={generated.parameters.fadeOutMs} durationMs={generated.parameters.durationMs} progress={playProgress} playing={playing} ariaLabel={t('sfx.waveformPreview')} /></div></Space.Compact>
           {parameters.waveform === 'custom' && <Flex vertical gap={12} style={{ marginTop: 12 }}>
             <Typography.Text type="secondary">{t('sfx.customHint')}</Typography.Text>

@@ -41,7 +41,7 @@ export function eventInsertionError(events: IScriptsElement[], event: IScriptsEl
     if (cases && node.command !== 'EVENT_SWITCH_CASE') return 'caseOnly';
     if (!cases && node.command === 'EVENT_SWITCH_CASE') return 'caseOutside';
     if (cases) {
-      const type = parent?.args?.value?.kind === 'button' ? 'boolean' : parent?.args?.value?.type ?? 'number';
+      const type = parent?.args?.value?.type ?? 'number';
       if ((node.args?.value?.type ?? 'number') !== type) return 'caseType';
     }
     if (['EVENT_BREAK', 'EVENT_CONTINUE'].includes(node.command) && !inLoop) return 'loopOnly';

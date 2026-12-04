@@ -33,6 +33,7 @@
   "script": [
     {
       "id": "528a86c2-1392-47bd-8d9d-98ac8c8fbba3",
+      "version": 1,
       "command": "EVENT_FADE_IN",
       "args": {
         "speed": 2,

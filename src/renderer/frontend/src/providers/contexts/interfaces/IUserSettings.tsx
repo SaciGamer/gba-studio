@@ -21,6 +21,7 @@ export interface IUserSettings extends IBaseSettings{
     tileEditorGridSize?: 8 | 16;
     /** Per-tileset editor view preferences; never emitted to the game template. */
     tilesetViews?: Record<string, { cellSize: 8 | 16 | 32; zoom: number; showGrid: boolean }>;
+    syncTileSelectionAcrossLayers?: boolean;
     /** Right panel scroll offsets per scene/object; editor-only project preferences. */
     eventEditorFocus?: Record<string, string | undefined>;
     rightPanelScrollPositions?: Record<string, number>;

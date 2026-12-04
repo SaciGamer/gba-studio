@@ -3,12 +3,12 @@ import { floatingPreviewTop } from '../utils/floatingPreviewPosition';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Alert, Button, Checkbox, Flex, Input, Space, Tag, Tooltip, Typography, theme } from 'antd';
-import { CopyOutlined, DeleteOutlined, DownOutlined, EyeInvisibleOutlined, EyeOutlined, PictureOutlined, PlusOutlined, RightOutlined } from '@ant-design/icons';
+import { CopyOutlined, DeleteOutlined, DownOutlined, EyeInvisibleOutlined, EyeOutlined, LeftOutlined, PictureOutlined, PlusOutlined, RightOutlined } from '@/components/common/EditorIcons';
 import { v4 as uuidv4 } from 'uuid';
 import { ITileAnimation, ISceneSettings } from '@/providers/contexts/interfaces/ISceneElement';
 import { loadPaletteTransparentImage } from '@/utils/paletteTransparency';
 import { InputNumber } from './StepInputNumber';
-import { useI18n } from '@/i18n/I18n';
+import { getLanguageDirection, useI18n } from '@/i18n/I18n';
 import TileAnimationPicker, { type AnimationTileset } from './TileAnimationPicker';
 
 interface TileAnimationEditorProps {
@@ -187,7 +187,7 @@ function TileAnimationCard({ animation, index, tileset, hidden, canDuplicate, on
   onToggleCollapsed: () => void;
   onUpdate: (patch: Partial<ITileAnimation>) => void; onPick: PickTile;
 }) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const { token } = theme.useToken();
   const collapsed = animation.collapsed === true;
   const [editingName, setEditingName] = useState(false);
@@ -220,7 +220,7 @@ function TileAnimationCard({ animation, index, tileset, hidden, canDuplicate, on
   return <div data-testid={`tile-animation-${index}`} style={{ width: '100%', boxSizing: 'border-box', padding: 8, border: `1px solid ${token.colorBorder}`, borderRadius: token.borderRadius }}>
     <Flex align="center" gap={4}>
       <Button type="text" size="small" style={{ flex: '0 0 28px', paddingInline: 4 }} aria-expanded={!collapsed} aria-label={displayName}
-        icon={collapsed ? <RightOutlined /> : <DownOutlined />} onClick={onToggleCollapsed} />
+        icon={collapsed ? (getLanguageDirection(language) === 'rtl' ? <LeftOutlined /> : <RightOutlined />) : <DownOutlined />} onClick={onToggleCollapsed} />
       {editingName
         ? <Input autoFocus size="small" aria-label={t('tileAnimations.rename', { name: displayName })} value={animation.name ?? ''}
             placeholder={name} onChange={event => onUpdate({ name: event.target.value })}
@@ -243,7 +243,7 @@ function TileAnimationCard({ animation, index, tileset, hidden, canDuplicate, on
           tileset={destinationTileset}
           onChange={targetTileIndex => onUpdate({ targetTileIndex })}
           onPick={(value, title) => onPick(value, title, (targetTileIndex, targetTilesetId) => onUpdate({ targetTileIndex, targetTilesetId }), animation.targetTilesetId ?? defaultTilesetId)} />
-        <InputNumber aria-label={t('tileAnimations.duration')} min={1} max={65535} value={animation.durationFrames} onChange={value => onUpdate({ durationFrames: Number(value ?? 1) })} style={numericStyle} addonBefore={<Tooltip title={t('tileAnimations.duration')}><span>Ticks</span></Tooltip>} />
+        <InputNumber aria-label={t('tileAnimations.duration')} min={1} max={65535} value={animation.durationFrames} onChange={value => onUpdate({ durationFrames: Number(value ?? 1) })} style={numericStyle} addonBefore={<Tooltip title={t('tileAnimations.duration')}><span>{t("backgrounds.interface.ticks")}</span></Tooltip>} />
       </Flex>
       <Flex gap={4} wrap>
         {(frameDragOrder ?? animation.frameTileIndices.map((_, i) => i)).map(frameIndex => { const tile = animation.frameTileIndices[frameIndex]; return <div key={frameIndex} draggable onMouseEnter={() => { if (draggedFrame === null) setHoveredFrame(frameIndex); }} onMouseLeave={() => setHoveredFrame(null)}
@@ -287,7 +287,7 @@ function TileAnimationCard({ animation, index, tileset, hidden, canDuplicate, on
           }))} />
       </Flex>
       <Flex gap={8} align="center">
-        <InputNumber aria-label={t('tileAnimations.initial')} min={0} max={Math.max(0, animation.frameTileIndices.length - 1)} value={animation.initialFrame} onChange={value => onUpdate({ initialFrame: Number(value ?? 0) })} style={numericStyle} addonBefore={<Tooltip title={t('tileAnimations.initial')}><span>Start</span></Tooltip>} />
+        <InputNumber aria-label={t('tileAnimations.initial')} min={0} max={Math.max(0, animation.frameTileIndices.length - 1)} value={animation.initialFrame} onChange={value => onUpdate({ initialFrame: Number(value ?? 0) })} style={numericStyle} addonBefore={<Tooltip title={t('tileAnimations.initial')}><span>{t("controls.action.start")}</span></Tooltip>} />
         <Checkbox checked={animation.loop} onChange={event => onUpdate({ loop: event.target.checked })}>{t('tileAnimations.loop')}</Checkbox>
       </Flex>
     </Space>}
@@ -297,7 +297,7 @@ function TileAnimationCard({ animation, index, tileset, hidden, canDuplicate, on
 function TileIndexField({ label, value, tileset, onChange, onPick }: { label: string; value: number; tileset?: AnimationTileset; onChange: (tile: number) => void; onPick: PickTile }) {
   const { t } = useI18n();
   return <Flex gap={4} style={{ flex: 1, minWidth: 0 }}>
-    <InputNumber aria-label={label} min={0} max={1023} value={value} onChange={next => onChange(Number(next ?? 0))} addonBefore={<Tooltip title={label}><span>Tile</span></Tooltip>} style={numericStyle} />
+    <InputNumber aria-label={label} min={0} max={1023} value={value} onChange={next => onChange(Number(next ?? 0))} addonBefore={<Tooltip title={label}><span>{t("backgrounds.interface.tile")}</span></Tooltip>} style={numericStyle} />
     <Tooltip title={label}><Button aria-label={t('tileAnimations.selectTile', { label })} disabled={!tileset?.columns || !tileset.rows} style={{ width: 32, height: 32, padding: 2 }}
       onClick={() => onPick(value, label, onChange)}>{tileset?.columns ? <TilePreview {...tileset} tileIndex={value} size={24} /> : <PictureOutlined />}</Button></Tooltip>
   </Flex>;

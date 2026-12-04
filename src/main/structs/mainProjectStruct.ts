@@ -2,8 +2,10 @@ import { packageJson } from '@/main';
 import { app } from 'electron';
 import fs from 'fs';
 import path from 'path';
+import { randomUUID } from 'crypto';
 import { defaultMainSettings, defaultProjectSettings, defaultUserSettings } from './defaultValuesInterface';
 import { createGenericSettingsStruct } from './projectSettingsStruct';
+import { migrateProjectResources, PROJECT_FORMAT_VERSION, readProjectMetadata } from '../services/projectMigration';
 
 // Controllers
 let projectSettings = defaultProjectSettings;
@@ -12,6 +14,7 @@ const defaultContentGit = `build/\ncache/\n\n*.bak\n*.sav\n*.icloud\n\nuser_sett
 export function createProjectStruct(basePath: string, template?: string): void {
   console.log('..: createProjectStruct basePath:', basePath);
   const projectName = basePath.split(path.sep).filter(Boolean).pop() || '';
+  projectSettings = { ...defaultProjectSettings, id: randomUUID(), projectFormatVersion: PROJECT_FORMAT_VERSION };
   projectSettings.name = projectName;
   projectSettings._version = packageJson.version;
   console.log('..: createProjectStruct projectName:', projectSettings.name);
@@ -19,7 +22,7 @@ export function createProjectStruct(basePath: string, template?: string): void {
   console.log('..: Criando estrutura de pastas :..');
   // Estrutura de pastas
   const folders = ['assets', 'plugins', 'project'];
-  const assets = ['avatars', 'auto-tiles', 'backgrounds', 'backgrounds-hd', 'cartridge', 'emotes', 'fonts', 'musics', 'sounds', 'sprites', 'tilesets', 'ui'];
+  const assets = ['avatars', 'auto-tiles', 'backgrounds', 'backgrounds-hd', 'cartridge', 'emotes', 'fonts', 'musics', 'sounds', 'sprites', 'tilesets', 'transitions', 'ui'];
   const projects = ['backgrounds', 'emotes', 'fonts', 'musics', 'palettes', 'sprites'];
   const files = ['.gitignore', `${projectSettings.name}.gbaproj`];
 
@@ -106,6 +109,10 @@ function createProjectByTemplate(basePath: string, template: string): void {
       console.log('..: Copying template-engine game from', templateDir);
       if (fs.existsSync(templateDir)) {
         copyRecursive(templateDir, basePath);
+        const templateProject = fs.readdirSync(templateDir).find(name => name.toLowerCase().endsWith('.gbaproj'));
+        if (templateProject) {
+          migrateProjectResources(basePath, readProjectMetadata(path.join(templateDir, templateProject)), packageJson.version);
+        }
         console.log('..: template-engine game template copied.');
       } else {
         console.warn('..: template-engine game template not found at', templateDir);

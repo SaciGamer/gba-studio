@@ -15,10 +15,11 @@ try {
  const scene=script=>({_resourceType:'scene',id:ids[1],backgrounds:[],script,triggers:[{id:ids[2],x:0,y:0,width:16,height:16,enabled:false}]});
  const emit=script=>builder.processResourceObject(scene(script)).headerContent.toString();
  const rotation='EVENT_ACTOR_SET_ROTATION',scale='EVENT_ACTOR_SET_SCALE',trigger='EVENT_TRIGGER_SET_ENABLED';
- assert.match(emit([event(rotation)]),/ActorTransformEventData[^\n]*= \{ "__PLAYER__", 0, 1 \}/);
- assert.match(emit([event(scale)]),/ActorTransformEventData[^\n]*= \{ "__PLAYER__", 100, 1 \}/);
+ assert.match(emit([event(rotation)]),/ActorTransformEventData[^\n]*= \{ "__PLAYER__", 0, 0, 1 \}/);
+ assert.match(emit([event(scale)]),/ActorTransformEventData[^\n]*= \{ "__PLAYER__", 100, 100, 1 \}/);
  const custom=emit([event(rotation,{actorId:'__SELF__',angle:-90,durationFrames:30}),event(scale,{actorId:'__PLAYER__',scale:200,durationFrames:60},ids[3])]);
- assert.match(custom,/"__SELF__", -90, 30/);assert.match(custom,/"__PLAYER__", 200, 60/);
+ assert.match(custom,/"__SELF__", -90, 0, 30/);assert.match(custom,/"__PLAYER__", 200, 200, 60/);
+ assert.match(emit([event(scale,{scaleX:150,scaleY:75})]),/"__PLAYER__", 150, 75, 1/);
  assert.match(emit([event(rotation,{angle:{kind:'variable',variableId:'angle'}})]),/offsetof\(ActorTransformEventData, value\)/);
  assert.match(emit([event('EVENT_ACTOR_SET_TINT',{value:75,color:'#000000',durationFrames:20})]),/ActorVisualEventData[^\n]*"__PLAYER__", 75, 0, 20/);
  assert.match(emit([event(trigger,{triggerId:ids[2]})]),/TriggerEnabledEventData[^\n]*true/);

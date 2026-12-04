@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-const result = await build({ stdin: { resolveDir: process.cwd(), contents: "export * from './src/shared/events/sceneReferenceCleanup'; export * from './src/shared/events/eventAttention';" }, bundle: true, write: false, platform: 'node', format: 'esm' });
-const { clearMissingEventReferences, countSceneAttention, countScriptAttention, countPrefabAttention } = await import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64'));
+const result = await build({ stdin: { resolveDir: process.cwd(), contents: "export * from './src/shared/events/sceneReferenceCleanup'; export * from './src/shared/events/eventAttention'; export * from './src/shared/events/eventPendingFields';" }, bundle: true, write: false, platform: 'node', format: 'esm' });
+const { clearMissingEventReferences, countSceneAttention, countScriptAttention, countPrefabAttention, getEventPendingFields, getEventReferenceWarnings } = await import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64'));
 const empty = new Set();
 const available = { scenes: empty, actors: empty, triggers: empty, scripts: empty, variables: empty, music: new Set(['original', 'tracker-id']) };
 const music = (id, musicId) => ({ id, command: 'EVENT_PLAY_MUSIC', args: { musicId } });
@@ -17,4 +17,10 @@ const prefab = { type: 'trigger', trigger: { onEnterScript: [music('prefab', 'mi
 assert.equal(countPrefabAttention(clearMissingEventReferences(prefab, available).value), 1);
 assert.equal(clearMissingEventReferences(script, { ...available, music: undefined }).changed, false, 'An unavailable catalog must not clear references');
 assert.equal(clearMissingEventReferences({ events: [music('valid', 'tracker-id')] }, available).changed, false);
+const incompatible = music('11cc5577-acfe-4e98-b9bd-f0c22197afe2', 'title');
+const { value: clearedMusic } = clearMissingEventReferences(incompatible, { ...available, incompatibleMusic: new Set(['title']) });
+assert.deepEqual(getEventPendingFields(clearedMusic.command, clearedMusic.args), ['musicId']);
+assert.deepEqual(getEventReferenceWarnings(clearedMusic.args), {});
+assert.equal(clearMissingEventReferences(incompatible, { ...available, music: new Set(['title']), incompatibleMusic: new Set(['title']) }).changed, false,
+  'Preserve a legacy reference when a compatible track has the same stem');
 console.log('Missing music references propagate to scene, script and prefab attention: passed');

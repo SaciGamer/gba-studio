@@ -20,7 +20,7 @@ try {
   ] });
   const output = result.headerContent.toString('utf8');
   assert.match(output, /RegularBgMapCellOverride SCENE_TILE_ANIMATION_BACKGROUNDS_LAYER_0_MAP_OVERRIDES\[\] = \{ \{ 4, 15367 \} \};/);
-  assert.match(output, /\{ 0, "water-bg", nullptr, 0, 0, 0, SCENE_TILE_ANIMATION_BACKGROUNDS_LAYER_0_MAP_OVERRIDES, 1 \}/);
+  assert.match(output, /\{ 0, "water-bg", nullptr, 0, 0, 0, SCENE_TILE_ANIMATION_BACKGROUNDS_LAYER_0_MAP_OVERRIDES, 1, false, nullptr, nullptr \}/);
   assert.match(output, /static const int SCENE_TILE_ANIMATION_TILE_ANIMATION_0_FRAMES\[\] = \{ 32, 33, 34 \};/);
   assert.match(output, /static const TileAnimation SCENE_TILE_ANIMATION_TILE_ANIMATION_0 = \{ 0, 16, [^,]+, 3, 4, true, 1 \};/);
   assert.match(output, /static const int SCENE_TILE_ANIMATION_TILE_ANIMATION_1_FRAMES\[\] = \{ 8, 9 \};/);

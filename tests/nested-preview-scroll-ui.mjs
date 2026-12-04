@@ -9,9 +9,9 @@ import React from'react';import{createRoot}from'react-dom/client';import{ConfigP
 window.context={elementSelected:{id:'e8ab1fac-29d7-423e-a6fd-4ee600b0437d',actors:[]},settings:{},settingUtils:{}};
 const parent={id:'c2d15146-f824-4401-8d4a-08e92e2ef6ab',command:'EVENT_IF_ACTOR_FACING',args:{__collapse:true}};
 const child={id:'54520591-68f7-486d-9248-871ee0a27681',command:'EVENT_CAMERA_FOLLOW',args:{__collapse:true}};
-createRoot(document.getElementById('root')).render(<ConfigProvider><I18nProvider language="en_US"><div data-testid="scroll" style={{marginLeft:500,marginTop:20,width:440,height:500,overflow:'auto'}}>
-<div className="ant-collapse-item" style={{height:1500,padding:12}}><Facing event={parent}><button type="button" data-testid="parent-button">Parent</button></Facing><div style={{height:300}}/>
-<div className="ant-collapse-item" style={{padding:12,height:160,border:'1px solid'}}><Follow event={child}><input aria-label="Child input"/><button type="button">Child</button></Follow></div>
+createRoot(document.getElementById('root')).render(<ConfigProvider><I18nProvider language="en_US"><div data-event-preview-center-view style={{position:"fixed",left:0,top:0,width:450,height:800}}/><div data-testid="scroll" style={{marginLeft:500,marginTop:20,width:440,height:500,overflow:'auto'}}>
+<div className="ant-collapse-item" style={{height:1500,padding:12}}><Facing event={parent}><button type="button" data-testid="parent-button">Parent</button><div style={{height:300}}/>
+<div className="ant-collapse-item" style={{padding:12,height:160,border:'1px solid'}}><Follow event={child}><input aria-label="Child input"/><button type="button">Child</button></Follow></div></Facing>
 </div></div></I18nProvider></ConfigProvider>);
 ` }, bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic', alias: { '@': frontend }, loader: { '.css': 'empty' }, define: { 'process.env.NODE_ENV': '"production"' }, plugins: [{ name: 'context', setup(builder) {
   builder.onResolve({ filter: /AppContexts$/ }, () => ({ path: 'context', namespace: 'fixture' }));

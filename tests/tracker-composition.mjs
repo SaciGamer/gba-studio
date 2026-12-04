@@ -22,7 +22,7 @@ const compositionCompiled = inlineTrackerIdentity(ts.transpileModule(composition
   .replace("from './trackerInstrumentLibrary';", `from 'data:text/javascript;base64,${Buffer.from(instrumentLibraryCompiled).toString('base64')}';`)
   .replace("from './trackerModule';", `from 'data:text/javascript;base64,${Buffer.from(trackerCompiled).toString('base64')}';`)
   .replace("from './trackerNotePan';", `from 'data:text/javascript;base64,${Buffer.from(panSource).toString('base64')}';`);
-const { addMusicCompositionInstrumentPreset, addMusicCompositionSampleToInstrument, duplicateMusicCompositionInstrument, createMusicCompositionDocument, createMusicCompositionFromImportedModule, getMusicTargetProjection, isMusicCompositionDocument, selectMusicExportTarget, setMusicCompositionNotePan, setMusicCompositionNoteProperties, setMusicCompositionChannelMix, setMusicCompositionPatternEffect, setMusicCompositionPatternName, setMusicCompositionSampleProperties, setMusicCompositionInstrumentName, setMusicCompositionInstrumentEnvelope, setMusicCompositionInstrumentZones, editMusicCompositionNotes, deleteMusicCompositionNotes, MAX_GBA_TRACKER_CHANNELS } = await import(`data:text/javascript;base64,${Buffer.from(compositionCompiled).toString('base64')}`);
+const { addMusicCompositionInstrumentPreset, addMusicCompositionSampleToInstrument, duplicateMusicCompositionInstrument, createMusicCompositionDocument, createMusicCompositionFromImportedModule, getMusicTargetProjection, isMusicCompositionDocument, selectMusicExportTarget, setMusicCompositionNotePan, setMusicCompositionNoteProperties, setMusicCompositionChannelMix, setMusicCompositionPatternEffect, setMusicCompositionPatternName, setMusicCompositionSampleProperties, setMusicCompositionInstrumentName, setMusicCompositionInstrumentEnvelope, setMusicCompositionInstrumentZones, editMusicCompositionNotes, deleteMusicCompositionNotes, MAX_GBA_TRACKER_CHANNELS, MAX_MUSIC_COMPOSITION_INSTRUMENTS } = await import(`data:text/javascript;base64,${Buffer.from(compositionCompiled).toString('base64')}`);
 const modPlayerSource = ts.transpileModule(fs.readFileSync(path.join(root, 'modPlayer.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
 const rollSource = ts.transpileModule(fs.readFileSync(path.join(root, 'trackerPianoRollModel.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
 const importSource = ts.transpileModule(fs.readFileSync(path.join(root, 'trackerCompositionImport.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
@@ -93,8 +93,8 @@ assert.equal(duplicateSample.pcmData, presetSample.pcmData, 'duplication preserv
 assert.equal(duplicateInstrument.noteMap[0].sampleId, duplicateSample.id, 'duplicated note zones point to the cloned sample');
 assert.equal(duplicatePreset.samples.length, renamedPreset.samples.length + 1);
 let fullPresetProject = duplicatePreset;
-while (fullPresetProject.instruments.length < 16) fullPresetProject = addMusicCompositionInstrumentPreset(fullPresetProject, 'sine-lead');
-assert.equal(duplicateMusicCompositionInstrument(fullPresetProject, duplicateInstrument.index), fullPresetProject, 'the 16-instrument ceiling prevents additional copies');
+while (fullPresetProject.instruments.length < MAX_MUSIC_COMPOSITION_INSTRUMENTS) fullPresetProject = addMusicCompositionInstrumentPreset(fullPresetProject, 'sine-lead');
+assert.equal(duplicateMusicCompositionInstrument(fullPresetProject, duplicateInstrument.index), fullPresetProject, `the ${MAX_MUSIC_COMPOSITION_INSTRUMENTS}-instrument ceiling prevents additional copies`);
 assert.equal(source.schema, 'gba-studio/music-composition');
 const effectCellChannel = source.channels[0].id;
 const withUnrelatedCellCommand = {
@@ -136,7 +136,7 @@ assert.equal(setMusicCompositionChannelMix(mixedSource, 2, { volume: 2, pan: -2 
 assert.equal(setMusicCompositionChannelMix(mixedSource, 2, { volume: 2, pan: -2 }).channels[2].pan, -1, 'channel pan remains clamped to its valid range');
 const createdCanonicalNote = editMusicCompositionNotes(source, 0, [{ start: 4, end: 9, pitch: 49, channelIndex: 1, instrumentIndex: 1 }]);
 const canonicalNote = createdCanonicalNote.patterns[0].notes[0];
-assert.deepEqual(canonicalNote, { id: canonicalNote.id, row: 4, channelId: source.channels[1].id, pitch: 49, durationRows: 5, instrumentId: source.instruments[0].id, volume: 1, pan: 0 });
+assert.deepEqual(canonicalNote, { id: canonicalNote.id, row: 4, channelId: source.channels[1].id, pitch: 49, durationRows: 5, instrumentId: source.instruments[0].id, volume: 1, volumePresent: false, pan: 0, panMode: 'absolute' });
 assert.equal(isMusicCompositionDocument(createdCanonicalNote), true);
 const secondCanonicalInstrument = { ...source.instruments[0], id: randomUUID(), index: 1, name: 'Instrument 02' };
 const sourceWithTwoInstruments = { ...createdCanonicalNote, instruments: [...createdCanonicalNote.instruments, secondCanonicalInstrument] };

@@ -18,7 +18,7 @@ assert.match(settings, /<InputNumber addonBefore="X"/);
 assert.match(settings, /<InputNumber addonBefore="Y"/);
 const numericWrapper = fs.readFileSync('src/renderer/frontend/src/components/StepInputNumber.tsx', 'utf8');
 assert.match(numericWrapper, /requestedStep > 0/);
-assert.match(numericWrapper, /step=\{ctrlPressed \? normalStep \* 8 : normalStep\}/);
+assert.match(numericWrapper, /step=\{ctrlPressed \? 8 : normalStep\}/);
 const rightPanel = fs.readFileSync('src/renderer/frontend/src/components/RightPanel.tsx', 'utf8');
 assert.match(rightPanel, /addonBefore="W"[\s\S]*handleMapSizeChange\('width'/);
 assert.match(rightPanel, /addonBefore="H"[\s\S]*handleMapSizeChange\('height'/);

@@ -7,6 +7,11 @@ import { IChangePaletteBackgroundArgs, IDefaultPalettesArgs, IVisibleBackgroundA
 import { useEffect, useRef, useState } from 'react';
 import { getConfiguredPalettes, getPaletteSlotOptions, loadPaletteLibrary } from '../resourceEditors/paletteLibrary';
 import { useI18n } from '@/i18n/I18n';
+import { PaletteSwatch, EmptyPaletteSlot } from '../PaletteSwatch';
+import SceneLayersThumbnail from '../SceneLayersThumbnail';
+import useEventScene from './useEventScene';
+import { EventScriptContext } from './ActorSpriteContext';
+import { useContext, useMemo } from 'react';
 
 interface BackgroundEventProps {
   event: IScriptsElement | undefined;
@@ -23,7 +28,7 @@ export function ChangeDefaultPalettesEvent({ event, onValueChange }: BackgroundE
   const ids = (event?.args as IDefaultPalettesArgs)?.paletteIds ?? [];
   return <Form layout="vertical">
     <Form.Item label={t('events.defaultPalettes.title')} extra={t('events.defaultPalettes.help')}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 48px)', gap: 8 }}>
+      <div style={{ display: 'grid', direction: 'ltr', gridTemplateColumns: 'repeat(4, 48px)', gap: 8 }}>
         {Array.from({ length: 16 }, (_, index) => {
           const selected = available.find(palette => palette.id === (ids[index] ?? settings?.colorPaletteIds?.[index]));
           const label = `${t('events.defaultPalettes.slot')} ${index}`;
@@ -45,6 +50,7 @@ export function ChangeDefaultPalettesEvent({ event, onValueChange }: BackgroundE
 }
 
 function GreenSwapThumbnail({ src, width, height, alt }: { src: string; width: number; height: number; alt: string }) {
+  const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const image = new Image();
@@ -78,12 +84,15 @@ function GreenSwapThumbnail({ src, width, height, alt }: { src: string; width: n
     return () => { image.onload = null; };
   }, [src, width, height]);
 
-  return <canvas ref={canvasRef} aria-label={`${alt} with green swap`} style={{ display: 'block', boxSizing: 'border-box', width, height, imageRendering: 'pixelated', border: '1px solid rgba(127,127,127,.35)' }} />;
+  return <canvas ref={canvasRef} aria-label={t("backgrounds.events.withGreenSwap", { value0: String(alt) })} style={{ display: 'block', boxSizing: 'border-box', width, height, imageRendering: 'pixelated', border: '1px solid rgba(127,127,127,.35)' }} />;
 }
 
 export function CurrentBackgroundThumbnail({ eventId, layerId, width = 64, height = 40, greenSwap = false }: { eventId?: string; layerId: number; width?: number; height?: number; greenSwap?: boolean }) {
-  const { elementSelected, backgrounds, settingUtils } = useAppContexts();
-  const scripts = elementSelected?.script ?? [];
+  const { t } = useI18n();
+  const { backgrounds, settingUtils } = useAppContexts();
+  const { scene: elementSelected } = useEventScene();
+  const scriptContext = useContext(EventScriptContext);
+  const scripts = scriptContext ?? elementSelected?.script ?? [];
   const eventIndex = scripts.findIndex((script: IScriptsElement) => script.id === eventId);
   const previousBackgroundChange = (eventIndex < 0 ? scripts : scripts.slice(0, eventIndex))
     .slice()
@@ -92,13 +101,19 @@ export function CurrentBackgroundThumbnail({ eventId, layerId, width = 64, heigh
   const backgroundId = (previousBackgroundChange?.args as { backgroundId?: string | null } | undefined)?.backgroundId
     ?? elementSelected?.backgrounds?.find((background: any) => background.layerId === layerId)?.backgroundId;
   const background = backgrounds.find(item => item.id === backgroundId && !item._deleted);
+  const layer = elementSelected?.backgrounds?.find((item: any) => item.layerId === layerId);
+  const paintedScene = useMemo(() => elementSelected && layer ? { ...elementSelected, backgrounds: [layer] } : undefined, [elementSelected, layer]);
+  if (!previousBackgroundChange && paintedScene && layer?.tileMap?.some((row: number[]) => row.some(tile => tile >= 0))) {
+    return <SceneLayersThumbnail scene={paintedScene} width={width} height={height} greenSwap={greenSwap}
+      alt={background?.name || t('dialogue.events.layer2', { value0: String(layerId) })} />;
+  }
 
   if (!background) {
     return <div
-      aria-label="No background preview"
-      title="No background"
+      aria-label={t("backgrounds.events.noBackgroundPreview")}
+      title={t("backgrounds.interface.noBackground")}
       style={{ boxSizing: 'border-box', width, height, border: '1px dashed rgba(127,127,127,.65)', background: 'repeating-conic-gradient(#ddd 0% 25%, #f5f5f5 0% 50%) 50% / 12px 12px', display: 'grid', placeItems: 'center', color: '#777', fontSize: 10 }}
-    >Empty</div>;
+    >{t("backgrounds.events.empty")}</div>;
   }
 
   const imageSource = `${background.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath}/${background.filename}`;
@@ -106,25 +121,20 @@ export function CurrentBackgroundThumbnail({ eventId, layerId, width = 64, heigh
   return <img
     src={imageSource}
     alt={background.name}
-    title={previousBackgroundChange ? `${background.name} (changed earlier in this script)` : background.name}
+    title={previousBackgroundChange ? t("backgrounds.events.changedEarlierInThisScript", { value0: String(background.name) }) : background.name}
     style={{ display: 'block', boxSizing: 'border-box', width, height, objectFit: 'cover', imageRendering: 'pixelated', border: '1px solid rgba(127,127,127,.35)' }}
   />;
 }
 
-const PaletteSwatch = ({ colors }: { colors: string[] }) =>
-  <span style={{ width: 26, height: 26, display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gridTemplateRows: 'repeat(4, 1fr)', overflow: 'hidden', border: '1px solid rgba(127,127,127,.5)', borderRadius: 2 }}>
-    {colors.slice(0, 16).map((color, index) => <i key={index} style={{ background: color }} />)}
-  </span>;
-
-const UnavailablePaletteSlot = () => <span aria-label="Unavailable palette slot" style={{ width: 26, height: 26, display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gridTemplateRows: 'repeat(4, 1fr)', overflow: 'hidden', border: '1px solid rgba(127,127,127,.5)', borderRadius: 2 }}>
+const UnavailablePaletteSlot = () => {
+  const { t } = useI18n();
+  return (<span aria-label={t("backgrounds.events.unavailablePaletteSlot")} style={{ width: 26, height: 26, display: 'grid', direction: 'ltr', gridTemplateColumns: 'repeat(4, 1fr)', gridTemplateRows: 'repeat(4, 1fr)', overflow: 'hidden', border: '1px solid rgba(127,127,127,.5)', borderRadius: 2 }}>
   {Array.from({ length: 16 }, (_, index) => <i key={index} style={{ background: index % 2 ? 'rgba(127,127,127,.18)' : 'rgba(127,127,127,.3)' }} />)}
-</span>;
-
-const EmptyPaletteSlot = ({ index }: { index: number }) => <span aria-label={`Empty palette slot ${index + 1}`} style={{ width: 26, height: 26, display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gridTemplateRows: 'repeat(4, 1fr)', overflow: 'hidden', border: '1px dashed rgba(127,127,127,.6)', borderRadius: 2 }}>
-  {Array.from({ length: 16 }, (_, cell) => <i key={cell} style={{ background: cell % 2 ? 'rgba(127,127,127,.05)' : 'rgba(127,127,127,.12)' }} />)}
-</span>;
+</span>);
+};
 
 export function VisibleBackgroundEvent({ event, onValueChange }: BackgroundEventProps) {
+  const { t } = useI18n();
   const { elementSelected } = useAppContexts();
   const args = event?.args as IVisibleBackgroundArgs;
   const singleLayer = elementSelected?.sceneType === ETypeScene.LOGO || elementSelected?.sceneType === ETypeScene.POINTNCLICK;
@@ -132,11 +142,11 @@ export function VisibleBackgroundEvent({ event, onValueChange }: BackgroundEvent
   const update = (changes: Partial<IVisibleBackgroundArgs>) => onValueChange(event?.id!, { ...args, layerId, visible: args?.visible ?? true, ...changes });
 
   return <Form layout="vertical">
-    <Form.Item label="Current background">
+    <Form.Item label={t("dialogue.events.currentBackground")}>
       <Segmented value={layerId} onChange={(value) => update({ layerId: value as number })} options={getLayerOptions(singleLayer)} />
     </Form.Item>
     <CurrentBackgroundThumbnail eventId={event?.id} layerId={layerId} />
-    <Form.Item label="Visible" style={{ marginTop: 12 }}>
+    <Form.Item label={t("dialogue.events.visible")} style={{ marginTop: 12 }}>
       <Switch checked={args?.visible ?? true} onChange={(visible) => update({ visible })} />
     </Form.Item>
   </Form>;
@@ -196,15 +206,15 @@ export function ChangePaletteBackgroundEvent({ event, onValueChange }: Backgroun
   });
 
   return <Form layout="vertical">
-    <Form.Item label="Current background">
+    <Form.Item label={t("dialogue.events.currentBackground")}>
       <Segmented value={layerId} onChange={(value) => update({ layerId: value as number })} options={getLayerOptions(singleLayer)} />
     </Form.Item>
     <CurrentBackgroundThumbnail eventId={event?.id} layerId={layerId} />
-      <Form.Item label="Restore Palette Layer Default" style={{ marginTop: 12 }}>
+      <Form.Item label={t("backgrounds.events.restorePaletteLayerDefault")} style={{ marginTop: 12 }}>
         <Switch checked={restorePalette} onChange={value => update({ restorePaletteLayerDefault: value, paletteIds: value ? Array(16).fill(null) : (args?.paletteIds ?? Array(16).fill(null)) })} />
       </Form.Item>
-      <Form.Item label={`Palette overrides (${paletteSlotCount} slots)`}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 48px)', gap: 8 }}>{Array.from({ length: 16 }, (_, index) => {
+      <Form.Item label={t("backgrounds.events.paletteOverridesSlots", { value0: String(paletteSlotCount) })}>
+        <div style={{ display: 'grid', direction: 'ltr', gridTemplateColumns: 'repeat(4, 48px)', gap: 8 }}>{Array.from({ length: 16 }, (_, index) => {
         const savedId = args?.paletteIds?.[index];
         const paletteId = savedId?.startsWith('__slot__:') ? availablePalettes.find(palette => palette.id === savedId)?.id : availablePalettes.find(palette => settings?.colorPaletteIds?.[Number(palette.id.slice(9))] === savedId)?.id;
         const unavailable = restorePalette || index >= paletteSlotCount;

@@ -1,40 +1,51 @@
+import { fetchCachedProjectImages, loadCachedProjectResource } from '@/utils/projectAssetCache';
 import { getSettingsSectionAttention } from '@/utils/editorAttention';
+import { imageAssetFiles } from '../../../../../../shared/imageAssetIdentity';
+import { authoredSpriteCanvasSize } from '../../../../../../shared/spriteIdentity';
+import PointerSlider from '../../PointerSlider';
 import { loadPaletteLibrary } from '../../resourceEditors/paletteLibrary';
 import { WarningField } from '../../WarningIndicator';
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Dropdown, Layout, Menu, Switch, Radio, Select, Typography, Button, Space, Input, message, Divider, Row, Col, Slider, Tooltip, Flex } from 'antd';
-import { LoadingOutlined, PictureOutlined } from '@ant-design/icons';
+import { Dropdown, Layout, Menu, Switch, Radio, Select, Typography, Button, Space, Input, message, Divider, Row, Col, Tooltip, Flex } from 'antd';
+import { LoadingOutlined, PictureOutlined } from '@/components/common/EditorIcons';
 import useAppContexts from '@/providers/contexts/AppContexts';
 import { AntdToken } from '../../common/AntDToken';
 import { getPaletteIndexZeroColor, loadPaletteTransparentImage } from '@/utils/paletteTransparency';
+import { loadMappedFontPreview } from '@/utils/mappedFontPreview';
 import { fontCharacterWidth, fontGlyphIndex, PREVIEW_FONTS, type PreviewFontId } from '@/utils/fontMetrics';
 import { InputMapEditor } from '../../RightPanelGWSettings';
 import cartridgeShell from '@/img/CartuchoGBASemFundo.png';
+import cursorImage from '@/img/cursor.png';
+import frameImage from '@/img/frame.png';
 import { useI18n } from '@/i18n/I18n';
+import BackgroundColorInput from '../../BackgroundColorInput';
+import { PaletteSwatch, EmptyPaletteSlot } from '../../PaletteSwatch';
 import DemoControlsEditor from './DemoControlsEditor';
 import InputGroupsTable from './InputGroupsTable';
 import TilesetAutoTileView from '../../TilesetAutoTileView';
 import { loadAutoTileAssets } from '@/utils/autoTileAssets';
+import { DEFAULT_DIALOGUE_PAUSE_ICON } from '@/utils/dialogueText';
+import type { ISpriteSettings } from '@/providers/contexts/interfaces/ISpriteElement';
 
 const { Sider, Content } = Layout;
 const { Title, Paragraph } = Typography;
 
 const demoFilterOptions = [
-  { value: "", label: "Disabled" },
-  { value: "2xScaleHQ.glslp", label: "Doubles resolution with smooth edges" },
-  { value: "4xScaleHQ.glslp", label: "Quadruples resolution with smooth edges" },
-  { value: "crt-aperture.glslp", label: "CRT look with aperture mask effect" },
-  { value: "crt-beam", label: "Classic CRT beam simulation" },
-  { value: "crt-caligari", label: "Stylized CRT with strong contrast" },
-  { value: "crt-easymode.glslp", label: "Lightweight CRT effect, fast performance" },
-  { value: "crt-geom.glslp", label: "CRT with curved screen geometry" },
-  { value: "crt-lottes", label: "Accurate CRT scanlines and mask" },
-  { value: "crt-mattias.glslp", label: "Soft CRT effect with balanced fidelity" },
-  { value: "crt-yeetron", label: "Experimental CRT with vivid colors" },
-  { value: "crt-zfast", label: "Fast CRT shader optimized for speed" },
-  { value: "sabr", label: "Pixel smoothing using SABR algorithm" },
-  { value: "bicubic", label: "Bicubic scaling for general smoothing" },
-  { value: "mix-frames", label: "Frame blending for smoother motion" }
+  { value: "", labelKey: "flow.disabled" },
+  { value: "2xScaleHQ.glslp", labelKey: "settings.interface.doublesResolutionWithSmoothEdges" },
+  { value: "4xScaleHQ.glslp", labelKey: "settings.interface.quadruplesResolutionWithSmoothEdges" },
+  { value: "crt-aperture.glslp", labelKey: "settings.interface.crtLookWithApertureMaskEffect" },
+  { value: "crt-beam", labelKey: "settings.interface.classicCrtBeamSimulation" },
+  { value: "crt-caligari", labelKey: "settings.interface.stylizedCrtWithStrongContrast" },
+  { value: "crt-easymode.glslp", labelKey: "settings.interface.lightweightCrtEffectFastPerformance" },
+  { value: "crt-geom.glslp", labelKey: "settings.interface.crtWithCurvedScreenGeometry" },
+  { value: "crt-lottes", labelKey: "settings.interface.accurateCrtScanlinesAndMask" },
+  { value: "crt-mattias.glslp", labelKey: "settings.interface.softCrtEffectWithBalancedFidelity" },
+  { value: "crt-yeetron", labelKey: "settings.interface.experimentalCrtWithVividColors" },
+  { value: "crt-zfast", labelKey: "settings.interface.fastCrtShaderOptimizedForSpeed" },
+  { value: "sabr", labelKey: "settings.interface.pixelSmoothingUsingSabrAlgorithm" },
+  { value: "bicubic", labelKey: "settings.interface.bicubicScalingForGeneralSmoothing" },
+  { value: "mix-frames", labelKey: "settings.interface.frameBlendingForSmootherMotion" }
 ];
 
 const demoFilterPreviewStyles: Record<string, { filter?: string; overlay?: string; ghost?: boolean }> = {
@@ -89,11 +100,10 @@ const siderStyle: React.CSSProperties = {
 };
 
 const Settings: React.FC = () => {
-  const { settings, setSettings, scenes, setScenes, palettes, project, setProject, settingUtils, setSettingUtils, userSettings, setUserSettings } = useAppContexts() as any;
+  const { settings, setSettings, scenes, setScenes, palettes, project, setProject, settingUtils, setSettingUtils, userSettings, setUserSettings, spriteResources } = useAppContexts() as any;
   const { t } = useI18n();
 
   const projectOptionsRef = useRef<HTMLDivElement | null>(null);
-  const fadeRef = useRef<HTMLDivElement | null>(null);
   const colorOptionsRef = useRef<HTMLDivElement | null>(null);
   const controlsRef = useRef<HTMLDivElement | null>(null);
   const demoRef = useRef<HTMLDivElement | null>(null);
@@ -105,10 +115,11 @@ const Settings: React.FC = () => {
   const [cartridgePreview, setCartridgePreview] = useState<string | null>(null);
   const [selectingCartridgeImage, setSelectingCartridgeImage] = useState(false);
   const [cartridgeHover, setCartridgeHover] = useState(false);
-  const [cartridgeAssets, setCartridgeAssets] = useState<Array<{ name: string; source: string }>>([]);
-  const [uiImages, setUiImages] = useState<{ name: string; path: string }[]>([]);
+  const [cartridgeAssets, setCartridgeAssets] = useState<Array<{ id: string; name: string; source: string }>>([]);
+  const [uiImages, setUiImages] = useState<{ id: string; name: string; path: string }[]>([]);
   const [uiImagesPath, setUiImagesPath] = useState('');
-  const [fontImages, setFontImages] = useState<{ name: string; path: string }[]>([]);
+  const [pauseImageIds, setPauseImageIds] = useState<Set<string>>(new Set());
+  const [fontImages, setFontImages] = useState<{ id: string; name: string; path: string }[]>([]);
   const [fontImagesPath, setFontImagesPath] = useState('');
   const [commonFontImages, setCommonFontImages] = useState<Record<string, string>>({});
   const [fontPreviewImages, setFontPreviewImages] = useState<Record<string, string>>({});
@@ -117,8 +128,10 @@ const Settings: React.FC = () => {
   const [autoTileAssets, setAutoTileAssets] = useState<Array<{ id: string; name: string }>>([]);
   useEffect(() => {
     const reload = () => setAssetReloadVersion(version => version + 1);
+    const rename_reload = (event: Event) => { const detail = (event as CustomEvent).detail; if (['ui', 'fonts', 'cartridge'].includes(detail.asset.folder)) reload(); };
+    window.addEventListener('gba-studio:image-renamed', rename_reload);
     window.addEventListener('gba-studio:assets-reloaded', reload);
-    return () => window.removeEventListener('gba-studio:assets-reloaded', reload);
+    return () => { window.removeEventListener('gba-studio:image-renamed', rename_reload); window.removeEventListener('gba-studio:assets-reloaded', reload); };
   }, []);
   useEffect(() => {
     let cancelled = false;
@@ -141,38 +154,42 @@ const Settings: React.FC = () => {
       setCartridgePreview(null);
       return () => { mounted = false; };
     }
-    void window.electronAPI.getCartridgeImage(null, project.cartridgeImage).then((source: string | null) => {
+    void loadCachedProjectResource<string | null>(settingUtils.projectPathFile ?? '', `cartridge:${project.cartridgeImage}`, () => window.electronAPI.getCartridgeImage(null, project.cartridgeImage)).then((source: string | null) => {
       if (mounted) setCartridgePreview(source);
     }).catch(() => { if (mounted) setCartridgePreview(null); });
     return () => { mounted = false; };
-  }, [project?.cartridgeImage]);
+  }, [project?.cartridgeImage, settingUtils.projectPathFile, assetReloadVersion]);
   useEffect(() => {
     let mounted = true;
-    void window.electronAPI.fetchImages('ui').then((response: any) => {
+    void fetchCachedProjectImages('ui', settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '').then((response: any) => {
       if (!mounted || response?.status !== 'success') return;
-      const images = (response.fileImages ?? []).map((name: string) => ({ name, path: `${response.localPath}/${name}` }));
+      const images = imageAssetFiles(response);
       setUiImages(images);
       setUiImagesPath(response.localPath ?? '');
+      void Promise.all(images.map(async image => {
+        const decoded = await loadPaletteTransparentImage(image.path);
+        return decoded?.width === 16 && decoded.height === 16 ? image.id : null;
+      })).then(ids => { if (mounted) setPauseImageIds(new Set(ids.filter(id => id !== null))); });
     }).catch(() => { if (mounted) setUiImages([]); });
-    void window.electronAPI.fetchImages('fonts').then((response: any) => {
+    void fetchCachedProjectImages('fonts', settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '').then((response: any) => {
       if (!mounted || response?.status !== 'success') return;
-      const images = (response.fileImages ?? []).map((name: string) => ({ name, path: `${response.localPath}/${name}` }));
+      const images = imageAssetFiles(response);
       setFontImages(images);
       setFontImagesPath(response.localPath ?? '');
     }).catch(() => { if (mounted) setFontImages([]); });
-    void window.electronAPI.fetchImages('cartridge').then(async (response: any) => {
+    void fetchCachedProjectImages('cartridge', settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '').then(async (response: any) => {
       if (!mounted || response?.status !== 'success') return;
-      const assets = await Promise.all((response.fileImages ?? []).map(async (name: string) => ({
-        name,
-        source: await window.electronAPI.getCartridgeImage(null, name).catch(() => null),
+      const assets = await Promise.all(imageAssetFiles(response).map(async asset => ({
+        id: asset.id, name: asset.name,
+        source: await loadCachedProjectResource<string | null>(settingUtils.projectPathFile ?? '', `cartridge:${asset.id}`, () => window.electronAPI.getCartridgeImage(null, asset.id)).catch(() => null),
       })));
-      if (mounted) setCartridgeAssets(assets.filter((asset: { name: string; source: string | null }) => Boolean(asset.source)) as Array<{ name: string; source: string }>);
+      if (mounted) setCartridgeAssets(assets.filter(asset => Boolean(asset.source)) as Array<{ id: string; name: string; source: string }>);
     }).catch(() => { if (mounted) setCartridgeAssets([]); });
-    void window.electronAPI.getCommonFontImages().then((response: Record<string, string>) => {
+    void loadCachedProjectResource(settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '', 'common-fonts', () => window.electronAPI.getCommonFontImages()).then((response: Record<string, string>) => {
       if (mounted && response) setCommonFontImages(response);
     }).catch(() => undefined);
     return () => { mounted = false; };
-  }, [assetReloadVersion]);
+  }, [assetReloadVersion, settingUtils.projectPathFile, settingUtils.localImagePath]);
   useEffect(() => {
     let mounted = true;
     const sources = [
@@ -182,7 +199,7 @@ const Settings: React.FC = () => {
     if (!sources.length) return () => { mounted = false; };
 
     void Promise.all(sources.map(async ([key, source]) => {
-      const canvas = await loadPaletteTransparentImage(source);
+      const canvas = await loadMappedFontPreview(source);
       return [key, canvas?.toDataURL('image/png')] as const;
     })).then(results => {
       if (!mounted) return;
@@ -209,10 +226,9 @@ const Settings: React.FC = () => {
   const menuItems = [
     { key: 'project-options', label: t('settings.projectOptions') },
     { key: 'auto-tiles', label: t('tiles.viewAutoTiles') },
-    { key: 'fade', label: 'Fade Options' },
-    { key: 'color-options', label: 'Color Options' },
-    { key: 'controls', label: 'Controls' },
-    { key: 'ui-elements', label: 'UI Elements' },
+    { key: 'color-options', label: t("settings.interface.colorOptions") },
+    { key: 'controls', label: t("controls.title") },
+    { key: 'ui-elements', label: t("settings.interface.uiElements") },
     { key: 'demo', label: t('settings.demoConfiguration') },
   ].map(item => ({ ...item, label: <WarningField overlay warning={Boolean(sectionAttention[item.key])} message={t('events.hierarchyWarning')} style={{ paddingRight: 12 }}>{item.label}</WarningField> }));
 
@@ -223,28 +239,33 @@ const Settings: React.FC = () => {
   };
 
   const uiImageOptions = uiImages.map(image => ({
-    value: image.name,
+    value: image.id,
     title: image.name,
     label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><img src={`${uiImagesPath}/${image.name}`} alt="" style={{ width: 48, height: 48, objectFit: 'contain', imageRendering: 'pixelated' }} />{image.name}</span>,
   }));
-  const renderUiImageValue = (value: string | undefined) => {
-    if (!value) return <PictureOutlined style={{ fontSize: 28, color: token.colorTextQuaternary }} />;
-    return <img src={`${uiImagesPath}/${value}`} alt={value} style={{ display: 'block', width: 64, height: 64, objectFit: 'contain', imageRendering: 'pixelated' }} />;
+  const pauseImageOptions = uiImageOptions.filter(option => {
+    const sprite = (spriteResources as ISpriteSettings[] | undefined)?.find(item =>
+      item.sourceFolder === 'ui' && !item._deleted && item.filename === option.title);
+    const canvas = authoredSpriteCanvasSize(sprite);
+    return canvas ? canvas.width === 16 && canvas.height === 16 : pauseImageIds.has(option.value);
+  });
+  const renderUiImageValue = (value: string | null | undefined, defaultImage: string, label: string) => {
+    return <img src={value ? uiImages.find(image => image.id === value || image.name === value)?.path ?? '' : defaultImage} alt={value || t('settings.interface.defaultAsset', { name: label })} style={{ display: 'block', width: 64, height: 64, objectFit: 'contain', imageRendering: 'pixelated', opacity: value ? 1 : 0.45 }} />;
   };
 
-  const renderUiImagePicker = (value: string | null | undefined, onChange: (nextValue: string | null) => void, label: string) => (
+  const renderUiImagePicker = (value: string | null | undefined, onChange: (nextValue: string | null) => void, label: string, defaultImage: string, options = uiImageOptions) => (
     <Dropdown
       trigger={['click']}
       menu={{
         items: [
-          { key: '__default', label: 'Use default image', icon: <PictureOutlined /> },
-          ...uiImageOptions.map(option => ({ key: String(option.value), label: option.label })),
+          { key: '__default', label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><img src={defaultImage} alt="" style={{ width: 48, height: 48, objectFit: 'contain', imageRendering: 'pixelated', opacity: 0.45 }} />{t("settings.interface.useDefaultImage")}</span> },
+          ...options.map(option => ({ key: String(option.value), label: option.label })),
         ],
         onClick: ({ key }) => onChange(key === '__default' ? null : key),
       }}
     >
-      <Button aria-label={`Select ${label}`} style={{ width: 64, height: 64, minWidth: 64, padding: 0, background: 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-        {renderUiImageValue(value ?? undefined)}
+      <Button aria-label={t('settings.interface.selectAsset', { name: label })} style={{ width: 64, height: 64, minWidth: 64, padding: 0, background: 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+        {renderUiImageValue(value, defaultImage, label)}
       </Button>
     </Dropdown>
   );
@@ -254,7 +275,7 @@ const Settings: React.FC = () => {
     const textWidth = Array.from(text).reduce((total, character) => total + fontCharacterWidth(font, character), 0);
     const scale = Math.max(1, Math.min(4, availableWidth / Math.max(1, textWidth), availableHeight / metrics.glyphHeight));
     const scaledHeight = metrics.glyphHeight * scale;
-    return <span aria-label={text} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', height: '100%', overflow: 'hidden', lineHeight: 0 }}>
+    return <span dir="ltr" aria-label={text} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', height: '100%', overflow: 'hidden', lineHeight: 0 }}>
       <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'nowrap', width: 'max-content', maxWidth: '100%', marginInline: 'auto' }}>
       {Array.from(text).map((character, index) => {
         // Butano's mapped font sheets are vertical strips: the first glyph
@@ -268,19 +289,20 @@ const Settings: React.FC = () => {
     </span>;
   };
   const fontImageOptions = (font: PreviewFontId) => fontImages.map(image => ({
-    value: image.name,
-    label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 32 }}><span style={{ width: 64, height: 32, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: fontPaletteColors[`custom:${image.name}`] ?? 'transparent', borderRadius: 4, overflow: 'hidden' }}>{renderMappedFont(`${fontImagesPath}/${image.name}`, font, 'abc', 56, 24)}</span>{image.name}</span>,
+    value: image.id,
+    label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 32 }}><span style={{ width: 64, height: 32, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: fontPaletteColors[`custom:${image.name}`] ?? 'transparent', borderRadius: 4, overflow: 'hidden' }}>{renderMappedFont(fontPreviewImages[`custom:${image.name}`] ?? `${fontImagesPath}/${image.name}`, font, 'abc', 56, 24)}</span>{image.name}</span>,
   }));
   const renderFontPicker = (value: string | null | undefined, onChange: (nextValue: string | null) => void, label: string, font: PreviewFontId, previewText: string) => {
+    const selectedImage = fontImages.find(image => image.id === value || image.name === value);
     const defaultImage = PREVIEW_FONTS[font].image;
     const image = value
-      ? fontPreviewImages[`custom:${value}`] ?? `${fontImagesPath}/${value}`
+      ? fontPreviewImages[`custom:${selectedImage?.name}`] ?? selectedImage?.path ?? ''
       : fontPreviewImages[defaultImage] ?? commonFontImages[defaultImage] ?? '/common_variable_8x16_font.png';
     return <Dropdown
       trigger={['click']}
-      menu={{ items: [{ key: '__default', label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 32 }}><span style={{ width: 64, height: 32, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: fontPaletteColors[defaultImage] ?? 'transparent', borderRadius: 4, overflow: 'hidden', opacity: 0.45 }}>{renderMappedFont(commonFontImages[defaultImage] ?? '/common_variable_8x16_font.png', font, 'abc', 56, 24)}</span>Use common default</span> }, ...fontImageOptions(font).map(option => ({ key: String(option.value), label: option.label }))], onClick: ({ key }) => onChange(key === '__default' ? null : key) }}
+      menu={{ items: [{ key: '__default', label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 32 }}><span style={{ width: 64, height: 32, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: fontPaletteColors[defaultImage] ?? 'transparent', borderRadius: 4, overflow: 'hidden', opacity: 0.45 }}>{renderMappedFont(commonFontImages[defaultImage] ?? '/common_variable_8x16_font.png', font, 'abc', 56, 24)}</span>{t("settings.interface.useCommonDefault")}</span> }, ...fontImageOptions(font).map(option => ({ key: String(option.value), label: option.label }))], onClick: ({ key }) => onChange(key === '__default' ? null : key) }}
     >
-      <Button aria-label={`Select ${label}`} style={{ width: 118, height: 72, minWidth: 118, minHeight: 72, maxHeight: 72, boxSizing: 'border-box', padding: 2, borderRadius: 6, lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+      <Button aria-label={t('settings.interface.selectAsset', { name: label })} style={{ width: 118, height: 72, minWidth: 118, minHeight: 72, maxHeight: 72, boxSizing: 'border-box', padding: 2, borderRadius: 6, lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
         <span style={{ display: 'flex', width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center', opacity: value ? 1 : 0.45 }}>{renderMappedFont(image, font, previewText)}</span>
       </Button>
     </Dropdown>;
@@ -290,7 +312,6 @@ const Settings: React.FC = () => {
   const handleMenuClick = (e: any) => {
     const key = e.key as string;
     const map: Record<string, React.RefObject<HTMLDivElement | null>> = {
-      fade: fadeRef,
       'color-options': colorOptionsRef,
       controls: controlsRef,
       demo: demoRef,
@@ -324,8 +345,8 @@ const Settings: React.FC = () => {
     try {
       const result = await window.electronAPI.selectCartridgeImage();
       if (result?.status === 'success') {
-        setCartridgeImage(result.filename, result.dataUrl);
-        setCartridgeAssets(previous => [...previous.filter(asset => asset.name !== result.filename), { name: result.filename, source: result.dataUrl }]);
+        setCartridgeImage(result.id ?? result.filename, result.dataUrl);
+        setCartridgeAssets(previous => [...previous.filter(asset => asset.name !== result.filename), { id: result.id ?? result.filename, name: result.filename, source: result.dataUrl }]);
       }
     } catch {
       message.error(t('settings.cartridgeImageError'));
@@ -338,7 +359,7 @@ const Settings: React.FC = () => {
     { key: '__default', label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><PictureOutlined />{t('settings.useDefaultImage')}</span> },
     { type: 'divider' as const },
     ...cartridgeAssets.map(asset => ({
-      key: asset.name,
+      key: asset.id,
       label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><img src={asset.source} alt="" style={{ width: 48, height: 26, objectFit: 'cover', borderRadius: 3 }} />{asset.name}</span>,
     })),
     { type: 'divider' as const },
@@ -354,8 +375,8 @@ const Settings: React.FC = () => {
       void pickCartridgeImage();
       return;
     }
-    const selected = cartridgeAssets.find(asset => asset.name === key);
-    if (selected) setCartridgeImage(selected.name, selected.source);
+    const selected = cartridgeAssets.find(asset => asset.id === key);
+    if (selected) setCartridgeImage(selected.id, selected.source);
   };
 
   const cartridgePreviewContent = (
@@ -409,9 +430,9 @@ const Settings: React.FC = () => {
     <Layout hasSider >
       <Sider style={{ ...siderStyle, backgroundColor: token.colorBgLayout }}>
         <Content style={{ borderRadius: token.borderRadius, overflowY: 'auto', maxHeight: 'calc(100vh - 96px)', boxShadow: token.boxShadow }}>
-          <Tooltip title="Filter settings by section name or description.">
+          <Tooltip title={t("settings.interface.filterSettingsBySectionNameOrDescription")}>
           <Input.Search
-            placeholder="Filter content"
+            placeholder={t("settings.interface.filterContent")}
             allowClear
             value={contentFilter}
             onChange={(e) => setContentFilter(e.target.value)}
@@ -431,7 +452,7 @@ const Settings: React.FC = () => {
 
       <Content ref={contentScrollRef} style={{ ...contentStyle, scrollbarColor: token.colorBgMask + ' transparent', }}>
         <Content style={{ position: 'sticky' }}>
-          {matchesContent(t('settings.projectOptions'), `${t('settings.projectTitle')} ${t('settings.author')} ${t('settings.cartridgeCover')}`) && (
+          {matchesContent(t('settings.projectOptions'), `${t('settings.projectTitle')} ${t('settings.author')} ${t('settings.cartridgeCover')} ${t('settings.webCartridgeIntro')}`) && (
             <Content ref={projectOptionsRef} style={{ padding: 16, borderRadius: token.borderRadius, background: token.colorBgElevated, boxShadow: token.boxShadow, marginBottom: 16 }}>
               <Title level={4}>{t('settings.projectOptions')}</Title>
               <Paragraph>{t('settings.projectOptionsDescription')}</Paragraph>
@@ -454,7 +475,9 @@ const Settings: React.FC = () => {
                 </Col>
                 <Col xs={24} md={12}>
                   <Space direction="vertical" size={8}>
-                    <Typography.Text>{t('settings.cartridgeCover')}</Typography.Text>
+                    <Flex align="center" gap={12} wrap>
+                      <Typography.Text>{t('settings.cartridgeCover')}</Typography.Text>
+                    </Flex>
                     <div style={{ position: 'relative', width: 'min(100%, 236px)', aspectRatio: '236 / 138', lineHeight: 0 }}>
                       {cartridgeAssets.length > 0
                         ? <Dropdown trigger={['click']} menu={{ items: cartridgeMenuItems, onClick: handleCartridgeMenuClick }}>{cartridgePickerButton}</Dropdown>
@@ -462,6 +485,11 @@ const Settings: React.FC = () => {
                       <img src={cartridgeShell} alt="" draggable={false} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
                     </div>
                     <Typography.Text type="secondary" style={{ maxWidth: 300 }}>{t('settings.cartridgeCoverHint')}</Typography.Text>
+                    <Flex align="center" gap={6}>
+                      <Switch size="small" aria-label={t('settings.webCartridgeIntro')} checked={project?.webCartridgeIntro !== false}
+                        onChange={webCartridgeIntro => setProject(previous => previous ? { ...previous, webCartridgeIntro, _saved: false } : previous)} />
+                      <Typography.Text>{t('settings.webCartridgeIntro')}</Typography.Text>
+                    </Flex>
                   </Space>
                 </Col>
               </Row>
@@ -492,38 +520,62 @@ const Settings: React.FC = () => {
               />
             </Content>
           )}
-          {matchesContent('Fade Options', 'Escolha a direção do fade entre branco→preto ou preto→branco.') && (
-            <Content ref={fadeRef} style={{ padding: 16, borderRadius: token.borderRadius, background: token.colorBgElevated, boxShadow: token.boxShadow, marginBottom: 16 }}>
-              <Title level={4}>Fade Options</Title>
-              <Paragraph>Chose the direction to fade between white and black.</Paragraph>
-              <Space direction="vertical">
-                <Tooltip title="Choose the color used by the fade transition."><Select
-                  value={(settings && settings.fadeDirection) ?? 0}
-                  onChange={(value) => markUnsaved({ fadeDirection: value })}
-                  style={{ width: 240 }}
-                >
-                  <Select.Option value={0}>Fade to white</Select.Option>
-                  <Select.Option value={1}>Fade to black</Select.Option>
-                </Select></Tooltip>
-              </Space>
-            </Content>
-          )}
-          {matchesContent('Color Options', 'Select one of the available palettes for each color slot.') && <Content ref={colorOptionsRef} style={{ padding: 16, borderRadius: token.borderRadius, background: token.colorBgElevated, boxShadow: token.boxShadow, marginBottom: 16 }}>
-            <Title level={4}>Color Options</Title>
-            <Paragraph>Choose an available palette for each of the 16 color slots.</Paragraph>
-            <Row gutter={[8, 8]}>
+          {matchesContent([t('settings.interface.colorOptions'), t('settings.interface.paletteOptions'), t('settings.interface.fadeOptions'), t('backgroundColor.options')].join(' '), [t('settings.interface.chooseAnAvailablePaletteForEachOf'), t('settings.interface.chooseTheColorUsedByTheFade'), t('backgroundColor.help')].join(' ')) && <Content ref={colorOptionsRef} style={{ padding: 16, borderRadius: token.borderRadius, background: token.colorBgElevated, boxShadow: token.boxShadow, marginBottom: 16 }}>
+            <Title level={4}>{t("settings.interface.colorOptions")}</Title>
+            <Row gutter={[32, 24]}>
+            <Col xs={24} lg={8}>
+              <Title level={5} style={{ marginTop: 0 }}>{t("settings.interface.fadeOptions")}</Title>
+              <Paragraph>{t("settings.interface.chooseTheColorUsedByTheFade")}</Paragraph>
+              <Tooltip title={(settings?.fadeDirection ?? 0) === 1 ? t("settings.interface.fadeToBlack") : t("settings.interface.fadeToWhite")}><Select
+                aria-label={t("settings.interface.fadeColor")} className="palette-slot-select" suffixIcon={null}
+                value={settings?.fadeDirection ?? 0}
+                onChange={value => markUnsaved({ fadeDirection: value })}
+                style={{ width: 48, height: 48 }} popupMatchSelectWidth={240}
+                labelRender={() => <span aria-hidden="true" style={{ display: 'block', width: 26, height: 26, background: (settings?.fadeDirection ?? 0) === 1 ? '#000000' : '#ffffff' }} />}
+                options={([{ value: 0, name: 'Fade to white', color: '#ffffff' }, { value: 1, name: 'Fade to black', color: '#000000' }]).map(({ value, name, color }) => ({
+                  value,
+                  label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <span aria-hidden="true" style={{ display: 'block', flexShrink: 0, width: 18, height: 18, borderRadius: 3, border: '1px solid #888', background: color }} />
+                    <span>{name}</span>
+                  </span>,
+                }))}
+              /></Tooltip>
+            </Col>
+            <Col xs={24} lg={8}>
+            <Title level={5} style={{ marginTop: 0 }}>{t('backgroundColor.options')}</Title>
+            <Paragraph>{t('backgroundColor.help')}</Paragraph>
+            <BackgroundColorInput square mode={settings?.backgroundColorMode ?? 'white'} color={settings?.backgroundColor ?? '#000000'}
+              onChange={({ mode, color }) => markUnsaved({ backgroundColorMode: mode, backgroundColor: color })} />
+            </Col>
+            <Col xs={24} lg={8}>
+            <Title level={5} style={{ marginTop: 0 }}>{t("settings.interface.paletteOptions")}</Title>
+            <Paragraph>{t("settings.interface.chooseAnAvailablePaletteForEachOf")}</Paragraph>
+            <div data-testid="settings-palette-alignment" style={{ display: 'flex', justifyContent: 'flex-start' }}>
+            <div data-testid="settings-palette-slots" dir="ltr" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 48px)', gap: 8 }}>
               {Array.from({ length: 16 }, (_, index) => {
                 const paletteIds = Array.isArray((settings as any)?.colorPaletteIds) ? (settings as any).colorPaletteIds : Array(16).fill(undefined);
                 const availablePalettes = palettes?.palettes?.length ? palettes.palettes : loadPaletteLibrary();
                 const missingPalette = Boolean(paletteIds[index] && !availablePalettes.some(palette => palette.id === paletteIds[index]));
-                return <Col key={index} span={6}><Space direction="vertical" size={2} style={{ width: '100%' }}><Typography.Text type="secondary">Slot {index}</Typography.Text><WarningField warning={missingPalette} message={t('settings.missingPalette', { id: paletteIds[index] })}><Tooltip title="Assign a project palette to this hardware palette slot."><Select status={missingPalette ? 'warning' : undefined} allowClear placeholder="Select palette" value={paletteIds[index]} onChange={value => { const next = [...paletteIds]; next[index] = value; markUnsaved({ colorPaletteIds: next }); }} style={{ width: '100%' }} popupMatchSelectWidth={320} options={availablePalettes.map((palette: any) => ({ value: palette.id, label: <Space size={4}><span style={{ display: 'inline-flex', gap: 1 }}>{palette.colors.slice(0, 8).map((color: string, position: number) => <span key={position} style={{ width: 7, height: 14, background: color, border: '1px solid rgba(127,127,127,.35)' }} />)}</span>{palette.name}</Space> }))} /></Tooltip></WarningField></Space></Col>;
+                const selected = availablePalettes.find(palette => palette.id === paletteIds[index]);
+                const label = `${t('events.defaultPalettes.slot')} ${index}`;
+                return <WarningField key={index} warning={missingPalette} message={t('settings.missingPalette', { id: paletteIds[index] })}><Tooltip title={`${label}: ${selected?.name ?? t('events.defaultPalettes.empty')}`}>
+                  <Select status={missingPalette ? 'warning' : undefined} className="palette-slot-select" aria-label={label} value={paletteIds[index] ?? '__empty__'} suffixIcon={null}
+                    labelRender={() => selected ? <PaletteSwatch colors={selected.colors} /> : <EmptyPaletteSlot index={index} />}
+                    onChange={value => { const next = [...paletteIds]; next[index] = value === '__empty__' ? null : value; markUnsaved({ colorPaletteIds: next }); }}
+                    style={{ width: 48, height: 48 }} popupMatchSelectWidth={240}
+                    options={[{ value: '__empty__', label: t('events.defaultPalettes.empty'), title: '' }, ...availablePalettes.map(palette => ({ value: palette.id, label: <PaletteSwatch colors={palette.colors} />, title: palette.name }))]}
+                    optionRender={option => <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>{option.label}{option.data.title}</span>} />
+                </Tooltip></WarningField>;
               })}
+            </div>
+            </div>
+            </Col>
             </Row>
           </Content>}
-          {matchesContent('Controls', 'Preencha o formulário abaixo com os valores desejados para cada mapeamento.') && (
+          {matchesContent(t('controls.title'), t('settings.interface.controlsHelp')) && (
             <Content ref={controlsRef} style={{ padding: 16, borderRadius: token.borderRadius, background: token.colorBgElevated, boxShadow: token.boxShadow, marginBottom: 16 }}>
-              <Title level={4}>Controls</Title>
-              <Paragraph>Setting of the values buttons to map controller of game.</Paragraph>
+              <Title level={4}>{t("controls.title")}</Title>
+              <Paragraph>{t("settings.interface.settingOfTheValuesButtonsToMap")}</Paragraph>
               <Flex gap={32} align="start" wrap>
                 <div style={{ flex: '0 1 360px', minWidth: 280, maxWidth: '100%' }}>
                   <InputMapEditor settings={settings} setSettings={setSettings} />
@@ -534,82 +586,89 @@ const Settings: React.FC = () => {
               </Flex>
             </Content>
           )}
-          {matchesContent('UI Elements Fonts UI', 'Select the cursor and dialogue frame images from the ui folder. Customize the mapped fonts used by the project.') && (
+          {matchesContent(t('settings.interface.uiElements') + ' ' + t('settings.interface.fonts'), t('settings.interface.uiHelp')) && (
             <Content ref={uiElementsRef} style={{ padding: 16, borderRadius: token.borderRadius, background: token.colorBgElevated, boxShadow: token.boxShadow, marginBottom: 16 }}>
-              <Title level={4}>UI Elements</Title>
+              <Title level={4}>{t("settings.interface.uiElements")}</Title>
               <Title level={5}>UI</Title>
-              <Paragraph>Select the images used by dialogue boxes and choice cursors.</Paragraph>
+              <Paragraph>{t("settings.interface.selectTheImagesUsedByDialogueBoxes")}</Paragraph>
               <Flex align="flex-start" gap={16} wrap="wrap">
-                <Space direction="vertical">
-                  <Typography.Text>Cursor Image</Typography.Text>
-                  {renderUiImagePicker(settings?.uiCursorImage, value => markUnsaved({ uiCursorImage: value }), 'cursor image')}
+                <Space direction="vertical" style={{ width: 240, maxWidth: '100%' }}>
+                  <Typography.Text>{t("settings.interface.cursorImage")}</Typography.Text>
+                  {renderUiImagePicker(settings?.uiCursorImage, value => markUnsaved({ uiCursorImage: value }), t('settings.interface.cursorImage'), cursorImage)}
+                  <Typography.Text type="secondary">{t('settings.uiCursorSize')}</Typography.Text>
                 </Space>
-                <Space direction="vertical">
-                  <Typography.Text>Frame Image</Typography.Text>
-                  {renderUiImagePicker(settings?.uiFrameImage, value => markUnsaved({ uiFrameImage: value }), 'dialogue frame image')}
+                <Space direction="vertical" style={{ width: 300, maxWidth: '100%' }}>
+                  <Typography.Text>{t("settings.interface.frameImage")}</Typography.Text>
+                  {renderUiImagePicker(settings?.uiFrameImage, value => markUnsaved({ uiFrameImage: value }), t('settings.interface.frameImage'), frameImage)}
+                  <Typography.Text type="secondary">{t('settings.uiFrameSize')}</Typography.Text>
                 </Space>
-                {uiImages.length === 0 && <Alert type="info" showIcon message="Nenhuma imagem foi encontrada em assets/ui. O build usará cursor.png e frame.png padrão." />}
+                <Space direction="vertical" style={{ width: 240, maxWidth: '100%' }}>
+                  <Typography.Text>{t('settings.dialoguePauseImage')}</Typography.Text>
+                  {renderUiImagePicker(settings?.uiDialoguePauseImage, value => markUnsaved({ uiDialoguePauseImage: value }), t('settings.dialoguePauseImage'), DEFAULT_DIALOGUE_PAUSE_ICON, pauseImageOptions)}
+                  <Typography.Text type="secondary">{t('settings.dialoguePauseImageSize')}</Typography.Text>
+                </Space>
               </Flex>
               <Divider />
-              <Title level={5}>Fonts</Title>
-              <Paragraph>Select mapped font images from the project assets/fonts folder. The common Butano fonts are used when no image is selected.</Paragraph>
+              <Title level={5}>{t("settings.interface.fonts")}</Title>
+              <Paragraph>{t('settings.fontSourcesHelp')}</Paragraph>
               <Flex align="flex-start" gap={16} wrap="wrap">
-                <Space direction="vertical" align="center"><Typography.Text>Font S</Typography.Text>{renderFontPicker(settings?.font8x8Image, value => markUnsaved({ font8x8Image: value }), 'Font S', 'fixed8x8', '8x8')}</Space>
-                <Space direction="vertical" align="center"><Typography.Text>Font M</Typography.Text>{renderFontPicker(settings?.font8x16Image, value => markUnsaved({ font8x16Image: value }), 'Font M', 'fixed8x16', '8x16')}</Space>
-                <Space direction="vertical" align="center"><Typography.Text>Font S Variables</Typography.Text>{renderFontPicker(settings?.font8x8VariablesImage, value => markUnsaved({ font8x8VariablesImage: value }), 'Font S Variables', 'variable8x8', '8x8v')}</Space>
-                <Space direction="vertical" align="center"><Typography.Text>Font M Variables</Typography.Text>{renderFontPicker(settings?.font8x16VariablesImage, value => markUnsaved({ font8x16VariablesImage: value }), 'Font M Variables', 'variable8x16', '8x16v')}</Space>
-                <Space direction="vertical" align="center"><Typography.Text>Font L Variables</Typography.Text>{renderFontPicker(settings?.font16x16VariablesImage, value => markUnsaved({ font16x16VariablesImage: value }), 'Font L Variables', 'variable16x16', '16x16v')}</Space>
-                {fontImages.length === 0 && <Alert type="info" showIcon message="Nenhuma imagem foi encontrada em assets/fonts. Os fonts common serão usados por padrão." />}
+                <Space direction="vertical" align="center"><Typography.Text>{t("settings.interface.fontS")}</Typography.Text>{renderFontPicker(settings?.font8x8Image, value => markUnsaved({ font8x8Image: value }), t('settings.interface.fontS'), 'fixed8x8', '8x8')}</Space>
+                <Space direction="vertical" align="center"><Typography.Text>{t("settings.interface.fontM")}</Typography.Text>{renderFontPicker(settings?.font8x16Image, value => markUnsaved({ font8x16Image: value }), t('settings.interface.fontM'), 'fixed8x16', '8x16')}</Space>
+                <Space direction="vertical" align="center"><Typography.Text>{t("settings.interface.fontSVariables")}</Typography.Text>{renderFontPicker(settings?.font8x8VariablesImage, value => markUnsaved({ font8x8VariablesImage: value }), t('settings.interface.fontSVariables'), 'variable8x8', '8x8v')}</Space>
+                <Space direction="vertical" align="center"><Typography.Text>{t("settings.interface.fontMVariables")}</Typography.Text>{renderFontPicker(settings?.font8x16VariablesImage, value => markUnsaved({ font8x16VariablesImage: value }), t('settings.interface.fontMVariables'), 'variable8x16', '8x16v')}</Space>
+                <Space direction="vertical" align="center"><Typography.Text>{t("settings.interface.fontLVariables")}</Typography.Text>{renderFontPicker(settings?.font16x16VariablesImage, value => markUnsaved({ font16x16VariablesImage: value }), t('settings.interface.fontLVariables'), 'variable16x16', '16x16v')}</Space>
               </Flex>
             </Content>
           )}
-          {matchesContent(t('settings.demoConfiguration'), 'Demo Filters Keyboard Control Joystick Control') && (
+          {matchesContent(t('settings.demoConfiguration'), t('settings.interface.demoSearch')) && (
             <Content ref={demoRef} style={{ padding: 16, borderRadius: token.borderRadius, background: token.colorBgElevated, boxShadow: token.boxShadow, marginBottom: 16 }}>
               <Title level={4}>{t('settings.demoConfiguration')}</Title>
-              <Paragraph>Configure display and audio defaults for the EmulatorJS demo.</Paragraph>
+              <Paragraph>{t("settings.interface.configureDisplayAndAudioDefaultsForThe")}</Paragraph>
               <Space direction="vertical" style={{ width: '100%' }}>
                 <Flex align="center" gap={12} wrap="wrap">
-                  <Typography.Text>Select filter:</Typography.Text>
-                  <Tooltip title="Choose the display filter used by the demo emulator.">
+                  <Typography.Text>{t("settings.interface.selectFilter")}</Typography.Text>
+                  <Tooltip title={t("settings.interface.chooseTheDisplayFilterUsedByThe")}>
                     <Select
                       style={{ width: 300 }}
                       popupMatchSelectWidth={420}
                       value={(settings && settings.demoFilter) || demoFilterOptions[0].value}
                       onChange={(v) => markUnsaved({ demoFilter: v })}
-                      options={demoFilterOptions.map(option => ({ value: option.value, label: option.label }))}
+                      options={demoFilterOptions.map(option => ({ value: option.value, label: t(option.labelKey) }))}
                       optionRender={option => {
                         const value = String(option.value ?? '');
                         const filter = demoFilterOptions.find(item => item.value === value);
                         return <span style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44 }}>
                           {renderDemoFilterPreview(value)}
                           <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-                            <Typography.Text>{value || 'Disabled'}</Typography.Text>
-                            <Typography.Text type="secondary" style={{ fontSize: 11, lineHeight: 1.2 }}>{filter?.label}</Typography.Text>
+                            <Typography.Text>{value || t('flow.disabled')}</Typography.Text>
+                            <Typography.Text type="secondary" style={{ fontSize: 11, lineHeight: 1.2 }}>{filter ? t(filter.labelKey) : ''}</Typography.Text>
                           </span>
                         </span>;
                       }}
                     />
                   </Tooltip>
-                  <Typography.Text>Show FPS:</Typography.Text>
-                  <Tooltip title="Show the current frame rate in the emulator."><Switch checked={(settings && settings.demoShowFPS) || false} onChange={(v) => markUnsaved({ demoShowFPS: v })} /></Tooltip>
+                  <Typography.Text>{t("settings.interface.showFps")}</Typography.Text>
+                  <Tooltip title={t("settings.interface.showTheCurrentFrameRateInThe")}><Switch checked={(settings && settings.demoShowFPS) || false} onChange={(v) => markUnsaved({ demoShowFPS: v })} /></Tooltip>
                   <Typography.Text>{t('settings.demoMonitorCPU')}:</Typography.Text>
                   <Tooltip title={t('settings.demoMonitorCPUHint')}><Switch checked={settings?.demoShowCPU === true} onChange={value => markUnsaved({ demoShowCPU: value })} /></Tooltip>
-                  <Typography.Text>Show Menu:</Typography.Text>
-                  <Tooltip title="Show EmulatorJS controls in the demo."><Switch checked={(settings && settings.demoShowMenu) || false} onChange={(v) => markUnsaved({ demoShowMenu: v })} /></Tooltip>
+                  <Typography.Text>{t("settings.interface.showMenu")}</Typography.Text>
+                  <Tooltip title={t("settings.interface.showEmulatorControlsInThePreview")}><Switch checked={(settings && settings.demoShowMenu) || false} onChange={(v) => markUnsaved({ demoShowMenu: v })} /></Tooltip>
                   {/* <Content style={{ paddingLeft: 10 }}>Show Right Click to License: </Content>
                     <Switch checked={(settings && settings.demoShowLicense) || false} onChange={(v) => markUnsaved({ demoShowLicense: v })} /> */}
                 </Flex>
                 <Divider style={{ margin: '8px 0' }} />
                 <div style={{ display: 'inline-grid', gridTemplateColumns: 'minmax(0, max-content)', gap: 8, maxWidth: '100%' }}>
                   <Flex align="center" gap={12} style={{ width: 'max-content', maxWidth: '100%' }}>
-                    <Typography.Text style={{ whiteSpace: 'nowrap' }}>Default volume:</Typography.Text>
+                    <Typography.Text style={{ whiteSpace: 'nowrap' }}>{t("settings.interface.defaultVolume")}</Typography.Text>
                     <Typography.Text type="secondary" style={{ display: 'inline-grid', flexShrink: 0, textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
                       <span aria-hidden="true" style={{ gridArea: '1 / 1', visibility: 'hidden' }}>100%</span>
                       <span style={{ gridArea: '1 / 1' }}>{Math.round((typeof settings?.demoAudioVolume === 'number' ? settings.demoAudioVolume : 1) * 100)}%</span>
                     </Typography.Text>
                   </Flex>
-                  <Tooltip title="Set the initial emulator volume. Drag the handle or use the arrow keys for precise changes.">
-                    <Slider
+                  <Tooltip title={t("settings.interface.setTheInitialEmulatorVolumeDragThe")}>
+                    <div style={{ width: '100%', contain: 'inline-size' }}>
+                    <PointerSlider
+                      ariaLabelForHandle={t('settings.interface.defaultVolume')}
                       min={0}
                       max={1}
                       step={0.01}
@@ -618,6 +677,7 @@ const Settings: React.FC = () => {
                       tooltip={{ formatter: (value) => `${Math.round((value ?? 1) * 100)}%` }}
                       style={{ width: '100%', margin: 0, contain: 'inline-size' }}
                     />
+                    </div>
                   </Tooltip>
                   <Flex align="center" gap={12}>
                     <Typography.Text>{t('settings.demoStartMuted')}</Typography.Text>

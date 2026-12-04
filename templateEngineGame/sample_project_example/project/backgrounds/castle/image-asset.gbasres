@@ -1,0 +1,19 @@
+{
+  "id": "86dc05f1-3553-4ec1-8b55-dcb7810f32cd",
+  "_resourceType": "image-asset",
+  "folder": "backgrounds",
+  "filename": "castle.png",
+  "sourceFilename": "castle.png",
+  "aliases": [
+    "castle.png",
+    "castle"
+  ],
+  "fingerprint": "20bcbbe95cf8d43fa72ab0a15a559a83c1da3a29117e2a95330aafacbea69457",
+  "sourceSize": 10409,
+  "sourceModifiedAt": 1789602716573.1074,
+  "sourceFileId": "1090506678:20266198323966603",
+  "paletteTreatment": {
+    "equalize": true,
+    "limit": 0
+  }
+}

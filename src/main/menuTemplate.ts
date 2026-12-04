@@ -4,6 +4,7 @@ import { changeTheme, createAboutWindow, createLauncherWindow, packageJson, wind
 import { refreshWindowTitle, requestSaveChanges } from './services/saveSettingsService';
 import { createMainTranslator } from './mainI18n';
 import { checkForUpdates } from './services/updateService';
+import { APP_LANGUAGES } from '../shared/i18n/languages';
 
 let isShowCollisionsChecked = true;
 let isShowNavigatorChecked = true;
@@ -69,15 +70,15 @@ function menuTemplate(): MenuItemConstructorOptions[] {
         {
             label: t('edit'),
             submenu: [
-                { label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: () => windows.main?.webContents.send('history-undo') },
-                { label: 'Redo', accelerator: 'CmdOrCtrl+Shift+Z', click: () => windows.main?.webContents.send('history-redo') },
+                { label: t('edit.undo'), accelerator: 'CmdOrCtrl+Z', click: () => windows.main?.webContents.send('history-undo') },
+                { label: t('edit.redo'), accelerator: 'CmdOrCtrl+Shift+Z', click: () => windows.main?.webContents.send('history-redo') },
                 { type: 'separator' },
-                { label: 'Cut', accelerator: 'CmdOrCtrl+X', click: () => windows.main?.webContents.send('scene-cut') },
-                { label: 'Copy', accelerator: 'CmdOrCtrl+C', click: () => windows.main?.webContents.send('scene-copy') },
-                { label: 'Paste', accelerator: 'CmdOrCtrl+V', click: () => windows.main?.webContents.send('scene-paste') },
-                { label: 'Duplicate', accelerator: 'CmdOrCtrl+D', click: () => windows.main?.webContents.send('scene-duplicate') },
-                { label: 'Delete', accelerator: 'Delete', click: () => windows.main?.webContents.send('editor-delete') },
-                { label: 'Select All', accelerator: 'CmdOrCtrl+A', click: () => windows.main?.webContents.send('scene-select-all') },
+                { label: t('edit.cut'), accelerator: 'CmdOrCtrl+X', click: () => windows.main?.webContents.send('scene-cut') },
+                { label: t('edit.copy'), accelerator: 'CmdOrCtrl+C', click: () => windows.main?.webContents.send('scene-copy') },
+                { label: t('edit.paste'), accelerator: 'CmdOrCtrl+V', click: () => windows.main?.webContents.send('scene-paste') },
+                { label: t('edit.duplicate'), accelerator: 'CmdOrCtrl+D', click: () => windows.main?.webContents.send('scene-duplicate') },
+                { label: t('edit.delete'), accelerator: 'Delete', click: () => windows.main?.webContents.send('editor-delete') },
+                { label: t('edit.selectAll'), accelerator: 'CmdOrCtrl+A', click: () => windows.main?.webContents.send('scene-select-all') },
                 { type: 'separator' },
                 // {
                 //     label: 'Spelling and Grammar', submenu: [
@@ -122,15 +123,16 @@ function menuTemplate(): MenuItemConstructorOptions[] {
         //     ]
         // },
         {
-            label: 'Game',
+            label: t('game.title'),
             submenu: [
-                { label: 'Play Preview Game', accelerator: 'CmdOrCtrl+P', click: () => windows.main?.webContents.send('game-play-preview') },
-                { label: 'Build Game', accelerator: 'CmdOrCtrl+B', click: () => windows.main?.webContents.send('game-build') },
+                { label: t('game.playPreview'), accelerator: 'CmdOrCtrl+P', click: () => windows.main?.webContents.send('game-play-preview') },
+                { label: t('game.build'), accelerator: 'CmdOrCtrl+B', click: () => windows.main?.webContents.send('game-build') },
                 {
-                    label: 'Export As',
+                    label: t('game.exportAs'),
                     submenu: [
-                        { label: 'Export Butano Project', accelerator: 'CmdOrCtrl+Shift+B', click: () => windows.main?.webContents.send('game-export-butano') },
-                        { label: 'Export Executable', accelerator: 'CmdOrCtrl+Shift+E', click: () => windows.main?.webContents.send('game-export-executable') },
+                        { label: t('game.exportButano'), accelerator: 'CmdOrCtrl+Shift+B', click: () => windows.main?.webContents.send('game-export-butano') },
+                        { label: t('game.exportExecutable'), accelerator: 'CmdOrCtrl+Shift+E', click: () => windows.main?.webContents.send('game-export-executable') },
+                        { label: t('game.exportWeb'), accelerator: 'CmdOrCtrl+Shift+W', click: () => windows.main?.webContents.send('game-export-web') },
                     ],
                 },
             ],
@@ -155,8 +157,8 @@ function menuTemplate(): MenuItemConstructorOptions[] {
                         { label: t('dark'), type: 'checkbox', checked: currentTheme === 'dark', click: (menuItem: MenuItem) => { updateTheme(menuItem, 'dark'); } },
                         { label: 'GameCubix', type: 'checkbox',  checked: currentTheme === 'gamecube', click: (menuItem: MenuItem) => { updateTheme(menuItem, 'gamecube'); } },
                         { label: 'S-Nintenbu', type: 'checkbox', checked: currentTheme === 'nintendo', click: (menuItem: MenuItem) => { updateTheme(menuItem, 'nintendo'); } },
-                        { label: 'Blue', type: 'checkbox', checked: currentTheme === 'blue', click: (menuItem: MenuItem) => { updateTheme(menuItem, 'blue'); } },
-                        { label: 'Silver', type: 'checkbox', checked: currentTheme === 'silver', click: (menuItem: MenuItem) => { updateTheme(menuItem, 'silver'); } },
+                        { label: t('theme.blue'), type: 'checkbox', checked: currentTheme === 'blue', click: (menuItem: MenuItem) => { updateTheme(menuItem, 'blue'); } },
+                        { label: t('theme.silver'), type: 'checkbox', checked: currentTheme === 'silver', click: (menuItem: MenuItem) => { updateTheme(menuItem, 'silver'); } },
                         { type: 'separator' },
                         { label: t('glass'), type: 'checkbox', checked: currentTheme === 'glass', click: (menuItem: MenuItem) => { updateTheme(menuItem, 'glass'); } },
                         { label: t('bootstrap'), type: 'checkbox', checked: currentTheme === 'bootstrap', click: (menuItem: MenuItem) => { updateTheme(menuItem, 'bootstrap'); } },
@@ -167,10 +169,12 @@ function menuTemplate(): MenuItemConstructorOptions[] {
                     label: t('language'), submenu: [
                         { label: t('systemDefault'), type: 'checkbox', checked: currentLanguage === 'systemDefault', click: (menuItem: MenuItem) => updateLanguage(menuItem, 'systemDefault') },
                         { type: 'separator' },
-                        { label: 'English (United States)', type: 'checkbox', checked: currentLanguage === 'en_US', click: (menuItem: MenuItem) => { updateLanguage(menuItem, 'en_US'); } },
-                        { label: 'Español (España)', type: 'checkbox', checked: currentLanguage === 'es_ES', click: (menuItem: MenuItem) => { updateLanguage(menuItem, 'es_ES'); } },
-                        { label: 'Français (France)', type: 'checkbox', checked: currentLanguage === 'fr_FR', click: (menuItem: MenuItem) => { updateLanguage(menuItem, 'fr_FR'); } },
-                        { label: 'Português (Brasil)', type: 'checkbox', checked: currentLanguage === 'pt_BR', click: (menuItem: MenuItem) => { updateLanguage(menuItem, 'pt_BR'); } },
+                        ...Object.entries(APP_LANGUAGES).map(([language, metadata]) => ({
+                            label: metadata.label,
+                            type: 'checkbox' as const,
+                            checked: currentLanguage === language,
+                            click: (menuItem: MenuItem) => updateLanguage(menuItem, language),
+                        })),
                     ]
                 },
                 // { type: 'separator' },
@@ -238,7 +242,7 @@ function menuTemplate(): MenuItemConstructorOptions[] {
                     }
                 },
                 {
-                    label: 'Check for Updates...',
+                    label: t('help.checkUpdates'),
                     click: () => {
                         void checkForUpdates({
                             currentVersion: packageJson.version,

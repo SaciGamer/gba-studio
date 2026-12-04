@@ -81,6 +81,29 @@ try {
   const after=await nestedMenu.boundingBox();assert.ok(Math.abs(before.x-after.x)<1,'Nested gear must stay fixed when title length changes');
   await nestedMenu.click();await expect(page.getByRole('menu')).toBeVisible();
 
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.resetEvents());
+  await page.addStyleTag({content: '.gba-event-list .gba-event-title{font: italic 600 15px/22px monospace;letter-spacing:1px}'});
+  const typography = element => {
+    const style = getComputedStyle(element);
+    return [style.fontFamily, style.fontSize, style.fontWeight, style.fontStyle, style.lineHeight, style.letterSpacing];
+  };
+  for (const id of ['first', 'nested']) {
+    const sourceTitle = page.locator('[data-reference-event="' + id + '"] .gba-event-title');
+    await sourceTitle.hover();
+    const handle = panel(id).getByRole('button', {name:'Reorder ' + id, exact:true});
+    const box = await handle.boundingBox();
+    const expected = await sourceTitle.evaluate(typography);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 20, box.y + box.height / 2, {steps:5});
+    const overlayTitle = page.locator('[data-event-drag-preview] .gba-event-title');
+    await expect(overlayTitle).toHaveText(id);
+    assert.deepEqual(await overlayTitle.evaluate(typography), expected);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect(overlayTitle).toHaveCount(0);
+  }
   assert.deepEqual(errors,[]);
   console.log('Event title layout passed: ellipsis, delayed full-title tooltip and usable fixed menu in wide/narrow inspectors.');
 } finally {await electronApp?.close();await new Promise(resolve=>server.close(resolve));fs.rmSync(temporary,{recursive:true,force:true});}

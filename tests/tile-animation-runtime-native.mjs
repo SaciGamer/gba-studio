@@ -44,7 +44,9 @@ struct Background { regular_bg_tiles_ptr item; regular_bg_tiles_ptr tiles()const
 struct TileAnimation {int layer_id;int target_tile_index;const int* frame_tile_indices;int frames_count;int duration_frames;bool loop;int initial_frame;};
 struct SceneLayer {int layerId;const char*backgroundId;};
 struct Scenes {const TileAnimation* tile_animations;int tile_animations_count;const SceneLayer*backgrounds_layers=nullptr;int backgrounds_layers_size=0;};
+struct Stream { int target=-1,frame=-1,writes=0;void animate(int t,int f){target=t;frame=f;++writes;} };
 struct GraphicsManager {
+ Stream* tile_streams[4]{};
  const Scenes* currentScene=nullptr;const Scenes* tile_animation_scene=nullptr;
  std::vector<std::optional<bn::Background>> current_bgs;
  std::array<std::optional<bn::Background>,4> current_affine_bgs;
@@ -77,6 +79,11 @@ int main(){
  manager.update_tile_animations();assert(storage->destination[2]==22&&storage->destination[3]==33);
  manager.update_tile_animations();assert(storage->destination[2]==44&&storage->destination[3]==55);
  storage->available=false;writes=storage->writes;manager.update_tile_animations();assert(storage->writes==writes);
+ Stream stream;manager.tile_streams[0]=&stream;manager.current_affine_bgs[0].reset();manager.current_bgs[0]=bn::Background{{storage}};
+ const int virtualFrames[]={6000,6001};const TileAnimation virtualAnimation{0,5000,virtualFrames,2,2,true,0};const Scenes streamed{&virtualAnimation,1};manager.currentScene=&streamed;
+ manager.update_tile_animations();assert(stream.target==5000&&stream.frame==6000&&storage->writes==writes);
+ manager.update_tile_animations();assert(stream.frame==6001);
+ manager.tile_streams[0]=nullptr;
  manager.currentScene=nullptr;manager.update_tile_animations();assert(storage->writes==writes);
  std::cout<<"Production tile animation passed: initial frame, duration, loop, one-shot, scene reset, 4bpp/8bpp source stride and unavailable data.\\n";
 }

@@ -797,11 +797,6 @@
   dependencies:
     playwright "1.63.0"
 
-"@pleaseai/rtk-win32-x64@^0.27.2":
-  version "0.27.2"
-  resolved "https://registry.yarnpkg.com/@pleaseai/rtk-win32-x64/-/rtk-win32-x64-0.27.2.tgz#25c3166ff10750ff263c6c3c27e0ab889614fa1b"
-  integrity sha512-xQLNUG16SGm1m5IKuGBuCBLB3tmNyX/lAKewnOKvOO+ghJx7cPU8VWhLrE3ULhxWGqscUGu2j1aKVmboqtuSTQ==
-
 "@rc-component/async-validator@^5.0.3":
   version "5.1.2"
   resolved "https://registry.yarnpkg.com/@rc-component/async-validator/-/async-validator-5.1.2.tgz#59458079b6957d62baa488ee9e053d6e915843f5"
@@ -4561,6 +4556,11 @@ lru-cache@^6.0.0:
   integrity sha512-Jo6dJ04CmSjuznwJSS3pUeWmd/H0ffTlkXXgwZi+eq1UCmqQwCh+eLsYOYCwY991i2Fah4h1BEMCx4qThGbsiA==
   dependencies:
     yallist "^4.0.0"
+
+lucide-react@^1.83.0:
+  version "1.83.0"
+  resolved "https://registry.npmjs.org/lucide-react/-/lucide-react-1.83.0.tgz#181478ce33079d44364a4e588e632e1d81ad703c"
+  integrity sha512-bYosQeQphbbNtdWT4DvY1/wlen2CcsZEQI/pMykcQ8twiu+T7m7cY7s8hOTJiMEAs3nUxCkeCxTe4ohczS5jhA==
 
 lz-string@^1.5.0:
   version "1.5.0"

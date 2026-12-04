@@ -1,10 +1,13 @@
+import { waitBeforeTemporaryCleanup } from '../states/tempProjectState';
 import { IpcMainInvokeEvent, ipcMain, webContents } from 'electron';
 import Store from 'electron-store';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { normalizeEmulatorPreferences, type EmulatorPreferences } from '../../shared/emulatorPreferences';
 import { IPreferences, IRecentProject, IStoreData } from '@/interfaces/StoreInterface';
-import { getCurrentActiveSandboxDirectory } from '@/states/tempProjectState';
+import { removableProjectSandboxes, containsOpenProject } from '../services/tempProjectCleanup';
+import { validateImageEditorPath } from '../services/externalImageEditor';
 
 const __store = new Store<IStoreData>();
 
@@ -150,7 +153,9 @@ const saveLastPositionSplitters = (lastPositionSplitters: number[] | Record<stri
     __store.set(`splitter:leftNavigation:${lastPositionSplitters.projectId}`, lastPositionSplitters.leftNavigation);
   }
   if (typeof lastPositionSplitters.projectId === 'string' && lastPositionSplitters.spriteNavigation) {
-    __store.set(`splitter:spriteNavigation:${lastPositionSplitters.projectId}`, lastPositionSplitters.spriteNavigation);
+    const key = `splitter:spriteNavigation:${lastPositionSplitters.projectId}`;
+    const saved = __store.get(key);
+    __store.set(key, { ...(saved && typeof saved === 'object' ? saved : {}), ...lastPositionSplitters.spriteNavigation });
   }
   if (typeof lastPositionSplitters.projectId === 'string' && lastPositionSplitters.musicNavigation) {
     __store.set(`splitter:musicNavigation:${lastPositionSplitters.projectId}`, lastPositionSplitters.musicNavigation);
@@ -224,29 +229,17 @@ const clearTempProjectData = (): void => {
     return;
   }
 
-  const activeSandbox = getCurrentActiveSandboxDirectory();
   const projectRoot = path.join(tempRoot, 'projects');
 
   if (fs.existsSync(projectRoot)) {
-    const entries = fs.readdirSync(projectRoot, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => path.join(projectRoot, entry.name));
-
-    entries.forEach((entryPath) => {
-      const normalizedEntry = path.resolve(entryPath);
-      const normalizedActive = activeSandbox ? path.resolve(activeSandbox) : null;
-
-      if (normalizedActive && normalizedEntry === normalizedActive) {
-        return;
-      }
-
-      fs.rmSync(normalizedEntry, { recursive: true, force: true });
+    removableProjectSandboxes(projectRoot).forEach(entryPath => {
+      fs.rmSync(entryPath, { recursive: true, force: true });
     });
   }
 
   if (fs.existsSync(tempRoot)) {
     const buildRoot = path.join(tempRoot, 'gba-studio-build');
-    if (fs.existsSync(buildRoot)) {
+    if (fs.existsSync(buildRoot) && !containsOpenProject(buildRoot)) {
       fs.rmSync(buildRoot, { recursive: true, force: true });
     }
   }
@@ -260,6 +253,14 @@ const clearTempProjectData = (): void => {
 // BUILD CONFIG -----------------------------------------------------------
 export const getBuildConfig = () => {
   return __store.get('buildConfig', { parallel: 1, optimizationLevel: 'O2', verbose: false });
+};
+
+export const setEmulatorPreferences = (values: Partial<EmulatorPreferences>): EmulatorPreferences => {
+  const preferences = getPreferences();
+  const normalized = normalizeEmulatorPreferences({ ...preferences, ...values });
+  Object.assign(preferences, normalized);
+  savePreferences(preferences);
+  return normalized;
 };
 
 export const setBuildConfig = (cfg: any): void => {
@@ -289,6 +290,8 @@ export const initializeDefaultPaths = (): void => {
 
 export const configurarPreferenceHandlers = () => {
   ipcMain.handle('loadPreferences', () => getPreferences());
+  ipcMain.handle('set-image-editor-path', (_event, value: unknown) => updatePreferences('imageEditorPath', validateImageEditorPath(value)));
+  ipcMain.handle('set-emulator-preferences', (_event, values: Partial<EmulatorPreferences>) => setEmulatorPreferences(values));
   ipcMain.handle('set-game-world-preferences', (_event: IpcMainInvokeEvent, values: { panInertia: boolean; movementMode: 'free' | 'grid'; sceneObjectSnapSize?: 8 | 16; recenterEnabled?: boolean; recenterScenes?: boolean; recenterActors?: boolean; recenterTriggers?: boolean }) => setGameWorldPreferences(values));
   ipcMain.handle('removePreferences', (_event: IpcMainInvokeEvent, key: keyof IPreferences, value: unknown) => deletePreference(key, value));
   //--
@@ -307,7 +310,7 @@ export const configurarPreferenceHandlers = () => {
   ipcMain.handle('set-temp-project-backup-limit', (_event: IpcMainInvokeEvent, tempProjectBackupLimit: number) => setTempProjectBackupLimit(tempProjectBackupLimit));
   ipcMain.handle('get-history-limit', () => getHistoryLimit());
   ipcMain.handle('set-history-limit', (_event: IpcMainInvokeEvent, historyLimit: number) => setHistoryLimit(historyLimit));
-  ipcMain.handle('clear-temp-project-data', () => clearTempProjectData());
+  ipcMain.handle('clear-temp-project-data', async () => { await waitBeforeTemporaryCleanup(); clearTempProjectData(); });
   // Build config handlers
   ipcMain.handle('get-build-config', () => getBuildConfig());
   ipcMain.handle('set-build-config', (_event: IpcMainInvokeEvent, cfg: any) => setBuildConfig(cfg));

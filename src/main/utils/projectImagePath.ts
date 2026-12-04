@@ -1,11 +1,16 @@
 import path from 'path';
 
+/** Strip preview revisions before decoding, preserving encoded filename symbols. */
+export function decodeLocalAssetPath(source: string): string {
+  return decodeURIComponent(source.replace(/^local:\/\//, '').split(/[?#]/, 1)[0]);
+}
+
 /** Resolve preview images only within the open project's source or working assets. */
 export function resolveProjectImagePath(source: string, projectRoots: Array<string | null | undefined>): string {
   const roots = projectRoots.filter((root): root is string => Boolean(root));
   if (!roots.length) throw new Error('Project directory is unavailable.');
   const decoded = source.startsWith('local://')
-    ? decodeURIComponent(source.slice('local://'.length))
+    ? decodeLocalAssetPath(source)
     : source;
   const normalized = /^[a-zA-Z](\\|\/)/.test(decoded)
     ? decoded.replace(/^([a-zA-Z])(\\|\/)/, '$1:\\')

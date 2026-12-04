@@ -11,6 +11,8 @@ const { toRuntimeScripts } = await import(pathToFileURL(path.join(root, 'dist/ma
 const scene = events => toRuntimeScene({ _resourceType: 'scene', id: 'scene', name: 'scene', backgrounds: [], script: events });
 const event = (command, args = {}) => ({ id: command.toLowerCase(), command, args });
 const minimal = createRuntimeFeatureManifest([scene([])]);
+const maskedChange = createRuntimeFeatureManifest([scene([event('EVENT_CHANGE_SCENE', { sceneId: 'scene', transitionMask: 'xadrez-em-blocos.png' })])]);
+assert.match(selectNativeRuntime(maskedChange).featureHeader, /#define GBA_STUDIO_FEATURE_TRANSITION_MASK 1/);
 assert.equal(minimal.selectionApplied, false);
 assert.deepEqual(minimal.eventCodes, []);
 assert.match(selectNativeRuntime(minimal).featureHeader, /#define GBA_STUDIO_FEATURE_BACKGROUND_ANIMATION 0/);
@@ -18,7 +20,7 @@ for (const module of ['core', 'startup', 'audio-backend', 'fade', 'graphics', 'i
 for (const module of ['rumble', 'shooter', 'save', 'dialogue', 'ui-animation', 'motion', 'scripts']) assert.ok(!minimal.modules.includes(module), `Unexpected minimal module ${module}`);
 assert.ok(!minimal.sourceFiles.some(file => file.includes('rumble') || file.includes('shooter')));
 const expected = {
-  EVENT_BACKGROUND_ANIMATE: ['background-animation', 'layers'], EVENT_RUMBLE: ['rumble'], EVENT_SAVE_LOAD: ['save', 'variables'], EVENT_UI_ANIMATE: ['ui-animation', 'ui', 'dialogue'],
+  EVENT_BACKGROUND_ANIMATE: ['background-animation', 'layers'], EVENT_RUMBLE: ['rumble'], EVENT_SAVE_LOAD: ['save', 'variables'], EVENT_UI_ANIMATE: ['ui-animation', 'ui', 'dialogue'], EVENT_UI_IMAGE_ANIMATION: ['ui-image', 'ui', 'dialogue'],
   EVENT_SHOOTER_START: ['shooter', 'combat', 'spawner', 'actors'], EVENT_SHOOTER_WAIT_SIGNAL: ['wait-signal', 'shooter', 'combat'],
   EVENT_PLAY_MUSIC: ['audio', 'audio-backend'], EVENT_HBE_EFFECT_ENABLE: ['hbe', 'graphics'], EVENT_WAIT_INPUT: ['wait-input', 'input'],
   EVENT_CHANGE_SCENE: ['scene-change', 'fade', 'graphics', 'scripts'],
@@ -31,9 +33,18 @@ for (const definition of catalog.EVENT_CATALOG) {
   if (['EVENT_VARIABLES_SAVE', 'EVENT_VARIABLES_LOAD'].includes(definition.code)) args.allVariables = true;
   if (definition.code === 'EVENT_CHANGE_SCENE') args.sceneId = 'scene';
   if (definition.code === 'EVENT_CALL_SCRIPT') args.scriptId = 'sub';
+  if (definition.code === 'EVENT_ACTOR_COPY_PROPERTIES') { args.actorId = '__PLAYER__'; args.properties = ['animationFrame']; }
   if (definition.code === 'EVENT_BACKGROUND_ANIMATE') args.regularBackgroundId = 'frame';
   if (definition.code === 'EVENT_CHANGE_LAYER') args.backgroundId = '';
   if (definition.code === 'EVENT_SHOOTER_LOAD_STAGE') args.backgroundId = '';
+  const imageId = '971ee395-b2b4-4723-bf25-75a0ef4c4527';
+  const spriteId = '4db42048-be4f-4a56-827f-ba920cfd6828';
+  const isImageAnimation = definition.code === 'EVENT_UI_IMAGE_ANIMATION';
+  const isPortrait = definition.code === 'EVENT_AVATAR_ANIMATION';
+  const isEmote = definition.code === 'EVENT_EMOTE_ANIMATION';
+  if (isImageAnimation) Object.assign(args, { uiId: imageId, action: 'speed' });
+  if (isPortrait) Object.assign(args, { avatarImage: 'fixture.bmp', action: 'speed' });
+  if (isEmote) Object.assign(args, { emoteId: 'fixture', action: 'speed' });
   let runtimeEvent = event(definition.code, args);
   let expectedCode = definition.code;
   if (definition.code === 'EVENT_SWITCH') {
@@ -41,11 +52,19 @@ for (const definition of catalog.EVENT_CATALOG) {
     [runtimeEvent] = toRuntimeScripts([runtimeEvent]);
     expectedCode = 'EVENT_IF';
   }
-  const localScene = definition.code === 'EVENT_LOCAL_VARIABLE_RESET' ? toRuntimeScene({_resourceType:'scene', id:'scene', actors:[{id:'983fe268-d30c-4f05-9031-0ebd0d356430',onInitScript:[runtimeEvent]}]}) : scene([runtimeEvent]);
+  const sceneEvents = isImageAnimation ? [{ id: imageId, command: 'EVENT_UI_SET_IMAGE', args: { spriteId } }, runtimeEvent] : [runtimeEvent];
+  const localScene = definition.code === 'EVENT_LOCAL_VARIABLE_RESET' ? toRuntimeScene({_resourceType:'scene', id:'scene', actors:[{id:'983fe268-d30c-4f05-9031-0ebd0d356430',onInitScript:[runtimeEvent]}]}) : scene(sceneEvents);
   const resources = [localScene, toRuntimeResource({ _resourceType: 'scripts', scripts: [{ id: 'sub', events: [] }] })];
   if (definition.code === 'EVENT_BACKGROUND_ANIMATE') resources.push(toRuntimeResource({_resourceType:'background',id:'frame',filename:'frame.bmp',imageWidth:256,imageHeight:256}));
+  if (isImageAnimation) resources.push(toRuntimeResource({ _resourceType: 'sprite', id: spriteId, __spriteCanvas: { graphicsName: 'fixture', animations: [] } }));
+  if (isPortrait || isEmote) {
+    const clip = { stateId: imageId, id: spriteId, frames: [0], type: 'idle' };
+    resources.push(toRuntimeResource({ _resourceType: 'sprite', id: spriteId,
+      filename: 'fixture.bmp', sourceFolder: isPortrait ? 'avatars' : 'emotes', playerAnimations: [clip],
+      __spriteCanvas: { graphicsName: 'fixture', animations: [clip] } }));
+  }
   const manifest = createRuntimeFeatureManifest(resources);
-  assert.deepEqual(manifest.eventCodes, [expectedCode]);
+  assert.deepEqual(manifest.eventCodes, isImageAnimation ? [expectedCode, 'EVENT_UI_SET_IMAGE'] : [expectedCode]);
   if (definition.code === 'EVENT_BACKGROUND_ANIMATE') assert.match(selectNativeRuntime(manifest).featureHeader, /#define GBA_STUDIO_FEATURE_BACKGROUND_ANIMATION 1/);
   assert.ok(manifest.modules.includes('scripts'));
   for (const module of expected[definition.code] ?? []) assert.ok(manifest.modules.includes(module), `${definition.code} lacks ${module}`);

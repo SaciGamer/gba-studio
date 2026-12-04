@@ -1,13 +1,24 @@
+import { normalizeCursorAnimation } from '../../../../shared/cursorAnimation';
+import { fetchCachedProjectImages, projectAssetRevision } from '@/utils/projectAssetCache';
+import { localizeEditorOptions } from '@/i18n/editorUi';
+import EditImageButton from './EditImageButton';
+import PointerSlider from './PointerSlider';
+import { ScissorOutlined, SnippetsOutlined } from '@/components/common/EditorIcons';
+import { useMemo as useEditorOptionsMemo } from 'react';
+import { createSpriteResource } from '../../../../shared/spriteIdentity';
+import { isModalOpen } from '@/utils/isModalOpen';
 import useAppContexts from '@/providers/contexts/AppContexts';
+import { getPaletteSlotOptions, loadPaletteLibrary } from './resourceEditors/paletteLibrary';
+import { PaletteSwatch } from './PaletteSwatch';
 import ActorColliderOverlay from './ActorColliderOverlay';
 import ActorOriginOverlay from './ActorOriginOverlay';
-import { useI18n } from '@/i18n/I18n';
+import { getLanguageDirection, useI18n } from '@/i18n/I18n';
 import { IMainSettings, ISpriteAnimation, ISpriteAnimationState, ISpriteCanvasFrame, ISpriteFramePiece } from '@/providers/contexts/interfaces/ISettingElement';
 import { ISpriteSettings } from '@/providers/contexts/interfaces/ISpriteElement';
-import { AimOutlined, ArrowDownOutlined, ArrowUpOutlined, BorderInnerOutlined, CaretRightOutlined, CopyOutlined, DeleteOutlined, PlusOutlined, SearchOutlined, TableOutlined, VerticalAlignBottomOutlined, VerticalAlignTopOutlined, ZoomInOutlined, ZoomOutOutlined } from '@ant-design/icons';
-import { App, Button, Checkbox, Tree, Divider, Empty, Flex, Input, List, Popconfirm, Select, Slider, Space, Spin, Splitter, theme, Tooltip, Typography } from 'antd';
+import { AimOutlined, ArrowDownOutlined, ArrowUpOutlined, BorderInnerOutlined, CaretRightOutlined, CopyOutlined, DeleteOutlined, PlusOutlined, SearchOutlined, TableOutlined, VerticalAlignBottomOutlined, VerticalAlignTopOutlined, ZoomInOutlined, ZoomOutOutlined } from '@/components/common/EditorIcons';
+import { App, Button, Checkbox, Tree, Divider, Empty, Flex, Input, List, Popconfirm, Select, Space, Spin, Splitter, theme, Tooltip, Typography } from 'antd';
 import StepInputNumber, { InputNumber } from './StepInputNumber';
-import { PauseOutlined, PlaySquareOutlined, StepBackwardOutlined, StepForwardOutlined } from '@ant-design/icons';
+import { PauseOutlined, PlaySquareOutlined, StepBackwardOutlined, StepForwardOutlined } from '@/components/common/EditorIcons';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { loadPaletteTransparentImage, clearPaletteTransparentImageCache, getPaletteIndexZeroColor } from '@/utils/paletteTransparency';
 import { composeAnimationCanvas, getAnimationCanvasFrameSize } from '@/utils/spriteAnimationCanvas';
@@ -17,20 +28,29 @@ import type { SpriteCenterLayout } from '@/providers/contexts/interfaces/IUserSe
 import ResourceDropSurface from './resourceEditors/ResourceDropSurface';
 import ResourceEditorShell from './resourceEditors/ResourceEditorShell';
 import NameInput from './NameHover';
+import { v4 as uuidv4 } from 'uuid';
 
 const ANIMATION_SPEED_OPTIONS = [
-  { value: 0, label: 'None', fps: 0 },
-  { value: 1, label: 'Speed 1', fps: 0.47 },
-  { value: 2, label: 'Speed 2', fps: 0.94 },
-  { value: 3, label: 'Speed 3', fps: 1.88 },
-  { value: 4, label: 'Speed 4', fps: 3.75 },
-  { value: 5, label: 'Speed 5', fps: 7.5 },
-  { value: 6, label: 'Speed 6', fps: 15 },
-  { value: 7, label: 'Speed 7', fps: 30 },
-  { value: 8, label: 'Speed 8', fps: 60 },
+  { value: 0, label: 'None', labelKey: "events.motion.none", fps: 0 },
+  { value: 1, label: 'Speed 1', labelKey: "world.properties.speed1", fps: 0.47 },
+  { value: 2, label: 'Speed 2', labelKey: "world.properties.speed2", fps: 0.94 },
+  { value: 3, label: 'Speed 3', labelKey: "world.properties.speed3", fps: 1.88 },
+  { value: 4, label: 'Speed 4', labelKey: "world.properties.speed4", fps: 3.75 },
+  { value: 5, label: 'Speed 5', labelKey: "world.properties.speed5", fps: 7.5 },
+  { value: 6, label: 'Speed 6', labelKey: "world.properties.speed6", fps: 15 },
+  { value: 7, label: 'Speed 7', labelKey: "world.properties.speed7", fps: 30 },
+  { value: 8, label: 'Speed 8', labelKey: "sprites.interface.speed8", fps: 60 },
+] as const;
+
+const SPRITE_LIBRARY_GROUPS = [
+  { folder: 'sprites', label: 'editor.sprites' },
+  { folder: 'avatars', label: 'backgrounds.library.avatars' },
+  { folder: 'emotes', label: 'backgrounds.library.emotes' },
+  { folder: 'ui', label: 'settings.interface.uiElements' },
 ] as const;
 
 interface SpriteAsset {
+  folder: typeof SPRITE_LIBRARY_GROUPS[number]['folder'];
   id: string;
   name: string;
   path: string;
@@ -44,89 +64,99 @@ interface SpriteSourceSelection {
 }
 
 
-type SpriteDirection = IMainSettings['startDirection'];
-
-const directionRows: Record<SpriteDirection, number> = {
-  down: 0,
-  left: 1,
-  right: 2,
-  up: 3,
-};
-
 const emptyCanvasFrames: ISpriteCanvasFrame[] = [];
 
-const animationsByType: Record<string, Array<{ id: string; name: string; type: string }>> = {
+const animationsByType: Record<string, Array<{ key: string; name: string; type: string }>> = {
   'fixed-direction': [
-    { id: 'idle', name: 'Idle', type: 'idle' },
+    { key: 'idle', name: 'Idle', type: 'idle' },
   ],
   'fixed-direction-movement': [
-    { id: 'idle', name: 'Idle', type: 'idle' },
-    { id: 'moving', name: 'Moving', type: 'movement' },
+    { key: 'idle', name: 'Idle', type: 'idle' },
+    { key: 'moving', name: 'Moving', type: 'movement' },
   ],
   'horizontal-directions': [
-    { id: 'idle-right', name: 'Idle Right', type: 'idle' },
+    { key: 'idle-right', name: 'Idle Right', type: 'idle' },
   ],
   'horizontal-directions-movement': [
-    { id: 'idle-right', name: 'Idle Right', type: 'idle' },
-    { id: 'moving-right', name: 'Moving Right', type: 'movement' },
+    { key: 'idle-right', name: 'Idle Right', type: 'idle' },
+    { key: 'moving-right', name: 'Moving Right', type: 'movement' },
   ],
   'four-directions': [
-    { id: 'idle-right', name: 'Idle Right', type: 'idle' },
-    { id: 'idle-up', name: 'Idle Up', type: 'idle' },
-    { id: 'idle-down', name: 'Idle Down', type: 'idle' },
+    { key: 'idle-right', name: 'Idle Right', type: 'idle' },
+    { key: 'idle-up', name: 'Idle Up', type: 'idle' },
+    { key: 'idle-down', name: 'Idle Down', type: 'idle' },
   ],
   'four-directions-movement': [
-    { id: 'idle-right', name: 'Idle Right', type: 'idle' },
-    { id: 'idle-up', name: 'Idle Up', type: 'idle' },
-    { id: 'idle-down', name: 'Idle Down', type: 'idle' },
-    { id: 'moving-right', name: 'Moving Right', type: 'movement' },
-    { id: 'moving-up', name: 'Moving Up', type: 'movement' },
-    { id: 'moving-down', name: 'Moving Down', type: 'movement' },
+    { key: 'idle-right', name: 'Idle Right', type: 'idle' },
+    { key: 'idle-up', name: 'Idle Up', type: 'idle' },
+    { key: 'idle-down', name: 'Idle Down', type: 'idle' },
+    { key: 'moving-right', name: 'Moving Right', type: 'movement' },
+    { key: 'moving-up', name: 'Moving Up', type: 'movement' },
+    { key: 'moving-down', name: 'Moving Down', type: 'movement' },
   ],
+  'eight-directions': ['right', 'up', 'down', 'up-right', 'down-right'].map(direction => ({ key: `idle-${direction}`, name: `Idle ${direction}`, type: 'idle' })),
+  'eight-directions-movement': ['idle', 'moving'].flatMap(family => ['right', 'up', 'down', 'up-right', 'down-right'].map(direction => ({ key: `${family}-${direction}`, name: `${family === 'idle' ? 'Idle' : 'Moving'} ${direction}`, type: family === 'idle' ? 'idle' : 'movement' }))),
   'platformer-player': [
-    { id: 'idle', name: 'Idle', type: 'idle' },
-    { id: 'running', name: 'Running', type: 'movement' },
-    { id: 'jumping', name: 'Jumping', type: 'jump' },
-    { id: 'climbing', name: 'Climbing', type: 'climb' },
+    { key: 'idle', name: 'Idle', type: 'idle' },
+    { key: 'running', name: 'Running', type: 'movement' },
+    { key: 'jumping', name: 'Jumping', type: 'jump' },
+    { key: 'climbing', name: 'Climbing', type: 'climb' },
   ],
   cursor: [
-    { id: 'idle', name: 'Idle', type: 'idle' },
-    { id: 'hover', name: 'Hover', type: 'hover' },
+    { key: 'static', name: 'Static', type: 'static' },
+    { key: 'hover', name: 'Hover', type: 'hover' },
   ],
 };
 
-const animationsForType = (type: string, existing: ISpriteAnimation[] = [], flipRightToCreateLeftFacingFrames = true): ISpriteAnimation[] => {
+const animationsForType = (type: string, existing: ISpriteAnimation[] = [], flipRightToCreateLeftFacingFrames = true, width = 16, height = 16): ISpriteAnimation[] => {
   const definitions = (animationsByType[type] ?? animationsByType['four-directions-movement']).flatMap(definition => [
     definition,
-    ...(!flipRightToCreateLeftFacingFrames && (definition.id === 'idle-right' || definition.id === 'moving-right')
+    ...(!flipRightToCreateLeftFacingFrames && definition.key.endsWith('-right')
       ? [{
-        id: definition.id.replace('-right', '-left'),
+        key: definition.key.replace('-right', '-left'),
         name: definition.name.replace('Right', 'Left'),
         type: definition.type,
       }]
       : []),
   ]);
   return definitions.map(definition => {
-    const current = existing.find(animation => animation.id === definition.id);
+    const current = existing.find(animation => (normalizeCursorAnimation(type, animation).key ?? animation.id) === definition.key)
+      ?? (definition.key === 'idle' ? existing.find(animation => animation.key === 'static') : undefined);
     return current
-      ? { ...current, name: definition.name, type: definition.type }
+      ? { ...current, key: definition.key, name: definition.name, type: definition.type }
       // Every generated animation starts with one editable frame slot. This
       // keeps a newly created state usable immediately, including after
       // changing its animation preset.
-      : { ...definition, frames: [0] };
+      : { ...definition, id: uuidv4(), frames: [], canvasFrames: [{ id: uuidv4(), width: Math.max(8, width), height: Math.max(8, height), pieces: [] }] };
   });
 };
 
 const SpriteEditor: React.FC = () => {
-  const { message } = App.useApp();
-  const { t } = useI18n();
-  const { settings, setSettings, spriteResources, setSpriteResources, userSettingsRef, setUserSettings, settingUtils } = useAppContexts();
+  const { message, modal } = App.useApp();
+  const { t, language } = useI18n();
+  const tooltipSide = getLanguageDirection(language) === 'rtl' ? 'left' : 'right';
+  const animationDisplayName = (animation: ISpriteAnimation) => {
+    const animationKey = animation.key ?? animation.name.trim().toLowerCase().replace(/\s+/g, '-');
+    const key = `sprites.animation.${animationKey}`;
+    const translated = t(key);
+    return translated === key ? animation.name : translated;
+  };
+  const localizedANIMATION_SPEED_OPTIONS = useEditorOptionsMemo(() => localizeEditorOptions(ANIMATION_SPEED_OPTIONS, t), [t]);
+  const { settings, setSettings, spriteResources, setSpriteResources, userSettingsRef, setUserSettings, settingUtils, palettes } = useAppContexts();
+  const paletteSlots = React.useMemo(() => getPaletteSlotOptions(
+    palettes?.palettes?.length ? palettes.palettes : loadPaletteLibrary(), settings?.colorPaletteIds,
+  ), [palettes?.palettes, settings?.colorPaletteIds]);
+  const discoveredSpriteIds = useRef(new Map<string, string>());
+  const assetReloadOrigin = useRef(uuidv4());
+  const currentSpriteResources = useRef(spriteResources);
+  currentSpriteResources.current = spriteResources;
   const [sprites, setSprites] = useState<SpriteAsset[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(settings?.playerSpriteId ?? null);
-  const [preview, setPreview] = useState<string | null>(null);
-  const [framePreviews, setFramePreviews] = useState<string[]>([]);
+  const assetRequest = useRef(0);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const sourceFolder = sprites.find(sprite => sprite.id === selectedId)?.folder ?? 'sprites';
+  const explicitSelectionProject = useRef<string | null>(null);
   const [tilePreviews, setTilePreviews] = useState<string[]>([]);
-  const minimumSelectionHeight = 16;
+  const minimumSelectionHeight = sourceFolder === 'emotes' ? 8 : 16;
   const [sourceSelection, setSourceSelection] = useState<SpriteSourceSelection | null>(null);
   const [selectionStart, setSelectionStart] = useState<{ x: number; y: number } | null>(null);
   const [isPlacingPiece, setIsPlacingPiece] = useState(false);
@@ -134,18 +164,18 @@ const SpriteEditor: React.FC = () => {
   const [selectedCanvasFrameId, setSelectedCanvasFrameId] = useState<string | null>(null);
   const [selectedPieceId, setSelectedPieceId] = useState<string | null>(null);
   const [selectedPieceIds, setSelectedPieceIds] = useState<string[]>([]);
+  const [pieceClipboard, setPieceClipboard] = useState<{ spriteId: string; project: string | null; pieces: ISpriteFramePiece[] } | null>(null);
   const [selectionMarquee, setSelectionMarquee] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const [isReplacingPiece, setIsReplacingPiece] = useState(false);
   const [draggedCanvasFrameId, setDraggedCanvasFrameId] = useState<string | null>(null);
   const [canvasDragOrder, setCanvasDragOrder] = useState<string[] | null>(null);
-  const [draggedIndexedFramePosition, setDraggedIndexedFramePosition] = useState<number | null>(null);
+  const canvasDragSlots = useRef<{ sourceId: string; ids: string[]; centers: Array<{ x: number; y: number }>; container: HTMLElement; scrollLeft: number; scrollTop: number } | null>(null);
   const [hoveredFrameKey, setHoveredFrameKey] = useState<string | null>(null);
-  const isDraggingFrame = draggedCanvasFrameId !== null || draggedIndexedFramePosition !== null;
+  const isDraggingFrame = draggedCanvasFrameId !== null;
   const [animationCanvasBackground, setAnimationCanvasBackground] = useState<string | null>(null);
   const [animationCanvasPreview, setAnimationCanvasPreview] = useState<{ source: string; width: number; height: number } | null>(null);
   const [sourceSelectionPreview, setSourceSelectionPreview] = useState<string | null>(null);
   const [canvasHoverPosition, setCanvasHoverPosition] = useState<{ x: number; y: number } | null>(null);
-  const [selectedFrame, setSelectedFrame] = useState(0);
   const [expandedStateIds, setExpandedStateIds] = useState<string[]>([]);
   const stateTreeContainerRef = useRef<HTMLDivElement>(null);
   const [stateTreeHeight, setStateTreeHeight] = useState(0);
@@ -167,7 +197,7 @@ const SpriteEditor: React.FC = () => {
   const [sidebarSections, setSidebarSections] = useState(savedSidebar?.sections ?? { sprites: true, states: true });
   const [sidebarSizes, setSidebarSizes] = useState<Array<number | string>>(savedSidebar?.sizes ?? ['48%', '52%']);
   const sidebarRef = useRef<HTMLDivElement>(null);
-  const spriteNavigationProjectId = encodeURIComponent((settingUtils?.projectPathFile || 'unsaved-project').replace(/\\/g, '/').toLowerCase());
+  const spriteNavigationProjectId = encodeURIComponent((settingUtils?.projectId || settingUtils?.projectPathFile || 'unsaved-project').replace(/\\/g, '/').toLowerCase());
   const persistSpriteNavigation = (patch: { layout?: { sizes: [number, number]; sections: typeof sidebarSections }; expandedStates?: Record<string, string[]>; centerLayout?: SpriteCenterLayout }) => {
     window.electronAPI?.saveLastPositionSplitters?.({ projectId: spriteNavigationProjectId, spriteNavigation: {
       layout: patch.layout ?? userSettingsRef?.current.spriteSidebarLayout,
@@ -177,9 +207,14 @@ const SpriteEditor: React.FC = () => {
   };
   useEffect(() => {
     let cancelled = false;
+    setSelectedId(null);
+    explicitSelectionProject.current = null;
     window.electronAPI?.loadLastPositionSplitters?.(spriteNavigationProjectId).then(saved => {
       if (cancelled || !saved?.spriteNavigation) return;
-      const { layout, expandedStates, centerLayout } = saved.spriteNavigation;
+      const { layout, expandedStates, centerLayout, selectedSpriteId } = saved.spriteNavigation;
+      if (explicitSelectionProject.current !== spriteNavigationProjectId && typeof selectedSpriteId === 'string') {
+        setSelectedId(selectedSpriteId);
+      }
       if (layout) { setSidebarSizes(layout.sizes); setSidebarSections(layout.sections); }
       if (centerLayout?.sizes?.length === 2 && centerLayout.sizes.every((size: number) => Number.isFinite(size) && size >= NAVIGATION_HEADER_HEIGHT)
         && centerLayout.expandedSizes?.length === 2 && centerLayout.expandedSizes.every((size: number) => Number.isFinite(size) && size > NAVIGATION_HEADER_HEIGHT)
@@ -230,7 +265,7 @@ const SpriteEditor: React.FC = () => {
     const saved = selectedId ? userSettingsRef?.current.spriteStateExpandedKeys?.[selectedId] : undefined;
     setExpandedStateIds(saved ?? (selectedStateId ? [JSON.stringify([selectedStateId])] : []));
   }, [selectedId, selectedStateId, userSettingsRef]);
-  const [selectedAnimationId, setSelectedAnimationId] = useState('idle-right');
+  const [selectedAnimationId, setSelectedAnimationId] = useState('');
   const [animationPreset, setAnimationPreset] = useState('four-directions-movement');
   const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
   const [sourceZoom, setSourceZoom] = useState(200);
@@ -276,7 +311,7 @@ const SpriteEditor: React.FC = () => {
     const clearSelectionOutsideCanvas = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
-      if (target.closest('[data-preview-viewport="true"], [data-sprite-edit-controls="true"], [data-sprite-source="true"]')) return;
+      if (target.closest('[data-preview-viewport="true"], [data-sprite-edit-controls="true"], [data-sprite-source="true"], .sprite-tile-palette-popup')) return;
       setSelectedPieceId(null); setSelectedPieceIds([]);
       setIsReplacingPiece(false);
     };
@@ -302,55 +337,70 @@ const SpriteEditor: React.FC = () => {
     return () => document.removeEventListener('keydown', cancelTileAction);
   }, [isPlacingPiece, selectionStart, isReplacingPiece]);
 
-  const selectedSpriteResource = spriteResources.find(sprite => sprite.id === selectedId) ?? null;
+  const selectedSpriteResource = spriteResources.find(sprite => sprite.id === selectedId && !sprite._deleted) ?? null;
   const stripOrientation = selectedSpriteResource?.playerAnimationStripOrientation ?? 'horizontal';
-  const frameWidth = selectedSpriteResource?.playerFrameWidth ?? settings?.playerFrameWidth ?? 16;
-  const frameHeight = selectedSpriteResource?.playerFrameHeight ?? settings?.playerFrameHeight ?? 16;
-  const framesPerDirection = selectedSpriteResource?.playerFramesPerDirection ?? settings?.playerFramesPerDirection ?? 4;
-  const direction = settings?.startDirection ?? 'right';
+  const defaultFrameSize = sourceFolder === 'emotes' ? 8 : 16;
+  const frameWidth = selectedSpriteResource?.playerFrameWidth ?? (sourceFolder === 'sprites' ? settings?.playerFrameWidth : undefined) ?? defaultFrameSize;
+  const frameHeight = selectedSpriteResource?.playerFrameHeight ?? (sourceFolder === 'sprites' ? settings?.playerFrameHeight : undefined) ?? defaultFrameSize;
   const canvasOriginX = selectedSpriteResource?.playerCanvasOriginX ?? settings?.playerCanvasOriginX ?? 0;
   const canvasOriginY = selectedSpriteResource?.playerCanvasOriginY ?? settings?.playerCanvasOriginY ?? Math.floor(frameHeight / 2);
   const collisionX = selectedSpriteResource?.playerCollisionX ?? settings?.playerCollisionX ?? 0;
   const collisionY = selectedSpriteResource?.playerCollisionY ?? settings?.playerCollisionY ?? 0;
   const collisionWidth = selectedSpriteResource?.playerCollisionWidth ?? settings?.playerCollisionWidth ?? frameWidth;
   const collisionHeight = selectedSpriteResource?.playerCollisionHeight ?? settings?.playerCollisionHeight ?? Math.max(1, Math.floor(frameHeight / 2));
-  const defaultAnimations: ISpriteAnimation[] = [
-    { id: 'idle-right', name: 'Idle Right', type: 'idle', frames: [], canvasFrames: [{ id: 'canvas-idle-right', width: frameWidth, height: frameHeight, pieces: [] }] },
-    { id: 'idle-up', name: 'Idle Up', type: 'idle', frames: [], canvasFrames: [{ id: 'canvas-idle-up', width: frameWidth, height: frameHeight, pieces: [] }] },
-    { id: 'idle-down', name: 'Idle Down', type: 'idle', frames: [], canvasFrames: [{ id: 'canvas-idle-down', width: frameWidth, height: frameHeight, pieces: [] }] },
-    { id: 'moving-right', name: 'Moving Right', type: 'movement', frames: [], canvasFrames: [{ id: 'canvas-moving-right', width: frameWidth, height: frameHeight, pieces: [] }] },
-    { id: 'moving-up', name: 'Moving Up', type: 'movement', frames: [], canvasFrames: [{ id: 'canvas-moving-up', width: frameWidth, height: frameHeight, pieces: [] }] },
-    { id: 'moving-down', name: 'Moving Down', type: 'movement', frames: [], canvasFrames: [{ id: 'canvas-moving-down', width: frameWidth, height: frameHeight, pieces: [] }] },
-  ];
-  const spriteAnimationStates = Array.isArray(selectedSpriteResource?.playerAnimationStates)
-    ? selectedSpriteResource.playerAnimationStates.filter(state => state && typeof state.id === 'string' && state.id.length > 0 && Array.isArray(state.animations))
-    : [];
-  const settingsAnimationStates = Array.isArray(settings?.playerAnimationStates)
-    ? settings.playerAnimationStates.filter((state: ISpriteAnimationState) => state && typeof state.id === 'string' && state.id.length > 0 && Array.isArray(state.animations))
-    : [];
-  const legacyAnimations = selectedSpriteResource?.playerAnimations?.length
-    ? selectedSpriteResource.playerAnimations
-    : settings?.playerAnimations?.length ? settings.playerAnimations : defaultAnimations;
-  const animationStates: ISpriteAnimationState[] = spriteAnimationStates.length > 0
-    ? spriteAnimationStates
-    : settingsAnimationStates.length > 0 ? settingsAnimationStates : [{
-    id: 'player',
-    name: 'Default',
-    type: animationPreset,
-    animations: legacyAnimations,
-  }];
+  const defaultStates = useMemo<ISpriteAnimationState[]>(() => {
+    const type = sourceFolder === 'sprites' ? 'four-directions-movement' : 'fixed-direction';
+    const flip = sourceFolder !== 'ui';
+    return [{ id: uuidv4(), name: 'Default', type, flipRightToCreateLeftFacingFrames: flip,
+      animations: animationsForType(type, [], flip, frameWidth, frameHeight) }];
+  }, [selectedId, frameWidth, frameHeight, sourceFolder]);
+  const animationStates = useMemo<ISpriteAnimationState[]>(() => {
+    const savedStates = selectedSpriteResource?.playerAnimationStates;
+    const legacyAnimations = sourceFolder !== 'sprites' ? selectedSpriteResource?.playerAnimations : undefined;
+    const states = savedStates?.length ? savedStates : legacyAnimations?.length
+      ? [{ ...defaultStates[0], animations: legacyAnimations }]
+      : defaultStates;
+    const sourceWidth = selectedSpriteResource?.imageWidth ?? 0;
+    const columns = Math.max(1, Math.floor(sourceWidth / frameWidth));
+    return states.map(state => ({ ...state, animations: state.animations.map(animation => {
+      const usesIndexedFrames = sourceFolder !== 'sprites' || state.type === 'cursor';
+      if (usesIndexedFrames && !sourceWidth && animation.frames?.length) return animation;
+      const indexedFrames = usesIndexedFrames ? (animation.frames ?? []).map(index => ({
+        id: uuidv4(), width: frameWidth, height: frameHeight,
+        pieces: [{
+          id: uuidv4(), x: 0, y: 0, width: frameWidth, height: frameHeight,
+          sourceX: (index % columns) * frameWidth, sourceY: Math.floor(index / columns) * frameHeight,
+        }],
+      })) : [];
+      const canvasFrames = [...indexedFrames, ...(animation.canvasFrames ?? [])];
+      return {
+        ...normalizeCursorAnimation(state.type, animation),
+        frames: [],
+        canvasFrames: canvasFrames.length ? canvasFrames : [{
+          id: uuidv4(), width: Math.max(8, frameWidth), height: Math.max(minimumSelectionHeight, frameHeight), pieces: [],
+        }],
+      };
+    }) }));
+  }, [selectedSpriteResource?.playerAnimationStates, selectedSpriteResource?.playerAnimations, selectedSpriteResource?.imageWidth, defaultStates, frameWidth, frameHeight, minimumSelectionHeight, sourceFolder]);
+  useEffect(() => {
+    if (!selectedSpriteResource || animationStates.some(state => state.animations.some(animation => animation.frames?.length))) return;
+    const states = selectedSpriteResource.playerAnimationStates;
+    if (states?.length && states.every(state => state.animations.every(animation =>
+      normalizeCursorAnimation(state.type, animation) === animation && !animation.frames?.length && animation.canvasFrames?.length))
+      && !selectedSpriteResource.playerAnimations?.some(animation => animation.frames?.length)) return;
+    setSpriteResources(previous => previous.map(sprite => sprite.id === selectedId ? {
+      ...sprite, playerAnimationStates: animationStates, playerAnimations: animationStates[0]?.animations ?? [], _saved: false,
+    } : sprite));
+  }, [selectedSpriteResource, selectedId, animationStates, setSpriteResources]);
   const selectedState = animationStates.find(state => state.id === selectedStateId) ?? animationStates[0];
-  const flipRightToCreateLeftFacingFrames = selectedState?.flipRightToCreateLeftFacingFrames ?? true;
+  const flipRightToCreateLeftFacingFrames = sourceFolder !== 'ui' && (selectedState?.flipRightToCreateLeftFacingFrames ?? true);
   const animations = selectedState?.animations ?? [];
   const selectedAnimation = animations.find(animation => animation.id === selectedAnimationId) ?? animations[0];
   const canvasFrames = selectedAnimation?.canvasFrames ?? emptyCanvasFrames;
-  const frameCount = (selectedAnimation?.frames.length ?? 0) + canvasFrames.length;
-  const indexedAnimationFramesSignature = selectedAnimation?.frames.join(',') ?? '';
+  const frameCount = canvasFrames.length;
   const editableAnimationFramesSignature = canvasFrames.map(frame => frame.id).join(',');
-  const animationPreviewFrames = useMemo(() => [
-    ...(selectedAnimation?.frames ?? []).map((frame, index) => ({ kind: 'tile' as const, key: `tile-${index}`, frame })),
-    ...canvasFrames.map(frame => ({ kind: 'canvas' as const, key: frame.id, frameId: frame.id })),
-  ], [selectedAnimation?.id, indexedAnimationFramesSignature, editableAnimationFramesSignature]);
+  const animationPreviewFrames = useMemo(() => canvasFrames.map(frame => ({ frameId: frame.id })),
+    [selectedAnimation?.id, editableAnimationFramesSignature]);
   const selectedCanvasFrame = canvasFrames.find(frame => frame.id === selectedCanvasFrameId) ?? null;
   const selectedPiece = selectedCanvasFrame?.pieces.find(piece => piece.id === selectedPieceId) ?? null;
   const selectedPieces = selectedCanvasFrame?.pieces.filter(piece => selectedPieceIds.includes(piece.id)) ?? [];
@@ -384,7 +434,7 @@ const SpriteEditor: React.FC = () => {
   useEffect(() => {
     if (!selectedPieceId) return;
     const deleteSelectedPiece = (event: KeyboardEvent) => {
-      if (event.key !== 'Delete') return;
+      if (event.key !== 'Delete' || event.defaultPrevented || isModalOpen()) return;
       const target = event.target;
       if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, [contenteditable="true"]'))) return;
       const frame = canvasFrames.find(item => item.id === selectedCanvasFrameId);
@@ -407,7 +457,7 @@ const SpriteEditor: React.FC = () => {
   );
   useEffect(() => {
     if (!loading && selectedId && !sprites.some(sprite => sprite.id === selectedId)) {
-      setSelectedId(sprites[0]?.id ?? null);
+      setSelectedId(null);
     }
   }, [loading, selectedId, sprites]);
   useEffect(() => {
@@ -420,7 +470,7 @@ const SpriteEditor: React.FC = () => {
   );
   const displayedPreview = selectedCanvasFrame
     ? canvasFramePreviews[selectedCanvasFrame.id] ?? null
-    : preview;
+    : null;
   const displayedFrameWidth = selectedCanvasFrame?.width ?? frameWidth;
   const displayedFrameHeight = selectedCanvasFrame?.height ?? frameHeight;
 
@@ -440,9 +490,9 @@ const SpriteEditor: React.FC = () => {
       : firstAnimation;
     if (firstAnimation && !animationIsValid) {
       setSelectedAnimationId(firstAnimation.id);
-      setSelectedFrame(firstAnimation.frames?.[0] ?? 0);
       setSelectedCanvasFrameId(firstAnimation.canvasFrames?.[0]?.id ?? null);
-    } else if (activeAnimation?.canvasFrames?.length && !activeAnimation.canvasFrames.some(frame => frame.id === selectedCanvasFrameId)) {
+    } else if (activeAnimation?.canvasFrames?.length
+      && !activeAnimation.canvasFrames.some(frame => frame.id === selectedCanvasFrameId)) {
       setSelectedCanvasFrameId(activeAnimation.canvasFrames[0].id);
     } else if (activeAnimation && !activeAnimation.canvasFrames?.length && selectedCanvasFrameId !== null) {
       setSelectedCanvasFrameId(null);
@@ -451,24 +501,18 @@ const SpriteEditor: React.FC = () => {
 
   useEffect(() => {
     if (!selectedSprite || selectedSpriteResource) return;
-    const legacyAnimations = settings?.playerAnimations ?? defaultAnimations;
-    const legacyStates = settings?.playerAnimationStates ?? [{
-      id: 'player',
-      name: 'Default',
-      type: 'four-directions-movement',
-      animations: legacyAnimations,
-    }];
     const resource: ISpriteSettings = {
       _resourceType: 'sprite',
+      ...(sourceFolder !== 'sprites' && { sourceFolder }),
       _saved: false,
       _deleted: false,
       id: selectedSprite.id,
-      name: selectedSprite.id,
+      name: selectedSprite.name.replace(/\.[^/.]+$/, ''),
       filename: selectedSprite.name,
       imageWidth: imageSize.width,
       imageHeight: imageSize.height,
-      playerFrameWidth: settings?.playerFrameWidth ?? 16,
-      playerFrameHeight: settings?.playerFrameHeight ?? 16,
+      playerFrameWidth: frameWidth,
+      playerFrameHeight: frameHeight,
       playerFramesPerDirection: settings?.playerFramesPerDirection ?? 4,
       playerAnimSpeed: settings?.playerAnimSpeed ?? 6,
       playerIdleFrame: settings?.playerIdleFrame ?? 0,
@@ -478,63 +522,77 @@ const SpriteEditor: React.FC = () => {
       playerCollisionY: settings?.playerCollisionY ?? 0,
       playerCollisionWidth: settings?.playerCollisionWidth ?? 16,
       playerCollisionHeight: settings?.playerCollisionHeight ?? 8,
-      playerAnimations: legacyAnimations,
-      playerAnimationStates: legacyStates,
+      playerAnimations: defaultStates[0].animations,
+      playerAnimationStates: defaultStates,
     };
     setSpriteResources(previous => previous.some(sprite => sprite.id === resource.id)
       ? previous
       : [...previous, resource]);
-  }, [selectedSprite, selectedSpriteResource, setSpriteResources]);
+  }, [selectedSprite, selectedSpriteResource, setSpriteResources, sourceFolder, frameWidth, frameHeight]);
 
-  const loadSprites = useCallback(async () => {
-      setLoading(true);
+  const loadSprites = useCallback(async (showLoading = false) => {
+      const request = ++assetRequest.current;
+      if (showLoading) setLoading(true);
       try {
-        const response = await window.electronAPI.fetchImages('sprites');
-        if (response.status !== 'success' || !Array.isArray(response.fileImages)) {
-          setSprites([]);
-          return;
-        }
+        const scope = settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '';
+        const results = await Promise.allSettled(SPRITE_LIBRARY_GROUPS.map(({ folder }) => fetchCachedProjectImages(folder, scope)));
+        if (request !== assetRequest.current) return;
 
-        setSprites(response.fileImages
+        const previewRevision = projectAssetRevision();
+        setSprites(results.flatMap((result, index) => {
+          if (result.status !== 'fulfilled' || result.value.status !== 'success' || !Array.isArray(result.value.fileImages)) return [];
+          const response = result.value;
+          const { folder } = SPRITE_LIBRARY_GROUPS[index];
+          return response.fileImages
           .filter((filename: string) => /\.(png|jpg|jpeg|gif|bmp)$/i.test(filename))
-          .map((filename: string) => ({
-            id: filename.replace(/\.[^/.]+$/, ''),
-            name: filename,
-            path: `${response.localPath}/${filename}`,
-          })));
+          .map((filename: string) => {
+            const id = currentSpriteResources.current.find(resource => resource.filename === filename && (resource.sourceFolder ?? 'sprites') === folder && !resource._deleted)?.id ?? (() => {
+              const key = `${settingUtils.projectPathFile}:${folder}:${filename}`;
+              if (!discoveredSpriteIds.current.has(key)) discoveredSpriteIds.current.set(key, createSpriteResource(filename).id);
+              return discoveredSpriteIds.current.get(key)!;
+            })();
+            return { id, folder, name: filename, path: `${response.localPath}/${encodeURIComponent(filename)}?sprite=${id}&revision=${previewRevision}` };
+          });
+        }));
       } catch (error) {
         console.error('Error loading sprites:', error);
-        setSprites([]);
+        if (request === assetRequest.current) setSprites([]);
       } finally {
-        setLoading(false);
+        if (request === assetRequest.current) setLoading(false);
       }
-  }, []);
+  }, [settingUtils.projectPathFile, settingUtils.localImagePath]);
 
-  useEffect(() => { void loadSprites(); }, [loadSprites]);
+  useEffect(() => { void loadSprites(true); }, [loadSprites]);
   useEffect(() => {
-    const reload = () => { clearPaletteTransparentImageCache(); void loadSprites(); };
+    const reload = (event: Event) => {
+      // Rename already updated this editor in place. Other consumers still
+      // receive the notification and refresh their sprite references.
+      if ((event as CustomEvent).detail?.origin === assetReloadOrigin.current) return;
+      clearPaletteTransparentImageCache(); void loadSprites();
+    };
+    const rename_reload = (event: Event) => {
+      const folder = (event as CustomEvent).detail?.asset?.folder;
+      if (SPRITE_LIBRARY_GROUPS.some(group => group.folder === folder)) void loadSprites();
+    };
+    window.addEventListener('gba-studio:image-renamed', rename_reload);
     window.addEventListener('gba-studio:assets-reloaded', reload);
-    return () => window.removeEventListener('gba-studio:assets-reloaded', reload);
+    return () => { window.removeEventListener('gba-studio:image-renamed', rename_reload); window.removeEventListener('gba-studio:assets-reloaded', reload); };
   }, [loadSprites]);
 
   const handleDroppedSprites = async (filePaths: string[]) => {
     const compatible = filePaths.filter(filePath => /\.(png|jpg|jpeg|gif|bmp)$/i.test(filePath));
     if (compatible.length === 0) {
-      message.warning('No compatible sprite images were dropped.');
+      message.warning(t("sprites.interface.noCompatibleSpriteImagesWereDropped"));
       return;
     }
-    const response = await window.electronAPI.importDroppedAssets('sprites', compatible);
+    const response = await window.electronAPI.importDroppedAssets(sourceFolder, compatible);
     if (response?.status === 'success' && response.files?.length > 0) {
-      message.success(`${response.files.length} sprite(s) imported`);
+      message.success(t("sprites.interface.spriteSImported", { value0: String(response.files.length) }));
       window.dispatchEvent(new CustomEvent('gba-studio:assets-reloaded'));
       await loadSprites();
-    } else if (response?.status === 'success') message.error('No sprite files were imported. Check that the dropped files are accessible and supported.');
+    } else if (response?.status === 'success') message.error(t("sprites.interface.noSpriteFilesWereImportedCheckThat"));
     else if (response?.status === 'error') message.error(response.message);
   };
-
-  useEffect(() => {
-    setSelectedId(settings?.playerSpriteId ?? null);
-  }, [settings?.playerSpriteId]);
 
   useEffect(() => {
     setSpriteNameInput(selectedSprite?.name.replace(/\.[^/.]+$/, '') ?? '');
@@ -542,21 +600,15 @@ const SpriteEditor: React.FC = () => {
 
   useEffect(() => {
     if (!isPlaying || animationPreviewFrames.length === 0) return;
-    const previewFps = ANIMATION_SPEED_OPTIONS[previewAnimationSpeed]?.fps ?? 0;
+    const previewFps = localizedANIMATION_SPEED_OPTIONS[previewAnimationSpeed]?.fps ?? 0;
     if (previewFps <= 0) return;
     const timer = window.setInterval(() => {
-      const currentIndex = animationPreviewFrames.findIndex(frame => frame.kind === 'canvas'
-        ? frame.frameId === selectedCanvasFrameId
-        : selectedCanvasFrameId === null && frame.frame === selectedFrame);
+      const currentIndex = animationPreviewFrames.findIndex(frame => frame.frameId === selectedCanvasFrameId);
       const nextFrame = animationPreviewFrames[(currentIndex + 1 + animationPreviewFrames.length) % animationPreviewFrames.length];
-      if (nextFrame.kind === 'canvas') setSelectedCanvasFrameId(nextFrame.frameId);
-      else {
-        setSelectedCanvasFrameId(null);
-        setSelectedFrame(nextFrame.frame);
-      }
+      setSelectedCanvasFrameId(nextFrame.frameId);
     }, Math.max(16, Math.round(1000 / previewFps)));
     return () => window.clearInterval(timer);
-  }, [animationPreviewFrames, isPlaying, previewAnimationSpeed, selectedCanvasFrameId, selectedFrame]);
+  }, [animationPreviewFrames, isPlaying, previewAnimationSpeed, selectedCanvasFrameId]);
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -567,7 +619,6 @@ const SpriteEditor: React.FC = () => {
 
   useEffect(() => {
     if (!selectedSprite) {
-      setPreview(null);
       setSourceSelection(null);
       setImageSize({ width: 0, height: 0 });
       return;
@@ -600,22 +651,15 @@ const SpriteEditor: React.FC = () => {
         context.drawImage(image, tileX * frameWidth, tileY * frameHeight, frameWidth, frameHeight, 0, 0, frameWidth, frameHeight);
         return canvas.toDataURL('image/png');
       });
-      const directionRow = rows >= 4 ? directionRows[direction] : 0;
-      const directionFrames = Array.from({ length: Math.min(framesPerDirection, columns) }, (_, frame) => directionRow * columns + frame);
       setTilePreviews(tiles);
-      setFramePreviews(directionFrames.map(tileIndex => tiles[tileIndex] ?? ''));
 
     };
-    image.onerror = () => { if (!cancelled) setPreview(null); };
+    image.onerror = () => { if (!cancelled) setTilePreviews([]); };
     void loadPaletteTransparentImage(selectedSprite.path).then(source => {
       if (!cancelled) image.src = source?.toDataURL() ?? selectedSprite.path;
     });
     return () => { cancelled = true; };
-  }, [direction, frameHeight, frameWidth, framesPerDirection, selectedSprite]);
-
-  useEffect(() => {
-    setPreview(tilePreviews[selectedFrame] ?? null);
-  }, [selectedFrame, tilePreviews]);
+  }, [frameHeight, frameWidth, selectedSprite]);
 
   useEffect(() => {
     let cancelled = false;
@@ -628,7 +672,6 @@ const SpriteEditor: React.FC = () => {
 
   const exportFrameSize = getAnimationCanvasFrameSize(frameWidth, frameHeight, animationStates.flatMap(state => state.animations));
   const animationCanvasSources = [
-    ...(selectedAnimation?.frames ?? []).map(frame => tilePreviews[frame] ?? ''),
     ...(selectedAnimation?.canvasFrames ?? []).map(frame => canvasFramePreviews[frame.id] ?? ''),
   ];
   const animationCanvasSourceSignature = animationCanvasSources.join('|');
@@ -652,7 +695,12 @@ const SpriteEditor: React.FC = () => {
 
     let cancelled = false;
     const image = new window.Image();
-    image.onload = () => {
+    image.onload = async () => {
+      const usedSlots = new Set(canvasFrames.flatMap(frame => frame.pieces.map(piece => piece.paletteSlot)));
+      const recolored = new Map(await Promise.all(paletteSlots
+        .filter(slot => usedSlots.has(Number(slot.id.slice(9))))
+        .map(async slot => [Number(slot.id.slice(9)), await loadPaletteTransparentImage(selectedSprite.path, slot.colors)] as const)));
+      if (cancelled) return;
       const previews = canvasFrames.reduce<Record<string, string>>((result, frame) => {
         const canvas = document.createElement('canvas');
         canvas.width = frame.width;
@@ -667,7 +715,7 @@ const SpriteEditor: React.FC = () => {
             context.scale(piece.flipX ? -1 : 1, piece.flipY ? -1 : 1);
           }
           context.drawImage(
-            image,
+            (piece.paletteSlot === undefined ? undefined : recolored.get(piece.paletteSlot)) ?? image,
             piece.sourceX,
             piece.sourceY,
             piece.width,
@@ -688,7 +736,7 @@ const SpriteEditor: React.FC = () => {
       image.src = source?.toDataURL() ?? selectedSprite.path;
     });
     return () => { cancelled = true; };
-  }, [canvasFrames, selectedSprite]);
+  }, [canvasFrames, selectedSprite, paletteSlots]);
 
   useEffect(() => {
     if (!selectedSprite || !sourceSelection) {
@@ -746,21 +794,18 @@ const SpriteEditor: React.FC = () => {
     setSelectedStateId(state.id);
     setSelectedPieceId(null);
     setSelectedAnimationId(firstAnimation?.id ?? '');
-    setSelectedFrame(firstAnimation?.frames[0] ?? 0);
     setSelectedCanvasFrameId(firstAnimation?.canvasFrames?.[0]?.id ?? null);
-    setIsPlaying(false);
+    if (state.id !== selectedState?.id) setIsPlaying(false);
   };
 
   const addState = () => {
-    const id = `state-${Date.now()}`;
-    const type = 'four-directions-movement';
-    const stateFlipRightToCreateLeftFacingFrames = selectedState?.flipRightToCreateLeftFacingFrames ?? true;
-    const stateAnimations = animationsForType(type, [], stateFlipRightToCreateLeftFacingFrames).map((animation, index) => index === 0
-      ? { ...animation, frames: [], canvasFrames: [{ id: `canvas-frame-${Date.now()}`, width: Math.max(8, frameWidth), height: Math.max(16, frameHeight), pieces: [] }] }
-      : animation);
+    const id = uuidv4();
+    const type = sourceFolder === 'sprites' ? 'four-directions-movement' : 'fixed-direction';
+    const stateFlipRightToCreateLeftFacingFrames = flipRightToCreateLeftFacingFrames;
+    const stateAnimations = animationsForType(type, [], stateFlipRightToCreateLeftFacingFrames, frameWidth, frameHeight);
     const nextState: ISpriteAnimationState = {
       id,
-      name: 'New State',
+      name: 'Default',
       type,
       flipRightToCreateLeftFacingFrames: stateFlipRightToCreateLeftFacingFrames,
       animations: stateAnimations,
@@ -772,7 +817,7 @@ const SpriteEditor: React.FC = () => {
 
   const changeAnimationType = (type: string) => {
     if (!selectedState) return;
-    const nextAnimations = animationsForType(type, selectedState.animations, flipRightToCreateLeftFacingFrames);
+    const nextAnimations = animationsForType(type, selectedState.animations, flipRightToCreateLeftFacingFrames, frameWidth, frameHeight);
     updateSettings({
       playerAnimationStates: animationStates.map(state => state.id === selectedState.id
         ? { ...state, type, animations: nextAnimations }
@@ -786,7 +831,7 @@ const SpriteEditor: React.FC = () => {
 
   const changeFlipRightToCreateLeftFacingFrames = (checked: boolean) => {
     if (!selectedState) return;
-    const nextAnimations = animationsForType(selectedState.type, selectedState.animations, checked);
+    const nextAnimations = animationsForType(selectedState.type, selectedState.animations, checked, frameWidth, frameHeight);
     const nextStates = animationStates.map(state => state.id === selectedState.id
       ? { ...state, flipRightToCreateLeftFacingFrames: checked, animations: nextAnimations }
       : state);
@@ -807,13 +852,6 @@ const SpriteEditor: React.FC = () => {
     }
   };
 
-  const removeFrame = (framePosition: number) => {
-    if (!selectedAnimation || frameCount <= 1) return;
-    const nextFrames = selectedAnimation.frames.filter((_, index) => index !== framePosition);
-    updateAnimations(animations.map(animation => animation.id === selectedAnimation.id ? { ...animation, frames: nextFrames } : animation));
-    if (!nextFrames.includes(selectedFrame)) setSelectedFrame(nextFrames[0] ?? 0);
-  };
-
   const updateCanvasFrames = (nextCanvasFrames: ISpriteCanvasFrame[]) => {
     if (!selectedAnimation) return;
     updateAnimations(animations.map(animation => animation.id === selectedAnimation.id
@@ -822,7 +860,7 @@ const SpriteEditor: React.FC = () => {
   };
 
   const updateCanvasDimension = (dimension: 'width' | 'height', value: number) => {
-    const normalizedValue = Math.max(dimension === 'height' ? 16 : 8, Math.ceil(value / 8) * 8);
+    const normalizedValue = Math.max(dimension === 'height' ? minimumSelectionHeight : 8, Math.ceil(value / 8) * 8);
     updateSettings(dimension === 'width'
       ? { playerFrameWidth: normalizedValue }
       : { playerFrameHeight: normalizedValue });
@@ -833,18 +871,32 @@ const SpriteEditor: React.FC = () => {
 
   const addBlankFrame = () => {
     if (!selectedAnimation) return;
-    const id = `canvas-frame-${Date.now()}`;
+    const id = uuidv4();
     const sizeReference = selectedCanvasFrame ?? canvasFrames[canvasFrames.length - 1];
     const frame: ISpriteCanvasFrame = {
       id,
       width: Math.max(8, sizeReference?.width ?? frameWidth),
-      height: Math.max(16, sizeReference?.height ?? frameHeight),
+      height: Math.max(minimumSelectionHeight, sizeReference?.height ?? frameHeight),
       pieces: [],
     };
     updateCanvasFrames([...canvasFrames, frame]);
     setSelectedCanvasFrameId(id);
     setIsPlaying(false);
   };
+
+  useEffect(() => {
+    const addFrameOnPlus = (event: KeyboardEvent) => {
+      if (!(event.key === '+' || event.code === 'NumpadAdd')) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, [role="textbox"]'))) return;
+      if (!selectedSpriteResource || !selectedState || !selectedAnimation) return;
+      event.preventDefault();
+      event.stopPropagation();
+      addBlankFrame();
+    };
+    document.addEventListener('keydown', addFrameOnPlus);
+    return () => document.removeEventListener('keydown', addFrameOnPlus);
+  }, [selectedSpriteResource, selectedState, selectedAnimation, addBlankFrame]);
 
   const removeCanvasFrame = (frameId: string) => {
     if (frameCount <= 1) return;
@@ -854,11 +906,11 @@ const SpriteEditor: React.FC = () => {
   };
 
   const cloneCanvasFrame = (frame: ISpriteCanvasFrame) => {
-    const id = `canvas-frame-${Date.now()}`;
+    const id = uuidv4();
     const clone: ISpriteCanvasFrame = {
       ...frame,
       id,
-      pieces: frame.pieces.map((piece, index) => ({ ...piece, id: `piece-${Date.now()}-${index}` })),
+      pieces: frame.pieces.map(piece => ({ ...piece, id: uuidv4() })),
     };
     const index = canvasFrames.findIndex(item => item.id === frame.id);
     const nextFrames = [...canvasFrames];
@@ -868,25 +920,34 @@ const SpriteEditor: React.FC = () => {
     setIsPlaying(false);
   };
 
-  const previewCanvasFrameOrder = (targetId: string) => {
-    if (!draggedCanvasFrameId || draggedCanvasFrameId === targetId) return;
-    setCanvasDragOrder(previous => {
-      const order = previous ?? canvasFrames.map(frame => frame.id);
-      const sourceIndex = order.indexOf(draggedCanvasFrameId);
-      const targetIndex = order.indexOf(targetId);
-      if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) return order;
-      const nextOrder = [...order];
-      nextOrder.splice(sourceIndex, 1);
-      nextOrder.splice(targetIndex, 0, draggedCanvasFrameId);
-      return nextOrder;
+  const canvasOrderAtPointer = (event: React.DragEvent<HTMLDivElement>) => {
+    const drag = canvasDragSlots.current;
+    if (!drag) return null;
+    const x = event.clientX + drag.container.scrollLeft - drag.scrollLeft;
+    const y = event.clientY + drag.container.scrollTop - drag.scrollTop;
+    let target = 0, distance = Infinity;
+    drag.centers.forEach((center, index) => {
+      const next = (center.x - x) ** 2 + (center.y - y) ** 2;
+      if (next < distance) { target = index; distance = next; }
     });
+    const order = drag.ids.filter(id => id !== drag.sourceId);
+    order.splice(target, 0, drag.sourceId);
+    return order;
   };
-
-  const commitCanvasFrameOrder = () => {
-    if (!canvasDragOrder) return;
-    const framesById = new Map(canvasFrames.map(frame => [frame.id, frame]));
-    const orderedFrames = canvasDragOrder.map(id => framesById.get(id)).filter((frame): frame is ISpriteCanvasFrame => Boolean(frame));
-    if (orderedFrames.length === canvasFrames.length) updateCanvasFrames(orderedFrames);
+  const previewCanvasFrameOrder = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const order = canvasOrderAtPointer(event);
+    if (order) setCanvasDragOrder(previous => previous?.every((id, index) => id === order[index]) ? previous : order);
+  };
+  const endCanvasFrameDrag = () => {
+    canvasDragSlots.current = null;
+    setDraggedCanvasFrameId(null);
+    setCanvasDragOrder(null);
+  };
+  const commitCanvasFrameOrder = (event: React.DragEvent<HTMLDivElement>) => {
+    const order = canvasOrderAtPointer(event);
+    if (order) updateCanvasFrames(order.map(id => canvasFrames.find(frame => frame.id === id)!));
+    endCanvasFrameDrag();
   };
 
   const setFrameDragImage = (event: React.DragEvent<HTMLDivElement>) => {
@@ -909,34 +970,18 @@ const SpriteEditor: React.FC = () => {
     window.setTimeout(() => dragImage.remove(), 0);
   };
 
-  const cloneIndexedFrame = (framePosition: number) => {
-    if (!selectedAnimation) return;
-    const nextFrames = [...selectedAnimation.frames];
-    nextFrames.splice(framePosition + 1, 0, selectedAnimation.frames[framePosition]);
-    updateAnimations(animations.map(animation => animation.id === selectedAnimation.id ? { ...animation, frames: nextFrames } : animation));
-    setIsPlaying(false);
-  };
-
-  const reorderIndexedFrames = (sourcePosition: number, targetPosition: number) => {
-    if (!selectedAnimation || sourcePosition === targetPosition) return;
-    const nextFrames = [...selectedAnimation.frames];
-    const [moved] = nextFrames.splice(sourcePosition, 1);
-    nextFrames.splice(targetPosition, 0, moved);
-    updateAnimations(animations.map(animation => animation.id === selectedAnimation.id ? { ...animation, frames: nextFrames } : animation));
-  };
-
   const placeSelection = (anchorX = 0, anchorY = 0) => {
     if (!selectedCanvasFrame || !sourceSelection) return;
-    const baseX = Math.min(Math.max(0, selectedCanvasFrame.width - sourceSelection.width), Math.max(0, anchorX));
-    const baseY = Math.min(Math.max(0, selectedCanvasFrame.height - sourceSelection.height), Math.max(0, anchorY));
     const pieces: ISpriteFramePiece[] = [];
     for (let dy = 0; dy < sourceSelection.height; dy += 16) for (let dx = 0; dx < sourceSelection.width; dx += 8) {
       const width = Math.min(8, sourceSelection.width - dx);
       const height = Math.min(16, sourceSelection.height - dy);
-      pieces.push({ id: `piece-${Date.now()}-${dy}-${dx}-${Math.random().toString(36).slice(2, 7)}`,
+      const x = anchorX + dx;
+      const y = anchorY + dy;
+      if (x + width <= 0 || y + height <= 0 || x >= selectedCanvasFrame.width || y >= selectedCanvasFrame.height) continue;
+      pieces.push({ id: uuidv4(),
         sourceX: sourceSelection.x + dx, sourceY: sourceSelection.y + dy, width, height,
-        x: Math.min(Math.max(0, selectedCanvasFrame.width - width), baseX + dx),
-        y: Math.min(Math.max(0, selectedCanvasFrame.height - height), baseY + dy) });
+        x, y });
     }
     updateCanvasFrames(canvasFrames.map(frame => frame.id === selectedCanvasFrame.id
       ? { ...frame, pieces: [...frame.pieces, ...pieces] }
@@ -951,9 +996,57 @@ const SpriteEditor: React.FC = () => {
     if (!selectedCanvasFrame || !selectedPiece) return;
     const selectedIds = new Set(selectedPieceIds.length ? selectedPieceIds : [selectedPiece.id]);
     updateCanvasFrames(canvasFrames.map(frame => frame.id === selectedCanvasFrame.id
-      ? { ...frame, pieces: frame.pieces.map(piece => selectedIds.has(piece.id) ? { ...piece, ...changes } : piece) }
+      ? { ...frame, pieces: frame.pieces.map(piece => {
+          if (!selectedIds.has(piece.id)) return piece;
+          const updated = { ...piece, ...changes };
+          if (updated.paletteSlot === undefined) delete updated.paletteSlot;
+          return updated;
+        }) }
       : frame));
   };
+
+  const canPastePieces = Boolean(!isPlaying && selectedCanvasFrame && pieceClipboard?.pieces.length
+    && pieceClipboard.spriteId === selectedId && pieceClipboard.project === settingUtils.projectPathFile);
+  const editPreviewClipboard = (command: string) => {
+    if (isPlaying || isModalOpen() || !selectedCanvasFrame || !selectedId) return;
+    if (command === 'copy' || command === 'cut') {
+      if (!selectedPieces.length) return;
+      setPieceClipboard({ spriteId: selectedId, project: settingUtils.projectPathFile, pieces: selectedPieces.map(piece => ({ ...piece })) });
+      if (command === 'cut') {
+        const ids = new Set(selectedPieces.map(piece => piece.id));
+        updateCanvasFrames(canvasFrames.map(frame => frame.id === selectedCanvasFrame.id
+          ? { ...frame, pieces: frame.pieces.filter(piece => !ids.has(piece.id)) } : frame));
+        setSelectedPieceId(null); setSelectedPieceIds([]);
+        setIsPlacingPiece(false); setIsReplacingPiece(false); setCanvasHoverPosition(null);
+      }
+    } else if (command === 'paste' && canPastePieces && pieceClipboard) {
+      const pieces = pieceClipboard.pieces.map(piece => ({ ...piece, id: uuidv4() }));
+      updateCanvasFrames(canvasFrames.map(frame => frame.id === selectedCanvasFrame.id
+        ? { ...frame, pieces: [...frame.pieces, ...pieces] } : frame));
+      setSelectedPieceId(pieces[0].id); setSelectedPieceIds(pieces.map(piece => piece.id));
+      setIsPlacingPiece(false); setIsReplacingPiece(false); setCanvasHoverPosition(null);
+    }
+  };
+  useEffect(() => {
+    const editingText = () => document.activeElement instanceof HTMLElement
+      && Boolean(document.activeElement.closest('input, textarea, [contenteditable="true"], [role="combobox"]'));
+    const onCommand = (event: Event) => {
+      if (!editingText()) editPreviewClipboard((event as CustomEvent<{ command: string }>).detail.command);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || editingText() || isModalOpen()) return;
+      const command = ({ c: 'copy', x: 'cut', v: 'paste' } as Record<string, string>)[event.key.toLowerCase()];
+      if (!command) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      editPreviewClipboard(command);
+    };
+    window.addEventListener('gba-studio:sprite-edit-command', onCommand);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('gba-studio:sprite-edit-command', onCommand);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  });
 
   const flipSelectedPieces = (axis: 'horizontal' | 'vertical') => {
     if (!selectedCanvasFrame || selectedPieces.length === 0) return;
@@ -983,9 +1076,10 @@ const SpriteEditor: React.FC = () => {
   };
 
   const beginPieceDrag = (event: React.MouseEvent<HTMLDivElement>, piece: ISpriteFramePiece) => {
-    if (isPlaying || !selectedCanvasFrame || !previewCanvasRef.current) return;
+    if (isPlaying || isPlacingPiece || !selectedCanvasFrame || !previewCanvasRef.current) return;
     event.preventDefault();
     event.stopPropagation();
+    if (event.ctrlKey || event.metaKey) return;
     const bounds = previewCanvasRef.current.getBoundingClientRect();
     const x = (event.clientX - bounds.left) * 100 / previewZoom;
     const y = (event.clientY - bounds.top) * 100 / previewZoom;
@@ -1030,8 +1124,8 @@ const SpriteEditor: React.FC = () => {
   };
 
   const placeSelectionAtCanvasPosition = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (!isPlacingPiece || !selectedCanvasFrame || !sourceSelection) return;
-    const bounds = event.currentTarget.getBoundingClientRect();
+    if (isPlaying || !isPlacingPiece || !selectedCanvasFrame || !sourceSelection || !previewCanvasRef.current) return;
+    const bounds = previewCanvasRef.current.getBoundingClientRect();
     const x = snapCanvasCoordinate((event.clientX - bounds.left) * 100 / previewZoom);
     const y = snapCanvasCoordinate((event.clientY - bounds.top) * 100 / previewZoom);
     placeSelection(x, y);
@@ -1065,12 +1159,13 @@ const SpriteEditor: React.FC = () => {
     setCanvasHoverPosition(null);
       return;
     }
-    const bounds = event.currentTarget.getBoundingClientRect();
+    const bounds = previewCanvasRef.current?.getBoundingClientRect();
+    if (!bounds) return;
     const rawX = snapCanvasCoordinate((event.clientX - bounds.left) * 100 / previewZoom);
     const rawY = snapCanvasCoordinate((event.clientY - bounds.top) * 100 / previewZoom);
     setCanvasHoverPosition({
-      x: Math.min(Math.max(0, selectedCanvasFrame.width - sourceSelection.width), Math.max(0, rawX)),
-      y: Math.min(Math.max(0, selectedCanvasFrame.height - sourceSelection.height), Math.max(0, rawY)),
+      x: rawX,
+      y: rawY,
     });
   };
 
@@ -1184,8 +1279,47 @@ const SpriteEditor: React.FC = () => {
     setSourceSelection({ x, y, width, height });
   };
 
-  const selectSprite = (id: string) => {
+  const selectSprite = (id: string | null) => {
+    explicitSelectionProject.current = spriteNavigationProjectId;
     setSelectedId(id);
+    window.electronAPI?.saveLastPositionSplitters?.({
+      projectId: spriteNavigationProjectId, spriteNavigation: { selectedSpriteId: id },
+    }).catch(error => console.error('Failed to save sprite selection:', error));
+  };
+
+  const requestDeleteSprite = (sprite: SpriteAsset) => {
+    if (isModalOpen()) return;
+    modal.confirm({
+      title: t('sprites.deleteTitle', { name: sprite.name }),
+      content: t('sprites.deleteConfirm'),
+      okText: t('common.delete'), cancelText: t('common.cancel'), okButtonProps: { danger: true },
+      onOk: async () => {
+        try {
+          const { folder } = sprite;
+          const response = folder === 'sprites'
+            ? await window.electronAPI.deleteProjectSpriteAsset(sprite.name)
+            : await window.electronAPI.deleteProjectImageAsset(folder, sprite.name);
+          if (response?.status !== 'success') { message.error(t('sprites.deleteError')); return; }
+          discoveredSpriteIds.current.delete(`${settingUtils.projectPathFile}:${folder}:${sprite.name}`);
+          setSprites(previous => previous.filter(item => item.id !== sprite.id));
+          const deletedIds = new Set<string>(response.deletedResourceIds ?? []);
+          setSpriteResources(previous => previous.map(resource => deletedIds.has(resource.id) || resource.id === sprite.id
+            || (resource.sourceFolder ?? 'sprites') === folder && resource.filename === sprite.name
+            ? { ...resource, _deleted: true, _saved: false } : resource));
+          selectSprite(null);
+          setSelectedStateId('');
+          setSelectedAnimationId('');
+          setSelectedCanvasFrameId(null);
+          setSelectedPieceId(null);
+          setSelectedPieceIds([]);
+          clearPaletteTransparentImageCache();
+          window.dispatchEvent(new CustomEvent('gba-studio:assets-reloaded'));
+        } catch (error) {
+          console.error('Unable to delete sprite:', error);
+          message.error(t('sprites.deleteError'));
+        }
+      },
+    });
   };
 
   const renameSelectedSprite = async () => {
@@ -1199,26 +1333,26 @@ const SpriteEditor: React.FC = () => {
     }
 
     const nextFilename = `${nextBaseName}${extension}`;
-    const response = await window.electronAPI.renameAsset('sprites', selectedSprite.name, nextFilename);
+    const response = await window.electronAPI.renameAsset(sourceFolder, selectedSprite.name, nextFilename);
     if (response?.status !== 'success') {
       console.error('Unable to rename sprite:', response?.message);
       setSpriteNameInput(currentBaseName);
       return;
     }
 
-    const nextId = nextFilename.replace(/\.[^/.]+$/, '');
     const previousId = selectedSprite.id;
-    const nextPath = `${selectedSprite.path.slice(0, selectedSprite.path.lastIndexOf('/') + 1)}${nextFilename}`;
+    const nextPath = `${selectedSprite.path.slice(0, selectedSprite.path.lastIndexOf('/') + 1)}${encodeURIComponent(nextFilename)}?sprite=${previousId}&revision=${uuidv4()}`;
+    discoveredSpriteIds.current.delete(`${settingUtils.projectPathFile}:${sourceFolder}:${selectedSprite.name}`);
+    discoveredSpriteIds.current.set(`${settingUtils.projectPathFile}:${sourceFolder}:${nextFilename}`, previousId);
+    const renamed = (sprite: ISpriteSettings) => sprite.id === previousId
+      ? { ...sprite, name: nextBaseName, filename: nextFilename, _saved: false } : sprite;
+    currentSpriteResources.current = currentSpriteResources.current.map(renamed);
+    clearPaletteTransparentImageCache();
     setSprites(previous => previous.map(sprite => sprite.id === previousId
-      ? { ...sprite, id: nextId, name: nextFilename, path: nextPath }
+      ? { ...sprite, name: nextFilename, path: nextPath }
       : sprite));
-    setSpriteResources(previous => previous.map(sprite => sprite.id === previousId
-      ? { ...sprite, id: nextId, name: nextId, filename: nextFilename, _saved: false }
-      : sprite));
-    setSelectedId(nextId);
-    if (settings?.playerSpriteId === previousId) {
-      setSettings(previous => ({ ...previous, playerSpriteId: nextId, _saved: false }));
-    }
+    setSpriteResources(previous => previous.map(renamed));
+    window.dispatchEvent(new CustomEvent('gba-studio:assets-reloaded', { detail: { origin: assetReloadOrigin.current } }));
   };
 
   const defaultStateName = selectedState
@@ -1233,18 +1367,13 @@ const SpriteEditor: React.FC = () => {
     });
   };
 
-  const chooseFrame = (frame: number) => {
-    setSelectedCanvasFrameId(null);
-    setSelectedFrame(frame);
-  };
-
   const autoGenerateAnimationFrames = () => {
     if (!selectedAnimation) {
-      message.warning('Selecione uma animação antes de gerar os frames.');
+      message.warning(t("sprites.interface.selectAnimationBeforeGenerating"));
       return;
     }
     if (!selectedSprite || imageSize.width <= 0 || imageSize.height <= 0) {
-      message.warning('Não foi possível carregar as dimensões do spritesheet.');
+      message.warning(t("sprites.interface.sheetDimensionsFailed"));
       return;
     }
     const generatedFrameWidth = Math.max(1, Math.floor(frameWidth));
@@ -1252,11 +1381,11 @@ const SpriteEditor: React.FC = () => {
     const columns = Math.floor(imageSize.width / generatedFrameWidth);
     const rows = Math.floor(imageSize.height / generatedFrameHeight);
     if (columns <= 0 || rows <= 0) {
-      message.warning('O spritesheet é menor que o tamanho de frame configurado.');
+      message.warning(t("sprites.interface.oSpritesheetMenorQueOTamanhoDe"));
       return;
     }
     if (imageSize.width % generatedFrameWidth !== 0 || imageSize.height % generatedFrameHeight !== 0) {
-      message.warning('O spritesheet não é divisível exatamente pelo tamanho de frame configurado; os pixels restantes serão ignorados.');
+      message.warning(t("sprites.interface.incompleteSheetEdges"));
     }
     const generatedCanvasFrames = Array.from({ length: columns * rows }, (_, frameIndex) => {
       const row = Math.floor(frameIndex / columns);
@@ -1267,18 +1396,18 @@ const SpriteEditor: React.FC = () => {
       for (let y = 0; y < generatedFrameHeight; y += 16) for (let x = 0; x < generatedFrameWidth; x += 8) {
         const width = Math.min(8, generatedFrameWidth - x);
         const height = Math.min(16, generatedFrameHeight - y);
-        pieces.push({ id: `piece-autogen-${Date.now()}-${frameIndex}-${x}-${y}`, sourceX: sourceX + x, sourceY: sourceY + y,
+        pieces.push({ id: uuidv4(), sourceX: sourceX + x, sourceY: sourceY + y,
           width, height, x, y });
       }
       return {
-        id: `canvas-frame-autogen-${Date.now()}-${frameIndex}`,
+        id: uuidv4(),
         width: generatedFrameWidth,
         height: generatedFrameHeight,
         pieces,
       };
     });
     if (!generatedCanvasFrames.length) {
-      message.warning('Não foi possível gerar frames válidos a partir deste spritesheet.');
+      message.warning(t("sprites.interface.frameGenerationFailed"));
       return;
     }
     const nextAnimations = animations.map(animation => ({
@@ -1292,25 +1421,14 @@ const SpriteEditor: React.FC = () => {
     setSelectedCanvasFrameId(generatedCanvasFrames[0].id);
     setSelectedPieceId(null);
     setSelectedPieceIds([]);
-    setSelectedFrame(0);
     setIsPlaying(false);
   };
 
   const stepFrame = (offset: -1 | 1) => {
-    if (animationPreviewFrames.length > 0) {
-      const currentIndex = animationPreviewFrames.findIndex(frame => frame.kind === 'canvas'
-        ? frame.frameId === selectedCanvasFrameId
-        : selectedCanvasFrameId === null && frame.frame === selectedFrame);
-      const nextIndex = (Math.max(0, currentIndex) + offset + animationPreviewFrames.length) % animationPreviewFrames.length;
-      const nextFrame = animationPreviewFrames[nextIndex];
-      if (nextFrame.kind === 'canvas') setSelectedCanvasFrameId(nextFrame.frameId);
-      else {
-        setSelectedCanvasFrameId(null);
-        setSelectedFrame(nextFrame.frame);
-      }
-      return;
-    }
-    chooseFrame(Math.min(tilePreviews.length - 1, Math.max(0, selectedFrame + offset)));
+    if (!animationPreviewFrames.length) return;
+    const currentIndex = animationPreviewFrames.findIndex(frame => frame.frameId === selectedCanvasFrameId);
+    const nextIndex = (Math.max(0, currentIndex) + offset + animationPreviewFrames.length) % animationPreviewFrames.length;
+    setSelectedCanvasFrameId(animationPreviewFrames[nextIndex].frameId);
   };
 
   const toggleSpritePanel = (panel: 'tiles' | 'frames') => {
@@ -1368,7 +1486,7 @@ const SpriteEditor: React.FC = () => {
   }
 
   return (
-    <ResourceEditorShell title="Sprites" library={null} customPanels>
+    <ResourceEditorShell assetKind="sprites" title={t("monitor.sprites")} library={null} customPanels>
       <Splitter.Panel defaultSize={260} min={220} collapsible={false}>
       <Flex ref={sidebarRef} data-testid="sprite-sidebar" vertical style={{ width: '100%', height: '100%', borderRight: `1px solid ${token.colorBorderSecondary}`, background: token.colorBgBase, overflow: 'hidden' }}>
         <Splitter layout="vertical" onResize={resizeSidebar} onResizeEnd={resizeSidebar}>
@@ -1377,13 +1495,13 @@ const SpriteEditor: React.FC = () => {
         <Flex align="center" justify="space-between" style={{ height: 40, flex: '0 0 40px', padding: '0 12px', background: token.colorBorder, color: '#fff' }}>
           <Flex align="center" role="button" tabIndex={0} aria-label={t('sprites.toggleSprites')} aria-expanded={sidebarSections.sprites} onClick={() => toggleSidebar('sprites')} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleSidebar('sprites'); } }} style={{ cursor: 'pointer' }}>
           <CaretRightOutlined rotate={sidebarSections.sprites ? 90 : 0} style={{ marginRight: 8 }} />
-          <Typography.Text strong style={{ color: '#fff' }}>SPRITES</Typography.Text>
+          <Typography.Text strong style={{ color: '#fff' }}>{t("sprites.interface.sprites")}</Typography.Text>
           </Flex>
-          <Tooltip placement="right" title="Search" color={token.colorBorder}><SearchOutlined style={{ padding: 4, borderRadius: token.borderRadius, backgroundColor: spriteSearchOpen ? token.colorPrimary : 'transparent', cursor: 'pointer' }} onClick={() => { setSpriteSearchOpen(previous => !previous); if (spriteSearchOpen) setSpriteSearch(''); }} /></Tooltip>
+          <Tooltip placement={tooltipSide} title={t("common.search")} color={token.colorBorder}><SearchOutlined style={{ padding: 4, borderRadius: token.borderRadius, backgroundColor: spriteSearchOpen ? token.colorPrimary : 'transparent', cursor: 'pointer' }} onClick={() => { setSpriteSearchOpen(previous => !previous); if (spriteSearchOpen) setSpriteSearch(''); }} /></Tooltip>
         </Flex>
         {sidebarSections.sprites && spriteSearchOpen && <Input
           allowClear
-          placeholder="Search sprites"
+          placeholder={t("sprites.search")}
           value={spriteSearch}
           onChange={event => setSpriteSearch(event.target.value)}
           style={{ margin: '8px 16px', width: 'calc(100% - 32px)', background: token.colorBgBase, border: `1px solid ${token.colorBorder}` }}
@@ -1391,7 +1509,7 @@ const SpriteEditor: React.FC = () => {
         {sidebarSections.sprites && <div onClick={event => {
           const target = event.target as HTMLElement;
           if (target.closest('.ant-list-item, input, button, [role="button"], .ant-input-affix-wrapper')) return;
-          setSelectedId(null);
+          selectSprite(null);
           setSelectedStateId('');
           setSelectedAnimationId('');
         }} style={{ flex: 1, minHeight: 0, overflow: 'auto', paddingInline: 16, paddingTop: 8, boxSizing: 'border-box' }}>{sprites.length === 0 ? (
@@ -1401,9 +1519,22 @@ const SpriteEditor: React.FC = () => {
             size="small"
             split={false}
             dataSource={filteredSprites}
-            renderItem={sprite => (
+            rowKey="id"
+            renderItem={(sprite, index) => (
+              <React.Fragment key={sprite.id}>
+              {(index === 0 || filteredSprites[index - 1].folder !== sprite.folder) && (
+                <Divider orientation={getLanguageDirection(language) === 'rtl' ? 'right' : 'left'} plain style={{ margin: '8px 0' }}>
+                  {t(SPRITE_LIBRARY_GROUPS.find(group => group.folder === sprite.folder)!.label)}
+                </Divider>
+              )}
               <List.Item
-                onClick={() => selectSprite(sprite.id)}
+                data-sprite-folder={sprite.folder}
+                tabIndex={0}
+                onClick={event => { event.currentTarget.focus(); selectSprite(sprite.id); }}
+                onKeyDown={event => {
+                  if (event.key === 'Delete') { event.preventDefault(); event.stopPropagation(); requestDeleteSprite(sprite); }
+                  else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selectSprite(sprite.id); }
+                }}
                 style={{
                   cursor: 'pointer',
                   padding: '4px 8px',
@@ -1415,6 +1546,7 @@ const SpriteEditor: React.FC = () => {
                   <Typography.Text ellipsis style={{ maxWidth: 180, color: token.colorText }}>{sprite.name}</Typography.Text>
                 </Space>
               </List.Item>
+              </React.Fragment>
             )}
           />
         )}</div>}
@@ -1426,7 +1558,7 @@ const SpriteEditor: React.FC = () => {
         <Flex align="center" justify="space-between" style={{ height: 40, flex: '0 0 40px', padding: '0 8px', background: token.colorBorder }}>
           <Flex align="center" role="button" tabIndex={0} aria-label={t('sprites.toggleStates')} aria-expanded={sidebarSections.states} onClick={() => toggleSidebar('states')} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleSidebar('states'); } }} style={{ cursor: 'pointer' }}>
             <CaretRightOutlined rotate={sidebarSections.states ? 90 : 0} style={{ marginRight: 8, color: '#fff' }} />
-            <Typography.Text strong style={{ color: '#fff' }}>ANIMATION STATES</Typography.Text>
+            <Typography.Text strong style={{ color: '#fff' }}>{t("sprites.interface.animationStates")}</Typography.Text>
           </Flex>
           <Flex gap={4}>
             <Tooltip title={t('sprites.addState')}><PlusOutlined role="button" tabIndex={0} aria-label={t('sprites.addState')} onClick={addState} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); addState(); } }} style={{ padding: 4, cursor: 'pointer' }} /></Tooltip>
@@ -1461,23 +1593,24 @@ const SpriteEditor: React.FC = () => {
             const animation = state.animations.find(animation => animation.id === animationId);
             if (!animation) return;
             setSelectedStateId(state.id); setSelectedAnimationId(animation.id);
-            setSelectedFrame(animation.frames[0] ?? 0); setSelectedCanvasFrameId(animation.canvasFrames?.[0]?.id ?? null);
-            setSelectedPieceId(null); setIsPlaying(false);
+            setSelectedPieceId(null); setSelectedPieceIds([]);
+            if (state.id !== selectedState?.id) setIsPlaying(false);
           }}
-          treeData={animationStates.filter(state => !stateSearch.trim() || `${state.name} ${state.animations.map(animation => animation.name).join(' ')}`.toLowerCase().includes(stateSearch.trim().toLowerCase())).map(state => ({
+          treeData={animationStates.filter(state => !stateSearch.trim() || `${state.name} ${state.animations.map(animation => `${animation.name} ${animationDisplayName(animation)}`).join(' ')}`.toLowerCase().includes(stateSearch.trim().toLowerCase())).map(state => ({
             key: JSON.stringify([state.id]),
             title: (
               <Flex align="center" justify="space-between" gap={6}>
-                <Typography.Text ellipsis>{state.name}</Typography.Text>
+      <Typography.Text ellipsis>{state.name}</Typography.Text>
                 <Popconfirm
-                  title="Delete animation state?"
-                  description="All frames in this state will be removed."
-                  okText="Delete"
+                  title={t('dialogs.deleteAnimationState')}
+                  description={t('dialogs.deleteAnimationDetail')}
+                  okText={t('common.delete')}
+                  cancelText={t('common.cancel')}
                   okButtonProps={{ danger: true }}
                   onConfirm={() => deleteState(state.id)}
                 >
                   <Button
-                    aria-label={`Delete state ${state.name}`}
+                    aria-label={t('dialogs.deleteStateAction', { name: state.name })}
                     danger
                     type="text"
                     size="small"
@@ -1487,9 +1620,9 @@ const SpriteEditor: React.FC = () => {
                 </Popconfirm>
               </Flex>
             ),
-            children: state.animations.filter(animation => !stateSearch.trim() || state.name.toLowerCase().includes(stateSearch.trim().toLowerCase()) || animation.name.toLowerCase().includes(stateSearch.trim().toLowerCase())).map(animation => ({
+            children: state.animations.filter(animation => !stateSearch.trim() || state.name.toLowerCase().includes(stateSearch.trim().toLowerCase()) || animation.name.toLowerCase().includes(stateSearch.trim().toLowerCase()) || animationDisplayName(animation).toLowerCase().includes(stateSearch.trim().toLowerCase())).map(animation => ({
               key: JSON.stringify([state.id, animation.id]),
-              title: <Button type="text" size="small" style={{ padding: 0, textAlign: 'left' }}>{animation.name}</Button>,
+              title: <Button type="text" size="small" style={{ padding: 0, textAlign: 'start' }}>{animationDisplayName(animation)}</Button>,
             })),
           }))}
         /></div>
@@ -1503,12 +1636,12 @@ const SpriteEditor: React.FC = () => {
       {selectedSprite && (
       <Splitter.Panel min={360}>
       <ResourceDropSurface onFiles={handleDroppedSprites} onAssetPath={path => handleDroppedSprites([path])} hint="Drop a sprite image here">
-      <Flex vertical style={{ width: '100%', height: '100%', minWidth: 0, background: token.colorBgBase, overflow: 'hidden' }}>
+      <Flex data-testid="sprite-center-view" vertical style={{ width: '100%', height: '100%', minWidth: 0, background: token.colorBgBase, overflow: 'hidden' }}>
         <Flex gap={8} align="center" justify="space-between" wrap="wrap" style={{ padding: 8, background: token.colorBorder, borderBottom: `1px solid ${token.colorBorderSecondary}` }}>
           <Flex gap={8} align="center" style={{ flex: 1, minWidth: 300 }}>
-            <Typography.Text strong style={{ color: '#fff', whiteSpace: 'nowrap' }}>PREVIEW</Typography.Text>
-            <Tooltip title="Previous frame"><Button size="small" icon={<StepBackwardOutlined />} onClick={() => stepFrame(-1)} /></Tooltip>
-            <Tooltip title={isPlaying ? 'Pause' : 'Play'}><Button size="small" icon={isPlaying ? <PauseOutlined /> : <PlaySquareOutlined />} onClick={() => {
+            <Typography.Text strong style={{ color: '#fff', whiteSpace: 'nowrap' }}>{t("sprites.interface.preview")}</Typography.Text>
+            <Tooltip title={t("sprites.previousFrame")}><Button size="small" icon={<StepBackwardOutlined />} onClick={() => stepFrame(-1)} /></Tooltip>
+            <Tooltip title={isPlaying ? t("sprites.pause") : t("topbar.play")}><Button size="small" icon={isPlaying ? <PauseOutlined /> : <PlaySquareOutlined />} onClick={() => {
               if (!isPlaying) {
                 setSelectedPieceId(null);
                 setSelectedPieceIds([]);
@@ -1519,26 +1652,34 @@ const SpriteEditor: React.FC = () => {
               }
               setIsPlaying(value => !value);
             }} /></Tooltip>
-            <Tooltip title="Next frame"><Button size="small" icon={<StepForwardOutlined />} onClick={() => stepFrame(1)} /></Tooltip>
-            <Typography.Text style={{ color: '#fff', whiteSpace: 'nowrap' }}>Speed</Typography.Text>
-            <Tooltip title="Preview speed uses the same animation speed levels as actors and settings.">
-              <Slider
+            <Tooltip title={t("sprites.nextFrame")}><Button size="small" icon={<StepForwardOutlined />} onClick={() => stepFrame(1)} /></Tooltip>
+            <Flex data-sprite-edit-controls="true" gap={4}>
+              {(['copy', 'cut', 'paste'] as const).map(command => <Tooltip key={command} title={`${t(`sprites.clipboard.${command}`)} (Ctrl+${command === 'copy' ? 'C' : command === 'cut' ? 'X' : 'V'})`}>
+                <span style={{ display: 'inline-flex' }}><Button size="small" aria-label={t(`sprites.clipboard.${command}`)} disabled={command === 'paste' ? !canPastePieces : isPlaying || !selectedPieces.length} icon={command === 'copy' ? <CopyOutlined /> : command === 'cut' ? <ScissorOutlined /> : <SnippetsOutlined />} onClick={() => editPreviewClipboard(command)} /></span>
+              </Tooltip>)}
+            </Flex>
+            <Typography.Text style={{ color: '#fff', whiteSpace: 'nowrap' }}>{t("sprites.interface.speed")}</Typography.Text>
+            <Tooltip title={t("sprites.interface.previewSpeedUsesTheSameAnimationSpeed")}>
+              <div style={{ flex: 1, minWidth: 160, maxWidth: 260, margin: '0 8px' }}>
+              <PointerSlider
+                ariaLabelForHandle={t('sprites.interface.speed')}
                 min={0}
-                max={ANIMATION_SPEED_OPTIONS.length - 1}
+                max={localizedANIMATION_SPEED_OPTIONS.length - 1}
                 step={1}
                 value={previewAnimationSpeed}
                 onChange={setPreviewAnimationSpeed}
-                style={{ flex: 1, minWidth: 160, maxWidth: 260, margin: '0 8px' }}
+                style={{ width: '100%', margin: 0 }}
               />
+              </div>
             </Tooltip>
             <Typography.Text style={{ color: '#fff', width: 108, whiteSpace: 'nowrap' }}>
-              {ANIMATION_SPEED_OPTIONS[previewAnimationSpeed]?.label} · {ANIMATION_SPEED_OPTIONS[previewAnimationSpeed]?.fps || 0} FPS
+              {localizedANIMATION_SPEED_OPTIONS[previewAnimationSpeed]?.label} · {localizedANIMATION_SPEED_OPTIONS[previewAnimationSpeed]?.fps || 0}  {t("sprites.interface.fps")}
             </Typography.Text>
           </Flex>
           <Flex gap={6} align="center">
 
-            <Typography.Text style={{ color: '#fff' }}>Tiles {tilePreviews.length} · Unique {new Set(tilePreviews).size}</Typography.Text>
-            <Tooltip title="Toggle grid"><Button size="small" type={showGrid ? 'primary' : 'default'} icon={<TableOutlined />} onClick={() => setShowGrid(value => !value)} /></Tooltip>
+            <Typography.Text style={{ color: '#fff' }}>{t("images.tiles")} {tilePreviews.length}  {t("sprites.interface.unique")} {new Set(tilePreviews).size}</Typography.Text>
+            <Tooltip title={t("sprites.toggleGrid")}><Button size="small" type={showGrid ? 'primary' : 'default'} icon={<TableOutlined />} onClick={() => setShowGrid(value => !value)} /></Tooltip>
           </Flex>
         </Flex>
 
@@ -1547,10 +1688,11 @@ const SpriteEditor: React.FC = () => {
         <Splitter.Panel size={spriteCenterHeight > 0 ? Math.max(180, spriteCenterHeight - (tilesPanelExpanded ? Number(tilesPanelSize) : NAVIGATION_HEADER_HEIGHT) - (framesPanelExpanded ? Number(framesPanelSize) : NAVIGATION_HEADER_HEIGHT)) : undefined} min={180}>
         <div style={{ position: 'relative', width: '100%', height: '100%', minHeight: 180, overflow: 'hidden' }}>
         <Flex
-          data-preview-viewport="true"
+          dir="ltr" data-preview-viewport="true"
           align="center"
           justify="center"
           onClick={event => {
+            if (isPlacingPiece) { marqueeDidMove.current = false; placeSelectionAtCanvasPosition(event); return; }
             if (marqueeDidMove.current) { marqueeDidMove.current = false; event.preventDefault(); return; }
             const target = event.target as HTMLElement;
             if (!target.closest('[data-canvas-piece="true"]') && !target.closest('[data-canvas-preview="true"]')) {
@@ -1564,15 +1706,15 @@ const SpriteEditor: React.FC = () => {
             changePreviewZoom(event.deltaY < 0 ? 1 : -1);
           }}
           onMouseDown={beginPieceMarquee}
-          onMouseMove={updatePieceMarquee}
+          onMouseMove={event => { updatePieceMarquee(event); updateCanvasHoverPosition(event); }}
           onMouseUp={finishPieceMarquee}
-          onMouseLeave={finishPieceMarquee}
+          onMouseLeave={() => { finishPieceMarquee(); setCanvasHoverPosition(null); }}
           ref={previewViewportRef}
           onPointerDown={beginViewportPan}
           onPointerMove={moveViewportPan}
           onPointerUp={endViewportPan}
           onPointerCancel={endViewportPan}
-          style={{ position: 'absolute', inset: 0, overflow: 'hidden', cursor: isPlaying ? 'not-allowed' : 'default', touchAction: 'none' }}
+          style={{ position: 'absolute', inset: 0, overflow: 'hidden', cursor: isPlaying ? 'not-allowed' : isPlacingPiece ? 'crosshair' : 'default', touchAction: 'none' }}
         >
           {displayedPreview ? (
             <div style={{ position: 'relative', flex: 'none', width: '100%', height: '100%' }}>
@@ -1585,6 +1727,7 @@ const SpriteEditor: React.FC = () => {
                   draggable={false}
                   onDragStart={event => event.preventDefault()}
                   onClick={event => {
+                    if (isPlacingPiece) return;
                     if (marqueeDidMove.current) { marqueeDidMove.current = false; event.preventDefault(); event.stopPropagation(); return; }
                     if ((event.target as HTMLElement).closest('[data-canvas-piece="true"]')) return;
                     if (selectedPieceId) {
@@ -1594,13 +1737,8 @@ const SpriteEditor: React.FC = () => {
                     }
                     placeSelectionAtCanvasPosition(event);
                   }}
-                  onMouseEnter={updateCanvasHoverPosition}
-                  onMouseMove={updateCanvasHoverPosition}
                   onMouseUp={() => { pieceDrag.current = null; }}
-                  onMouseLeave={() => {
-                    setCanvasHoverPosition(null);
-                  }}
-                  title={selectedCanvasFrame && sourceSelection && isPlacingPiece ? 'Click to place the selected source region · Esc to cancel' : undefined}
+                  title={selectedCanvasFrame && sourceSelection && isPlacingPiece ? t("sprites.interface.clickToPlaceTheSelectedSourceRegion") : undefined}
                   style={{
                     position: 'relative',
                     zIndex: 1,
@@ -1610,22 +1748,31 @@ const SpriteEditor: React.FC = () => {
                     overflow: 'visible',
                   }}
                 >
-                  <img src={displayedPreview} alt="Selected sprite frame" width={displayedFrameWidth * previewZoom / 100} height={displayedFrameHeight * previewZoom / 100} style={{ imageRendering: 'pixelated', display: 'block' }} />
+                  <img src={displayedPreview} alt={t("sprites.interface.selectedSpriteFrame")} width={displayedFrameWidth * previewZoom / 100} height={displayedFrameHeight * previewZoom / 100} style={{ imageRendering: 'pixelated', display: 'block' }} />
                   {selectedCanvasFrame?.pieces.map(piece => (
                     <div
                       key={piece.id}
                       data-canvas-piece="true"
-                      aria-label={`Tile at ${piece.x}, ${piece.y}`}
+                      aria-label={t("sprites.interface.tileAt", { value0: String(piece.x), value1: String(piece.y) })}
                       onMouseDown={event => beginPieceDrag(event, piece)}
-                      onClick={event => { event.preventDefault(); event.stopPropagation(); if (isPlaying) return; if (!selectedPieceIds.includes(piece.id)) { setSelectedPieceId(piece.id); setSelectedPieceIds([piece.id]); } }}
+                      data-selected={selectedPieceIds.includes(piece.id)}
+                      onClick={event => {
+                        event.preventDefault(); event.stopPropagation();
+                        if (isPlaying) return;
+                        if (event.ctrlKey || event.metaKey) {
+                          const ids = selectedPieceIds.includes(piece.id) ? selectedPieceIds.filter(id => id !== piece.id) : [...selectedPieceIds, piece.id];
+                          setSelectedPieceIds(ids);
+                          setSelectedPieceId(ids.includes(selectedPieceId ?? '') ? selectedPieceId : ids[ids.length - 1] ?? null);
+                        } else if (!selectedPieceIds.includes(piece.id)) { setSelectedPieceId(piece.id); setSelectedPieceIds([piece.id]); }
+                      }}
                       style={{ position: 'absolute', left: piece.x * previewZoom / 100, top: piece.y * previewZoom / 100,
                         width: piece.width * previewZoom / 100, height: piece.height * previewZoom / 100,
-                        boxSizing: 'border-box', border: selectedPieces.length <= 1 && piece.id === selectedPieceId ? `2px solid ${token.colorPrimary}` : 'none',
-                        background: selectedPieces.length <= 1 && piece.id === selectedPieceId ? 'rgba(22,119,255,.12)' : 'transparent', cursor: isPlaying ? 'not-allowed' : 'move', zIndex: 5 }}
+                        boxSizing: 'border-box', border: selectedPieceIds.includes(piece.id) ? `2px solid ${token.colorPrimary}` : 'none',
+                        background: selectedPieceIds.includes(piece.id) ? 'rgba(22,119,255,.12)' : 'transparent', cursor: isPlaying ? 'not-allowed' : 'move', pointerEvents: isPlacingPiece ? 'none' : undefined, zIndex: 5 }}
                     />
                   ))}
                   {selectedGroupBounds && <div
-                    aria-label={`${selectedPieces.length} tiles selected`}
+                    aria-label={t("sprites.interface.tilesSelected", { value0: String(selectedPieces.length) })}
                     style={{ position: 'absolute', left: selectedGroupBounds.x * previewZoom / 100, top: selectedGroupBounds.y * previewZoom / 100,
                       width: (selectedGroupBounds.right - selectedGroupBounds.x) * previewZoom / 100, height: (selectedGroupBounds.bottom - selectedGroupBounds.y) * previewZoom / 100,
                       border: `2px solid ${token.colorPrimary}`, boxSizing: 'border-box', background: 'rgba(22,119,255,.06)', pointerEvents: 'none', zIndex: 6 }}
@@ -1633,8 +1780,9 @@ const SpriteEditor: React.FC = () => {
                   {selectionMarquee && <div style={{ position: 'absolute', left: selectionMarquee.x * previewZoom / 100, top: selectionMarquee.y * previewZoom / 100, width: selectionMarquee.width * previewZoom / 100, height: selectionMarquee.height * previewZoom / 100, border: `1px solid ${token.colorPrimary}`, background: 'rgba(22,119,255,.15)', pointerEvents: 'none', zIndex: 7 }} />}
                   {selectedCanvasFrame && sourceSelection && sourceSelectionPreview && canvasHoverPosition && isPlacingPiece && (
                     <img
+                      data-sprite-placement-ghost="true"
                       src={sourceSelectionPreview}
-                      alt="Selected region placement preview"
+                      alt={t("sprites.interface.selectedRegionPlacementPreview")}
                       width={sourceSelection.width * previewZoom / 100}
                       height={sourceSelection.height * previewZoom / 100}
                       style={{
@@ -1676,14 +1824,14 @@ const SpriteEditor: React.FC = () => {
             </Flex>
             </div>
           ) : (
-            <Empty description={selectedSprite ? 'Unable to read sprite frame' : t('resources.emptyHint')} />
+            <Empty description={selectedSprite ? t("sprites.noFrame") : t('resources.emptyHint')} />
           )}
         </Flex>
           <Flex gap={4} align="center" style={{ position: 'absolute', zIndex: 10, top: 8, right: 8, padding: 4, borderRadius: token.borderRadius, background: token.colorBgElevated, boxShadow: token.boxShadow }}>
-          <Tooltip title="Recenter preview"><Button size="small" aria-label="Recenter preview" icon={<AimOutlined />} onClick={() => setPreviewPanOffset({ x: 0, y: 0 })} /></Tooltip>
-          <Tooltip title="Zoom out preview"><Button size="small" aria-label="Zoom out preview" icon={<ZoomOutOutlined />} onClick={() => changePreviewZoom(-1)} /></Tooltip>
-          <Typography.Text onClick={() => setPreviewZoom(100)} title="Reset preview zoom to 100%" style={{ width: 44, textAlign: 'center', cursor: 'pointer' }}>{previewZoom}%</Typography.Text>
-          <Tooltip title="Zoom in preview"><Button size="small" aria-label="Zoom in preview" icon={<ZoomInOutlined />} onClick={() => changePreviewZoom(1)} /></Tooltip>
+          <Tooltip title={t("sprites.interface.recenterPreview")}><Button size="small" aria-label={t("sprites.interface.recenterPreview")} icon={<AimOutlined />} onClick={() => setPreviewPanOffset({ x: 0, y: 0 })} /></Tooltip>
+          <Tooltip title={t("sprites.interface.zoomOutPreview")}><Button size="small" aria-label={t("sprites.interface.zoomOutPreview")} icon={<ZoomOutOutlined />} onClick={() => changePreviewZoom(-1)} /></Tooltip>
+          <Typography.Text onClick={() => setPreviewZoom(100)} title={t("sprites.interface.resetPreviewZoomTo100")} style={{ width: 44, textAlign: 'center', cursor: 'pointer' }}>{previewZoom}%</Typography.Text>
+          <Tooltip title={t("sprites.interface.zoomInPreview")}><Button size="small" aria-label={t("sprites.interface.zoomInPreview")} icon={<ZoomInOutlined />} onClick={() => changePreviewZoom(1)} /></Tooltip>
           <Tooltip title={snapToGrid ? t('sprites.snapOn') : t('sprites.snapOff')}>
             <Button size="small" aria-label={snapToGrid ? t('sprites.snapOn') : t('sprites.snapOff')} aria-pressed={snapToGrid}
               type={snapToGrid ? 'primary' : 'default'} icon={<BorderInnerOutlined />} onClick={() => setSnapToGrid(value => !value)} />
@@ -1694,7 +1842,7 @@ const SpriteEditor: React.FC = () => {
           ellipsis
           style={{ position: 'absolute', zIndex: 10, left: '50%', bottom: 8, maxWidth: 'calc(100% - 24px)', transform: 'translateX(-50%)', padding: '4px 8px', borderRadius: token.borderRadius, background: token.colorBgElevated, pointerEvents: 'none', textAlign: 'center' }}
         >
-          {`Editable frame · ${selectedCanvasFrame.width}×${selectedCanvasFrame.height} · ${selectedCanvasFrame.pieces.length} tiles`}
+          {t("sprites.interface.editableFrameTiles", { value0: String(selectedCanvasFrame.width), value1: String(selectedCanvasFrame.height), value2: String(selectedCanvasFrame.pieces.length) })}
         </Typography.Text>}
         </div>
         </Splitter.Panel>
@@ -1702,30 +1850,31 @@ const SpriteEditor: React.FC = () => {
         <Splitter.Panel size={tilesPanelExpanded ? tilesPanelSize : NAVIGATION_HEADER_HEIGHT} defaultSize={190} min={NAVIGATION_HEADER_HEIGHT} max={tilesPanelExpanded || spriteCenterResizing ? '50%' : NAVIGATION_HEADER_HEIGHT} style={{ minHeight: 0, overflow: 'hidden' }}>
         <Flex ref={tilesPanelRef} vertical style={{ height: '100%', background: token.colorBgBase, overflow: 'hidden' }}>
           <Flex align="center" justify="space-between" style={{ height: 40, flex: '0 0 40px', padding: '0 12px', background: token.colorBorder, color: '#fff' }}>
-            <Flex align="center" role="button" tabIndex={0} aria-label="Tiles" aria-expanded={tilesPanelExpanded}
+            <Flex align="center" role="button" tabIndex={0} aria-label={t("images.tiles")} aria-expanded={tilesPanelExpanded}
               onClick={() => toggleSpritePanel('tiles')}
               onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleSpritePanel('tiles'); } }}
               style={{ minWidth: 0, cursor: 'pointer' }}>
               <CaretRightOutlined rotate={tilesPanelExpanded ? 90 : 0} style={{ marginRight: 8, color: '#fff' }} />
-              <Typography.Text strong style={{ color: '#fff', whiteSpace: 'nowrap' }}>TILES</Typography.Text>
+              <Typography.Text strong style={{ color: '#fff', whiteSpace: 'nowrap' }}>{t("sprites.interface.tiles")}</Typography.Text>
             </Flex>
             {tilesPanelExpanded && <Space size={4} style={{ flex: 'none' }}>
-              <Tooltip title="Recenter tiles"><Button type="text" size="small" aria-label="Recenter tiles" icon={<AimOutlined />} style={{ padding: 4, borderRadius: token.borderRadius, color: '#fff', background: 'transparent' }} onClick={() => setTilesPanOffset({ x: 0, y: 0 })} /></Tooltip>
-              <Tooltip title="Zoom out tiles">
+              <Tooltip title={t("sprites.interface.recenterTiles")}><Button type="text" size="small" aria-label={t("sprites.interface.recenterTiles")} icon={<AimOutlined />} style={{ padding: 4, borderRadius: token.borderRadius, color: '#fff', background: 'transparent' }} onClick={() => setTilesPanOffset({ x: 0, y: 0 })} /></Tooltip>
+              <Tooltip title={t("sprites.interface.zoomOutTiles")}>
                 <Button type="text" size="small" icon={<ZoomOutOutlined />} style={{ padding: 4, borderRadius: token.borderRadius, color: '#fff', background: 'transparent' }} onClick={decreaseTilesZoom} />
               </Tooltip>
-              <span onClick={() => setSourceZoom(100)} title="Reset tiles zoom to 100%" style={{ width: 52, minWidth: 52, maxWidth: 52, flex: '0 0 52px', boxSizing: 'border-box', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', whiteSpace: 'nowrap', cursor: 'pointer' }}>
+              <span onClick={() => setSourceZoom(100)} title={t("sprites.interface.resetTilesZoomTo100")} style={{ width: 52, minWidth: 52, maxWidth: 52, flex: '0 0 52px', boxSizing: 'border-box', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', whiteSpace: 'nowrap', cursor: 'pointer' }}>
                 <Typography.Text style={{ flex: 'none', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', color: '#fff' }}>{sourceZoom}%</Typography.Text>
               </span>
-              <Tooltip title="Zoom in tiles">
+              <Tooltip title={t("sprites.interface.zoomInTiles")}>
                 <Button type="text" size="small" icon={<ZoomInOutlined />} style={{ padding: 4, borderRadius: token.borderRadius, color: '#fff', background: 'transparent' }} onClick={increaseTilesZoom} />
               </Tooltip>
-              <Button type="text" size="small" style={{ padding: 4, borderRadius: token.borderRadius, color: '#fff', background: 'transparent' }} onClick={() => placeSelection()} disabled={!selectedCanvasFrame || !sourceSelection}>Place at 0,0</Button>
+              <Button type="text" size="small" style={{ padding: 4, borderRadius: token.borderRadius, color: '#fff', background: 'transparent' }} onClick={() => placeSelection()} disabled={!selectedCanvasFrame || !sourceSelection}>{t("sprites.place")}</Button>
             </Space>}
           </Flex>
           {tilesPanelExpanded && <>
           <Typography.Text type="secondary" style={{ padding: '0 12px 8px' }}>
-            Drag a box over the original image, then click the editable canvas to place it once. Press Esc to cancel.
+
+            {t("sprites.interface.dragABoxOverTheOriginalImage")}
           </Typography.Text>
           <div
             onWheel={event => {
@@ -1733,7 +1882,7 @@ const SpriteEditor: React.FC = () => {
               event.preventDefault();
               setSourceZoom(value => getNextZoomStep(value, event.deltaY < 0 ? 1 : -1));
             }}
-            ref={tilesViewportRef}
+            dir="ltr" ref={tilesViewportRef}
             onPointerDown={beginViewportPan}
             onPointerMove={moveViewportPan}
             onPointerUp={endViewportPan}
@@ -1747,7 +1896,7 @@ const SpriteEditor: React.FC = () => {
               <div
                 role="application"
                 data-sprite-source="true"
-                aria-label="Sprite source selection"
+                aria-label={t("sprites.interface.spriteSourceSelection")}
                 ref={sourceSelectionRef}
                 onPointerDown={beginSourceSelection}
                 onPointerMove={resizeSourceSelection}
@@ -1769,7 +1918,7 @@ const SpriteEditor: React.FC = () => {
               >
                 <img
                   src={selectedSprite.path}
-                  alt="Original sprite sheet"
+                  alt={t("sprites.interface.originalSpriteSheet")}
                   draggable={false}
                   width={imageSize.width * sourceZoom / 100}
                   height={imageSize.height * sourceZoom / 100}
@@ -1808,10 +1957,11 @@ const SpriteEditor: React.FC = () => {
           </div>
           <Flex align="center" justify="space-between" gap={8} style={{ flex: 'none', padding: '6px 12px', borderTop: `1px solid ${token.colorBorderSecondary}` }}>
             <Typography.Text type="secondary" ellipsis>
-              {sourceSelection ? `Source X ${sourceSelection.x}, Y ${sourceSelection.y}, W ${sourceSelection.width}, H ${sourceSelection.height}` : 'Source: none'}
+              {sourceSelection ? t("sprites.interface.sourceXYWH", { value0: String(sourceSelection.x), value1: String(sourceSelection.y), value2: String(sourceSelection.width), value3: String(sourceSelection.height) }) : t("sprites.interface.sourceNone")}
             </Typography.Text>
             <Typography.Text type="secondary" style={{ whiteSpace: 'nowrap' }}>
-              Sheet: {imageSize.width} × {imageSize.height}
+
+              {t("sprites.interface.sheet")} {imageSize.width} × {imageSize.height}
             </Typography.Text>
           </Flex>
           </>}
@@ -1821,18 +1971,18 @@ const SpriteEditor: React.FC = () => {
         <Splitter.Panel size={framesPanelExpanded ? framesPanelSize : NAVIGATION_HEADER_HEIGHT} defaultSize={170} min={NAVIGATION_HEADER_HEIGHT} max={framesPanelExpanded || spriteCenterResizing ? '50%' : NAVIGATION_HEADER_HEIGHT} style={{ minHeight: 0, overflow: 'hidden' }}>
         <Flex ref={framesPanelRef} vertical style={{ height: '100%', minHeight: 0, background: token.colorBgBase, overflow: 'hidden' }}>
           <Flex align="center" justify="space-between" style={{ height: 40, flex: '0 0 40px', padding: '0 12px', background: token.colorBorder, color: '#fff' }}>
-            <Flex align="center" role="button" tabIndex={0} aria-label="Frames" aria-expanded={framesPanelExpanded}
+            <Flex align="center" role="button" tabIndex={0} aria-label={t("sprites.interface.frames")} aria-expanded={framesPanelExpanded}
               onClick={() => toggleSpritePanel('frames')}
               onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleSpritePanel('frames'); } }}
               style={{ minWidth: 0, cursor: 'pointer' }}>
               <CaretRightOutlined rotate={framesPanelExpanded ? 90 : 0} style={{ marginRight: 8, color: '#fff' }} />
-              <Typography.Text strong ellipsis style={{ color: '#fff', whiteSpace: 'nowrap' }}>FRAMES: {selectedAnimation?.name ?? direction.toUpperCase()}</Typography.Text>
+        <Typography.Text strong ellipsis style={{ color: '#fff', whiteSpace: 'nowrap' }}>{t("sprites.interface.frames2")} {selectedAnimation ? animationDisplayName(selectedAnimation) : t("events.switch.default")}</Typography.Text>
             </Flex>
-            {framesPanelExpanded && <Tooltip title="Auto-generate animation frames from the sprite sheet">
+            {framesPanelExpanded && <Tooltip title={t("sprites.interface.autoGenerateAnimationFramesFromTheSprite")}>
               <Button
                 type="text"
                 size="small"
-                aria-label="Auto-generate animation frames"
+                aria-label={t("sprites.interface.autoGenerateAnimationFrames")}
                 icon={<PlusOutlined />}
                 style={{ padding: 4, borderRadius: token.borderRadius, color: '#fff', background: 'transparent' }}
                 onClick={autoGenerateAnimationFrames}
@@ -1840,80 +1990,54 @@ const SpriteEditor: React.FC = () => {
             </Tooltip>}
           </Flex>
           {framesPanelExpanded && <>
-          <Flex gap={8} wrap="wrap" style={{ flex: 1, minHeight: 0, overflow: 'auto', alignContent: 'flex-start', padding: '12px 12px 12px' }}>
-            {(selectedAnimation?.frames ?? []).map((frameIndex, index) => {
-              const frame = tilePreviews[frameIndex];
-              if (!frame) return null;
-              return (
-              <div
-                key={`${frameIndex}-${index}`}
-                draggable
-                onMouseEnter={() => { if (!isDraggingFrame) setHoveredFrameKey(`indexed-${index}`); }}
-                onMouseLeave={() => setHoveredFrameKey(null)}
-                onDragStart={(event) => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('application/x-gba-studio-frame', 'indexed'); setFrameDragImage(event); setHoveredFrameKey(null); setDraggedIndexedFramePosition(index); }}
-                onDragEnd={() => setDraggedIndexedFramePosition(null)}
-                onDragOver={(event) => event.preventDefault()}
-                onDrop={(event) => { event.preventDefault(); event.stopPropagation(); if (draggedIndexedFramePosition !== null) reorderIndexedFrames(draggedIndexedFramePosition, index); setDraggedIndexedFramePosition(null); }}
-                style={{ position: 'relative', cursor: 'grab', opacity: draggedIndexedFramePosition === index ? 0.55 : 1 }}
-              >
-                <Button aria-pressed={selectedCanvasFrameId === null && frameIndex === selectedFrame} type={selectedCanvasFrameId === null && frameIndex === selectedFrame ? 'primary' : 'default'} onClick={() => chooseFrame(frameIndex)} style={{ width: 72, height: 72, boxSizing: 'border-box', padding: 4, background: '#fff', borderWidth: 3, borderColor: selectedCanvasFrameId === null && frameIndex === selectedFrame ? token.colorPrimary : 'transparent', pointerEvents: isDraggingFrame ? 'none' : undefined }}>
-                  <img
-                    src={frame}
-                    alt={`Frame ${frameIndex + 1}`}
-                    style={{ display: 'block', width: 64, height: 64, objectFit: 'contain', imageRendering: 'pixelated' }}
-                  />
-                </Button>
-                <Button aria-label={`Clone frame ${index + 1}`} shape="circle" size="small" icon={<CopyOutlined />} onClick={() => cloneIndexedFrame(index)} style={{ position: 'absolute', left: -6, top: -6, opacity: hoveredFrameKey === `indexed-${index}` ? 1 : 0, pointerEvents: hoveredFrameKey === `indexed-${index}` ? 'auto' : 'none', transition: 'opacity 120ms' }} />
-                <Button aria-label={`Remove frame ${index + 1}`} danger disabled={frameCount <= 1} shape="circle" size="small" icon={<DeleteOutlined />} onClick={() => removeFrame(index)} style={{ position: 'absolute', right: -6, top: -6, opacity: hoveredFrameKey === `indexed-${index}` ? 1 : 0, pointerEvents: hoveredFrameKey === `indexed-${index}` ? 'auto' : 'none', transition: 'opacity 120ms' }} />
-                <Typography.Text aria-label={`Frame ${index}`} style={{ position: 'absolute', right: -6, bottom: -6, minWidth: 20, height: 20, padding: '0 4px', borderRadius: 10, background: token.colorBgElevated, border: `1px solid ${token.colorBorder}`, color: token.colorText, fontSize: 11, lineHeight: '18px', textAlign: 'center', pointerEvents: 'none' }}>
-                  {index}
-                </Typography.Text>
-              </div>
-              );
-            })}
-            {(canvasDragOrder
-              ? canvasDragOrder.map(id => canvasFrames.find(frame => frame.id === id)).filter((frame): frame is ISpriteCanvasFrame => Boolean(frame))
-              : canvasFrames
-            ).map((frame, index) => (
+          <Flex dir="ltr" gap={8} wrap="wrap" style={{ flex: 1, minHeight: 0, overflow: 'auto', alignContent: 'flex-start', padding: '12px 12px 12px' }}>
+            {canvasFrames.map((frame, index) => (
               <div
                 key={frame.id}
+                data-canvas-frame-id={frame.id}
                 draggable
                 onMouseEnter={() => { if (!isDraggingFrame) setHoveredFrameKey(`canvas-${frame.id}`); }}
                 onMouseLeave={() => setHoveredFrameKey(null)}
-                onDragStart={(event) => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('application/x-gba-studio-frame', 'canvas'); setFrameDragImage(event); setHoveredFrameKey(null); setDraggedCanvasFrameId(frame.id); setCanvasDragOrder(canvasFrames.map(item => item.id)); }}
-                onDragEnd={() => { setDraggedCanvasFrameId(null); setCanvasDragOrder(null); }}
-                onDragOver={(event) => { event.preventDefault(); previewCanvasFrameOrder(frame.id); }}
-                onDrop={(event) => { event.preventDefault(); event.stopPropagation(); commitCanvasFrameOrder(); setDraggedCanvasFrameId(null); setCanvasDragOrder(null); }}
-                style={{ position: 'relative', cursor: 'grab', opacity: draggedCanvasFrameId === frame.id ? 0 : 1 }}
+                onDragStart={(event) => {
+                  const container = event.currentTarget.parentElement!;
+                  const cards = [...container.querySelectorAll<HTMLElement>('[data-canvas-frame-id]')];
+                  canvasDragSlots.current = { sourceId: frame.id, ids: canvasFrames.map(frame => frame.id), centers: cards.map(card => { const rect = card.getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }; }), container, scrollLeft: container.scrollLeft, scrollTop: container.scrollTop };
+                  event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('application/x-gba-studio-frame', 'canvas'); setFrameDragImage(event); setHoveredFrameKey(null); setDraggedCanvasFrameId(frame.id); setCanvasDragOrder(canvasFrames.map(frame => frame.id));
+                }}
+                onDragEnd={endCanvasFrameDrag}
+                onDragOver={previewCanvasFrameOrder}
+                onDrop={(event) => { event.preventDefault(); event.stopPropagation(); commitCanvasFrameOrder(event); }}
+                style={{ position: 'relative', order: canvasDragOrder?.indexOf(frame.id) ?? index, cursor: 'grab', opacity: draggedCanvasFrameId === frame.id ? 0 : 1 }}
               >
                 <Button
                   aria-pressed={frame.id === selectedCanvasFrameId}
                   type={frame.id === selectedCanvasFrameId ? 'primary' : 'default'}
-                  onClick={() => { setSelectedCanvasFrameId(frame.id); setSelectedPieceId(null); setSelectedPieceIds([]); setIsPlaying(false); }}
+                  onClick={() => { setSelectedCanvasFrameId(frame.id); setSelectedPieceId(null); setSelectedPieceIds([]); }}
                   style={{ width: 72, height: 72, minWidth: 72, maxWidth: 72, boxSizing: 'border-box', padding: 4, background: '#fff', borderWidth: 3, borderColor: frame.id === selectedCanvasFrameId ? token.colorPrimary : 'transparent', pointerEvents: isDraggingFrame ? 'none' : undefined }}
                 >
                   {canvasFramePreviews[frame.id] && (
                     <img
                       src={canvasFramePreviews[frame.id]}
-                      alt={`Editable frame ${index + 1}`}
+                      draggable={false}
+                      alt={t("sprites.interface.editableFrame", { value0: String(index + 1) })}
                       style={{ display: 'block', width: 64, height: 64, objectFit: 'contain', imageRendering: 'pixelated' }}
                     />
                   )}
                 </Button>
-                <Button aria-label={`Clone editable frame ${index + 1}`} shape="circle" size="small" icon={<CopyOutlined />} onClick={() => cloneCanvasFrame(frame)} style={{ position: 'absolute', left: -6, top: -6, opacity: hoveredFrameKey === `canvas-${frame.id}` ? 1 : 0, pointerEvents: hoveredFrameKey === `canvas-${frame.id}` ? 'auto' : 'none', transition: 'opacity 120ms' }} />
-                <Button aria-label={`Remove editable frame ${index + 1}`} danger disabled={frameCount <= 1} shape="circle" size="small" icon={<DeleteOutlined />} onClick={() => removeCanvasFrame(frame.id)} style={{ position: 'absolute', right: -6, top: -6, opacity: hoveredFrameKey === `canvas-${frame.id}` ? 1 : 0, pointerEvents: hoveredFrameKey === `canvas-${frame.id}` ? 'auto' : 'none', transition: 'opacity 120ms' }} />
-                <Typography.Text aria-label={`Frame ${(selectedAnimation?.frames.length ?? 0) + index}`} style={{ position: 'absolute', right: -6, bottom: -6, minWidth: 20, height: 20, padding: '0 4px', borderRadius: 10, background: token.colorBgElevated, border: `1px solid ${token.colorBorder}`, color: token.colorText, fontSize: 11, lineHeight: '18px', textAlign: 'center', pointerEvents: 'none' }}>
+                <Button aria-label={t("sprites.interface.cloneEditableFrame", { value0: String(index + 1) })} shape="circle" size="small" icon={<CopyOutlined />} onClick={() => cloneCanvasFrame(frame)} style={{ position: 'absolute', left: -6, top: -6, opacity: hoveredFrameKey === `canvas-${frame.id}` ? 1 : 0, pointerEvents: hoveredFrameKey === `canvas-${frame.id}` ? 'auto' : 'none', transition: 'opacity 120ms' }} />
+                <Button aria-label={t("sprites.interface.removeEditableFrame", { value0: String(index + 1) })} danger disabled={frameCount <= 1} shape="circle" size="small" icon={<DeleteOutlined />} onClick={() => removeCanvasFrame(frame.id)} style={{ position: 'absolute', right: -6, top: -6, opacity: hoveredFrameKey === `canvas-${frame.id}` ? 1 : 0, pointerEvents: hoveredFrameKey === `canvas-${frame.id}` ? 'auto' : 'none', transition: 'opacity 120ms' }} />
+                <Typography.Text aria-label={t("sprites.interface.frame", { value0: String((selectedAnimation?.frames.length ?? 0) + index) })} style={{ position: 'absolute', right: -6, bottom: -6, minWidth: 20, height: 20, padding: '0 4px', borderRadius: 10, background: token.colorBgElevated, border: `1px solid ${token.colorBorder}`, color: token.colorText, fontSize: 11, lineHeight: '18px', textAlign: 'center', pointerEvents: 'none' }}>
                   {(selectedAnimation?.frames.length ?? 0) + index}
                 </Typography.Text>
               </div>
             ))}
-            <Tooltip title="Create an empty editable frame">
+            <Tooltip title={t("sprites.createFrame")}>
               <Button
-                aria-label="Create an empty editable frame"
+                aria-label={t("sprites.createFrame")}
                 type="text"
                 icon={<PlusOutlined />}
                 onClick={addBlankFrame}
-                style={{ width: 72, height: 72, border: 'none', fontSize: 24, fontWeight: 700 }}
+                style={{ order: frameCount, width: 72, height: 72, border: 'none', fontSize: 24, fontWeight: 700 }}
               />
             </Tooltip>
           </Flex>
@@ -1928,9 +2052,11 @@ const SpriteEditor: React.FC = () => {
       )}
       {!selectedSprite && (
         <Splitter.Panel min={360}>
-          <Flex align="center" justify="center" style={{ width: '100%', height: '100%', background: token.colorBgContainer }}>
+          <ResourceDropSurface onFiles={handleDroppedSprites} onAssetPath={path => handleDroppedSprites([path])} hint="Drop a sprite image here">
+          <Flex data-testid="sprite-center-view" align="center" justify="center" style={{ width: '100%', height: '100%', background: token.colorBgContainer }}>
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('common.noItems')} />
           </Flex>
+          </ResourceDropSurface>
         </Splitter.Panel>
       )}
 
@@ -1938,18 +2064,33 @@ const SpriteEditor: React.FC = () => {
       <Splitter.Panel defaultSize={330} min={260} collapsible={false}>
         <Flex data-sprite-edit-controls="true" vertical gap={12} style={{ width: '100%', height: '100%', padding: 12, background: token.colorBgBase, overflow: 'auto' }}>
         {selectedCanvasFrame && selectedPiece ? <>
-          <Typography.Text strong>{selectedPieces.length > 1 ? `EDIT ${selectedPieces.length} TILES` : 'EDIT TILE'}</Typography.Text>
-          <Typography.Text type="secondary">Canvas {selectedCanvasFrame.width} × {selectedCanvasFrame.height}</Typography.Text>
-          <Typography.Text type="secondary">Origin X {canvasOriginX} · Y {canvasOriginY}</Typography.Text>
+          <Typography.Text strong>{selectedPieces.length > 1 ? t("sprites.interface.editTiles", { value0: String(selectedPieces.length) }) : t("sprites.interface.editTile")}</Typography.Text>
+          <Typography.Text type="secondary">{t("sprites.interface.canvas")} {selectedCanvasFrame.width} × {selectedCanvasFrame.height}</Typography.Text>
+          <Typography.Text type="secondary">{t("sprites.interface.originX")} {canvasOriginX} · Y {canvasOriginY}</Typography.Text>
           <Divider style={{ margin: '2px 0' }} />
           {selectedPieces.length <= 1 && <>
-          <Typography.Text type="secondary">Tile position</Typography.Text>
+          <Typography.Text type="secondary">{t("sprites.interface.tilePosition")}</Typography.Text>
           <Flex gap={8} style={{ width: '100%' }}>
             <InputNumber addonBefore="X" min={0} max={Math.max(0, selectedCanvasFrame.width - selectedPiece.width)} step={snapToGrid ? 8 : 1} value={selectedPiece.x} onChange={value => updateSelectedPiece({ x: value ?? 0 })} style={{ flex: 1, minWidth: 0 }} />
             <InputNumber addonBefore="Y" min={0} max={Math.max(0, selectedCanvasFrame.height - selectedPiece.height)} step={snapToGrid ? 8 : 1} value={selectedPiece.y} onChange={value => updateSelectedPiece({ y: value ?? 0 })} style={{ flex: 1, minWidth: 0 }} />
           </Flex>
-          <Typography.Text type="secondary">Source region · {selectedPiece.width} × {selectedPiece.height}</Typography.Text>
+          <Typography.Text type="secondary">{t("sprites.interface.sourceRegion")} {selectedPiece.width} × {selectedPiece.height}</Typography.Text>
           </>}
+          <Flex vertical gap={4}>
+          <Typography.Text type="secondary">{t('world.properties.colorize')}</Typography.Text>
+          <Select
+            aria-label={t('sprites.tilePalette.label')}
+            popupClassName="sprite-tile-palette-popup"
+            placeholder={t('sprites.tilePalette.mixed')}
+            disabled={isPlaying}
+            value={selectedPieces.every(piece => piece.paletteSlot === selectedPiece.paletteSlot) ? selectedPiece.paletteSlot ?? -1 : undefined}
+            status={selectedPieces.some(piece => piece.paletteSlot !== undefined && !paletteSlots.some(slot => Number(slot.id.slice(9)) === piece.paletteSlot)) ? 'warning' : undefined}
+            options={[{ value: -1, label: t('sprites.tilePalette.original'), colors: undefined }, ...paletteSlots.map(slot => ({ value: Number(slot.id.slice(9)), label: slot.name, colors: slot.colors }))]}
+            optionRender={option => <Space>{option.data.colors && <PaletteSwatch colors={option.data.colors} transparentIndex={0} />}{option.label}</Space>}
+            onChange={slot => updateSelectedPiece({ paletteSlot: slot === -1 ? undefined : slot })}
+            style={{ width: '100%' }}
+          />
+          </Flex>
           <Typography.Text type="secondary">{t('sprites.layers')}</Typography.Text>
           <Flex style={{ width: '100%', alignSelf: 'stretch' }}>
           <Space.Compact block style={{ width: '100%', display: 'flex' }}>
@@ -1963,15 +2104,15 @@ const SpriteEditor: React.FC = () => {
           </Flex>
           {selectedPieces.length <= 1 && <>
           <Button block type={isReplacingPiece ? 'primary' : 'default'} onClick={() => setIsReplacingPiece(value => !value)}>
-            {isReplacingPiece ? 'Choose replacement in tiles…' : 'Replace Tile'}
+            {isReplacingPiece ? t("sprites.interface.chooseReplacementInTiles") : t("sprites.interface.replaceTile")}
           </Button>
-          {isReplacingPiece && <Typography.Text type="secondary">Select a region in the source image to replace this tile.</Typography.Text>}
+          {isReplacingPiece && <Typography.Text type="secondary">{t("sprites.interface.selectARegionInTheSourceImage")}</Typography.Text>}
           </>}
           <Flex gap={8}>
-            <Button block type={selectedPieces.every(piece => piece.flipX) ? 'primary' : 'default'} onClick={() => flipSelectedPieces('horizontal')}>Flip H</Button>
-            <Button block type={selectedPieces.every(piece => piece.flipY) ? 'primary' : 'default'} onClick={() => flipSelectedPieces('vertical')}>Flip V</Button>
+            <Button disabled={sourceFolder === 'ui'} block type={selectedPieces.every(piece => piece.flipX) ? 'primary' : 'default'} onClick={() => flipSelectedPieces('horizontal')}>{t("sprites.interface.flipH")}</Button>
+            <Button disabled={sourceFolder === 'ui'} block type={selectedPieces.every(piece => piece.flipY) ? 'primary' : 'default'} onClick={() => flipSelectedPieces('vertical')}>{t("sprites.interface.flipV")}</Button>
           </Flex>
-          <Typography.Text type="secondary">Press Del to remove {selectedPieces.length > 1 ? 'these tiles' : 'this tile'}.</Typography.Text>
+          <Typography.Text type="secondary">{t("sprites.interface.pressDelToRemove")} {selectedPieces.length > 1 ? t("sprites.interface.theseTiles") : t("sprites.interface.thisTile")}.</Typography.Text>
         </> : <>
         <Flex vertical gap={4}>
           <NameInput
@@ -2001,7 +2142,7 @@ const SpriteEditor: React.FC = () => {
           />
         </Flex>
         <Divider style={{ margin: '0' }} />
-        <Typography.Text strong>SPRITE SETTINGS</Typography.Text>
+        <Typography.Text strong>{t("sprites.interface.spriteSettings")}</Typography.Text>
         <Typography.Text type="secondary">{t('sprites.stripOrientation')}</Typography.Text>
             <Tooltip title={t('sprites.stripOrientationHint')}>
               <Checkbox.Group aria-label={t('sprites.stripOrientation')} value={[stripOrientation]} options={[{ value: 'horizontal', label: t('sprites.horizontalStrip') }, { value: 'vertical', label: t('sprites.verticalStrip') }]} onChange={values => {
@@ -2009,12 +2150,12 @@ const SpriteEditor: React.FC = () => {
                 if (next === 'horizontal' || next === 'vertical') updateSettings({ playerAnimationStripOrientation: next });
               }} />
             </Tooltip>
-        <Typography.Text type="secondary">Canvas / Frame Size</Typography.Text>
+        <Typography.Text type="secondary">{t("sprites.interface.canvasFrameSize")}</Typography.Text>
         <Flex gap={8} style={{ width: '100%' }}>
           <InputNumber addonBefore="W" min={8} step={8} value={displayedFrameWidth} onChange={value => value && updateCanvasDimension('width', value)} style={{ flex: 1, minWidth: 0 }} />
-          <InputNumber addonBefore="H" min={16} step={8} value={displayedFrameHeight} onChange={value => value && updateCanvasDimension('height', value)} style={{ flex: 1, minWidth: 0 }} />
+          <InputNumber addonBefore="H" min={minimumSelectionHeight} step={8} value={displayedFrameHeight} onChange={value => value && updateCanvasDimension('height', value)} style={{ flex: 1, minWidth: 0 }} />
         </Flex>
-        <Typography.Text type="secondary">Canvas Origin</Typography.Text>
+        <Typography.Text type="secondary">{t("sprites.interface.canvasOrigin")}</Typography.Text>
         <Flex gap={8} style={{ width: '100%' }}>
           <InputNumber addonBefore="X" value={canvasOriginX} onChange={value => updateSettings({ playerCanvasOriginX: value ?? 0 })} style={{ flex: 1, minWidth: 0 }} />
           <InputNumber addonBefore="Y" value={canvasOriginY} onChange={value => updateSettings({ playerCanvasOriginY: value ?? 0 })} style={{ flex: 1, minWidth: 0 }} />
@@ -2026,7 +2167,7 @@ const SpriteEditor: React.FC = () => {
           onMouseEnter={() => setIsCollisionSettingsHovered(true)}
           onMouseLeave={() => setIsCollisionSettingsHovered(false)}
         >
-          <Typography.Text type="secondary">Collision Bounding Box</Typography.Text>
+          <Typography.Text type="secondary">{t("sprites.interface.collisionBoundingBox")}</Typography.Text>
           <Flex gap={8} style={{ width: '100%' }}>
             <InputNumber addonBefore="X" value={collisionX} onChange={value => updateSettings({ playerCollisionX: value ?? 0 })} style={{ flex: 1, minWidth: 0 }} />
             <InputNumber addonBefore="Y" value={collisionY} onChange={value => updateSettings({ playerCollisionY: value ?? 0 })} style={{ flex: 1, minWidth: 0 }} />
@@ -2037,28 +2178,36 @@ const SpriteEditor: React.FC = () => {
           </Flex>
         </Flex>
         <Divider style={{ margin: '2px 0' }} />
-        <Typography.Text strong>ANIMATION SETTINGS</Typography.Text>
+        <Typography.Text strong>{t("sprites.interface.animationSettings")}</Typography.Text>
         <Checkbox
           checked={flipRightToCreateLeftFacingFrames}
+          disabled={sourceFolder === 'ui'}
           onChange={event => changeFlipRightToCreateLeftFacingFrames(event.target.checked)}
         >
-          Flip 'Right' To Create 'Left' Facing Frames
+
+          {t("sprites.interface.flipRightToCreateLeftFacingFrames")}
         </Checkbox>
-        <Typography.Text type="secondary">Animation Type</Typography.Text>
+        <Typography.Text type="secondary">{t("sprites.interface.animationType")}</Typography.Text>
         <Select
           value={selectedState?.type ?? animationPreset}
+          aria-label={t('sprites.interface.animationType')}
           options={[
-            { value: 'fixed-direction', label: 'Fixed Direction' },
-            { value: 'fixed-direction-movement', label: 'Fixed Direction + Movement' },
-            { value: 'horizontal-directions', label: 'Horizontal Directions' },
-            { value: 'horizontal-directions-movement', label: 'Horizontal Directions + Movement' },
-            { value: 'four-directions', label: 'Four Directions' },
-            { value: 'four-directions-movement', label: 'Four Directions + Movement' },
-            { value: 'platformer-player', label: 'Platformer Player' },
-            { value: 'cursor', label: 'Cursor' },
-          ]}
+            { value: 'fixed-direction', label: t("sprites.interface.fixedDirection") },
+            { value: 'fixed-direction-movement', label: t("sprites.interface.fixedDirectionMovement") },
+            { value: 'horizontal-directions', label: t("sprites.interface.horizontalDirections") },
+            { value: 'horizontal-directions-movement', label: t("sprites.interface.horizontalDirectionsMovement") },
+            { value: 'four-directions', label: t("sprites.interface.fourDirections") },
+            { value: 'four-directions-movement', label: t("sprites.interface.fourDirectionsMovement") },
+            { value: 'eight-directions', label: t('sprites.interface.eightDirections') },
+            { value: 'eight-directions-movement', label: t('sprites.interface.eightDirectionsMovement') },
+            { value: 'platformer-player', label: t("sprites.interface.platformerPlayer") },
+            { value: 'cursor', label: t("sprites.interface.cursor") },
+          ].filter(option => sourceFolder === 'ui' ? option.value === 'fixed-direction'
+            : sourceFolder === 'sprites' || !option.value.endsWith('-movement'))}
           onChange={changeAnimationType}
         />
+        <Divider style={{ margin: '2px 0' }} />
+        <EditImageButton source={selectedSprite.path} />
         {imageSize.width > 0 && (imageSize.width % frameWidth !== 0 || imageSize.height % frameHeight !== 0) && (
           <Typography.Text type="danger">{t('sprites.invalidGrid')}</Typography.Text>
         )}

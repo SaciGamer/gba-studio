@@ -1,0 +1,72 @@
+name: GBA Studio CI
+
+on:
+  pull_request:
+    branches: [develop]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quick-check:
+    name: Quick checks and project persistence smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: true
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 20
+          cache: yarn
+          cache-dependency-path: yarn.lock
+
+      - name: Select the locked Yarn version
+        run: corepack prepare yarn@1.22.22 --activate
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Build main and renderer
+        run: |
+          yarn build:main
+          yarn build:renderer
+
+      - name: Run deterministic contract tests
+        run: |
+          node tests/actor-manager-contract.mjs
+          node tests/build-manifest.mjs
+          node tests/input-map-defaults.mjs
+          node tests/scene-sprite-budget.mjs
+          node tests/background-vram-plan.mjs
+          node tests/scene-color-budget-eligibility.mjs
+          node tests/shared-background-palette.mjs
+          node tests/scene-vram-budget.mjs
+          node tests/runtime-feature-manifest.mjs
+          node tests/actor-sprite-context.mjs
+          node tests/project-identity.mjs
+          node tests/project-resource-usage.mjs
+          node tests/tracker-note-effects.mjs
+          node tests/event-schema-version.mjs
+
+      - name: Verify save, close and reopen in Electron
+        run: xvfb-run --auto-servernum yarn playwright test tests/electron/image-animation-save.spec.js --workers=1
+
+      - name: Upload Playwright diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: quick-check-playwright-diagnostics
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 14

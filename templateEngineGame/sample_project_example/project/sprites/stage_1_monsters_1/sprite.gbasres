@@ -1,7 +1,7 @@
 {
   "_resourceType": "sprite",
   "_deleted": false,
-  "id": "stage_1_monsters_1",
+  "id": "60de6192-7ba6-45fc-bdde-3b2ddc010b46",
   "name": "stage_1_monsters_1",
   "filename": "stage_1_monsters_1.bmp",
   "imageWidth": 16,
@@ -19,54 +19,29 @@
   "playerCollisionHeight": 8,
   "playerAnimations": [
     {
-      "id": "idle",
+      "id": "23134b13-5b51-4621-9321-3ccf1e316bd7",
       "name": "Idle",
       "type": "idle",
       "frames": [],
       "canvasFrames": [
         {
-          "id": "canvas-frame-autogen-1791562806183-0",
+          "id": "d653db4e-5831-4459-b074-7eae1a5dbc6f",
           "width": 16,
           "height": 16,
           "pieces": [
             {
-              "id": "piece-autogen-1791562806183-0-0-0",
+              "id": "65f804db-7207-48c3-ba44-ce5046dbe4b2",
               "sourceX": 0,
-              "sourceY": 0,
+              "sourceY": 32,
               "width": 8,
               "height": 16,
               "x": 0,
               "y": 0
             },
             {
-              "id": "piece-autogen-1791562806183-0-8-0",
+              "id": "d257c932-1bd0-4d49-ac5f-666e4994caa9",
               "sourceX": 8,
-              "sourceY": 0,
-              "width": 8,
-              "height": 16,
-              "x": 8,
-              "y": 0
-            }
-          ]
-        },
-        {
-          "id": "canvas-frame-1793132164126",
-          "width": 16,
-          "height": 16,
-          "pieces": [
-            {
-              "id": "piece-1793132168290-0-0-sia45",
-              "sourceX": 0,
-              "sourceY": 16,
-              "width": 8,
-              "height": 16,
-              "x": 0,
-              "y": 0
-            },
-            {
-              "id": "piece-1793132168290-0-8-g8zr0",
-              "sourceX": 8,
-              "sourceY": 16,
+              "sourceY": 32,
               "width": 8,
               "height": 16,
               "x": 8,
@@ -74,32 +49,33 @@
             }
           ]
         }
-      ]
+      ],
+      "key": "idle"
     },
     {
-      "id": "moving",
+      "id": "0ef480ff-c5a1-44d5-9638-b14442e08968",
       "name": "Moving",
       "type": "movement",
       "frames": [],
       "canvasFrames": [
         {
-          "id": "canvas-frame-autogen-1791562784161-0",
+          "id": "d7d9987b-2b7d-4f2f-9a91-b0a621a5e78b",
           "width": 16,
           "height": 16,
           "pieces": [
             {
-              "id": "piece-autogen-1791562784161-0-0-0",
+              "id": "61ed15fc-00a1-44c4-bd09-1414786f8340",
               "sourceX": 0,
-              "sourceY": 0,
+              "sourceY": 32,
               "width": 8,
               "height": 16,
               "x": 0,
               "y": 0
             },
             {
-              "id": "piece-autogen-1791562784161-0-8-0",
+              "id": "41edba90-07d1-4d72-80f1-28bb3bed49d4",
               "sourceX": 8,
-              "sourceY": 0,
+              "sourceY": 32,
               "width": 8,
               "height": 16,
               "x": 8,
@@ -108,23 +84,23 @@
           ]
         },
         {
-          "id": "canvas-frame-autogen-1791562784161-1",
+          "id": "21a69361-f2bc-46b4-a504-2115be70921f",
           "width": 16,
           "height": 16,
           "pieces": [
             {
-              "id": "piece-autogen-1791562784161-1-0-0",
+              "id": "6d718eb6-db51-41b8-b752-b96b4e0c0cda",
               "sourceX": 0,
-              "sourceY": 16,
+              "sourceY": 48,
               "width": 8,
               "height": 16,
               "x": 0,
               "y": 0
             },
             {
-              "id": "piece-autogen-1791562784161-1-8-0",
+              "id": "2b71ab9b-5b3e-40dd-8c81-397df12cb9f8",
               "sourceX": 8,
-              "sourceY": 16,
+              "sourceY": 48,
               "width": 8,
               "height": 16,
               "x": 8,
@@ -132,28 +108,29 @@
             }
           ]
         }
-      ]
+      ],
+      "key": "moving"
     }
   ],
   "playerAnimationStates": [
     {
-      "id": "player",
+      "id": "62d7388a-656a-429c-8bd6-aa4af012257e",
       "name": "morcego",
       "type": "fixed-direction-movement",
       "animations": [
         {
-          "id": "idle",
+          "id": "219ccae6-b953-4a96-b499-0e1d00d71e5d",
           "name": "Idle",
           "type": "idle",
           "frames": [],
           "canvasFrames": [
             {
-              "id": "canvas-frame-autogen-1791562806183-0",
+              "id": "a3e561ae-ebe1-4105-8ba2-25b9e6a995b9",
               "width": 16,
               "height": 16,
               "pieces": [
                 {
-                  "id": "piece-autogen-1791562806183-0-0-0",
+                  "id": "ce512b25-a75f-46c5-a036-87ef8f144e8a",
                   "sourceX": 0,
                   "sourceY": 0,
                   "width": 8,
@@ -162,7 +139,7 @@
                   "y": 0
                 },
                 {
-                  "id": "piece-autogen-1791562806183-0-8-0",
+                  "id": "1f7b03f3-b463-4705-b531-b35f3ba6285f",
                   "sourceX": 8,
                   "sourceY": 0,
                   "width": 8,
@@ -173,12 +150,12 @@
               ]
             },
             {
-              "id": "canvas-frame-1793132164126",
+              "id": "b9d1eab4-e716-4fe2-8bd8-08b406bf838b",
               "width": 16,
               "height": 16,
               "pieces": [
                 {
-                  "id": "piece-1793132168290-0-0-sia45",
+                  "id": "6b0114e6-3cc6-4e4b-9e60-cc11aa4b6996",
                   "sourceX": 0,
                   "sourceY": 16,
                   "width": 8,
@@ -187,7 +164,7 @@
                   "y": 0
                 },
                 {
-                  "id": "piece-1793132168290-0-8-g8zr0",
+                  "id": "4d6848dc-007d-47ab-8d63-24492c104904",
                   "sourceX": 8,
                   "sourceY": 16,
                   "width": 8,
@@ -197,21 +174,22 @@
                 }
               ]
             }
-          ]
+          ],
+          "key": "idle"
         },
         {
-          "id": "moving",
+          "id": "1c2fcc93-6a0f-4179-98f6-c8a7d60e9b7d",
           "name": "Moving",
           "type": "movement",
           "frames": [],
           "canvasFrames": [
             {
-              "id": "canvas-frame-autogen-1791562784161-0",
+              "id": "1ac5d655-7ee4-4290-8b90-750bbcdd2724",
               "width": 16,
               "height": 16,
               "pieces": [
                 {
-                  "id": "piece-autogen-1791562784161-0-0-0",
+                  "id": "c9ce0ab4-f6e9-4d54-8fed-7d9d09cbda52",
                   "sourceX": 0,
                   "sourceY": 0,
                   "width": 8,
@@ -220,7 +198,7 @@
                   "y": 0
                 },
                 {
-                  "id": "piece-autogen-1791562784161-0-8-0",
+                  "id": "72e44a3d-2612-46bf-a139-a304cc8cfcaf",
                   "sourceX": 8,
                   "sourceY": 0,
                   "width": 8,
@@ -231,12 +209,12 @@
               ]
             },
             {
-              "id": "canvas-frame-autogen-1791562784161-1",
+              "id": "e5cd8927-103e-4afe-9307-f03bb02d6eab",
               "width": 16,
               "height": 16,
               "pieces": [
                 {
-                  "id": "piece-autogen-1791562784161-1-0-0",
+                  "id": "754ae1c4-7c45-4e1f-a28e-0c179bfdac33",
                   "sourceX": 0,
                   "sourceY": 16,
                   "width": 8,
@@ -245,7 +223,7 @@
                   "y": 0
                 },
                 {
-                  "id": "piece-autogen-1791562784161-1-8-0",
+                  "id": "a42531de-7fa7-4348-bfec-4242b4b87d07",
                   "sourceX": 8,
                   "sourceY": 16,
                   "width": 8,
@@ -255,29 +233,30 @@
                 }
               ]
             }
-          ]
+          ],
+          "key": "moving"
         }
       ]
     },
     {
-      "id": "state-1791314901378",
+      "id": "8c79055b-c02b-482e-a53f-ac6f5fe91806",
       "name": "goblin",
       "type": "fixed-direction-movement",
       "flipRightToCreateLeftFacingFrames": true,
       "animations": [
         {
-          "id": "idle",
+          "id": "23134b13-5b51-4621-9321-3ccf1e316bd7",
           "name": "Idle",
           "type": "idle",
           "frames": [],
           "canvasFrames": [
             {
-              "id": "canvas-frame-1791562822284",
+              "id": "d653db4e-5831-4459-b074-7eae1a5dbc6f",
               "width": 16,
               "height": 16,
               "pieces": [
                 {
-                  "id": "piece-1791562825438-0-0-op3jj",
+                  "id": "65f804db-7207-48c3-ba44-ce5046dbe4b2",
                   "sourceX": 0,
                   "sourceY": 32,
                   "width": 8,
@@ -286,7 +265,7 @@
                   "y": 0
                 },
                 {
-                  "id": "piece-1791562825438-0-8-lral5",
+                  "id": "d257c932-1bd0-4d49-ac5f-666e4994caa9",
                   "sourceX": 8,
                   "sourceY": 32,
                   "width": 8,
@@ -296,21 +275,22 @@
                 }
               ]
             }
-          ]
+          ],
+          "key": "idle"
         },
         {
-          "id": "moving",
+          "id": "0ef480ff-c5a1-44d5-9638-b14442e08968",
           "name": "Moving",
           "type": "movement",
           "frames": [],
           "canvasFrames": [
             {
-              "id": "canvas-frame-autogen-1791562867494-2",
+              "id": "d7d9987b-2b7d-4f2f-9a91-b0a621a5e78b",
               "width": 16,
               "height": 16,
               "pieces": [
                 {
-                  "id": "piece-autogen-1791562867494-2-0-0",
+                  "id": "61ed15fc-00a1-44c4-bd09-1414786f8340",
                   "sourceX": 0,
                   "sourceY": 32,
                   "width": 8,
@@ -319,7 +299,7 @@
                   "y": 0
                 },
                 {
-                  "id": "piece-autogen-1791562867494-2-8-0",
+                  "id": "41edba90-07d1-4d72-80f1-28bb3bed49d4",
                   "sourceX": 8,
                   "sourceY": 32,
                   "width": 8,
@@ -330,12 +310,12 @@
               ]
             },
             {
-              "id": "canvas-frame-autogen-1791562867494-3",
+              "id": "21a69361-f2bc-46b4-a504-2115be70921f",
               "width": 16,
               "height": 16,
               "pieces": [
                 {
-                  "id": "piece-autogen-1791562867494-3-0-0",
+                  "id": "6d718eb6-db51-41b8-b752-b96b4e0c0cda",
                   "sourceX": 0,
                   "sourceY": 48,
                   "width": 8,
@@ -344,7 +324,7 @@
                   "y": 0
                 },
                 {
-                  "id": "piece-autogen-1791562867494-3-8-0",
+                  "id": "2b71ab9b-5b3e-40dd-8c81-397df12cb9f8",
                   "sourceX": 8,
                   "sourceY": 48,
                   "width": 8,
@@ -354,7 +334,8 @@
                 }
               ]
             }
-          ]
+          ],
+          "key": "moving"
         }
       ]
     }

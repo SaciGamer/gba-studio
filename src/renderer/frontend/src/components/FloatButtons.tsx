@@ -1,9 +1,10 @@
 import { isModalOpen } from '@/utils/isModalOpen';
 import useAppContexts from '@/providers/contexts/AppContexts';
-import { LayoutFilled } from '@ant-design/icons';
+import { PanelsTopLeft } from 'lucide-react';
 import { Dropdown, FloatButton, Popover, Row, Tooltip } from 'antd';
 import React, { CSSProperties, useEffect, useState } from 'react';
 import { AntdToken } from './common/AntDToken';
+import { getLanguageDirection, useI18n } from '@/i18n/I18n';
 
 const FLOAT_BUTTON_SIZE = 50;
 const FLOAT_MENU_GAP = 8;
@@ -30,12 +31,14 @@ export interface IActions {
     type?: SubMenuType;
     items: {
       key: string;
+      label?: string;
       icon: React.ReactNode;
       iconSize?: number;
       tooltip?: string;
       active?: boolean;
       disabled?: boolean;
       separator?: boolean;
+      preserveActiveTool?: boolean;
       onClick: () => void;
     }[];
   };
@@ -47,11 +50,16 @@ interface IFloatButttons {
   onResetPanelSize?: () => void;
   onShowFloatButton?: (show: boolean) => void;
   showFloatButton?: boolean;
-  floatingPosition?: { left: number; top: number };
+  floatingPosition?: { left: number; right?: number; top: number };
 }
 
 const FloatButttons: React.FC<IFloatButttons> = ({ actions, onResetPanelSize, onShowFloatButton, showFloatButton, floatingPosition/*, updateActiveSubButton */}) => {
   const { token } = AntdToken();
+  const { t, language } = useI18n();
+  const isRtl = getLanguageDirection(language) === 'rtl';
+  const inlineStart = isRtl
+    ? `var(--gba-world-right, ${floatingPosition?.right ?? 0}px)`
+    : `var(--gba-world-left, ${floatingPosition?.left ?? 0}px)`;
 
   // const [activeButton, setActiveButton] = useState('select');
   // const [activeButtons, setActiveButtons] = useState<IActiveButtons>({activeButton: 'select', activeSubButton: ''});
@@ -103,7 +111,7 @@ const FloatButttons: React.FC<IFloatButttons> = ({ actions, onResetPanelSize, on
   useEffect(() => {
     const getShortcut = (tooltip?: string) => tooltip?.match(/\(([^)]+)\)/)?.[1]?.toLowerCase();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isModalOpen()) return;
+      if (event.defaultPrevented || isModalOpen()) return;
       if (event.ctrlKey || event.metaKey || event.altKey || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
       const key = event.key.toLowerCase();
       for (const action of actions) {
@@ -115,7 +123,7 @@ const FloatButttons: React.FC<IFloatButttons> = ({ actions, onResetPanelSize, on
         const subItem = action.subMenu?.items.find(item => !item.disabled && getShortcut(item.tooltip) === key);
         if (subItem) {
           event.preventDefault();
-          handleButtonClick(action.key, subItem.key);
+          if (!subItem.preserveActiveTool) handleButtonClick(action.key, subItem.key);
           subItem.onClick?.();
           return;
         }
@@ -134,7 +142,7 @@ const FloatButttons: React.FC<IFloatButttons> = ({ actions, onResetPanelSize, on
     ...(floatingPosition ? {
       position: 'fixed' as const,
       insetBlockStart: `var(--gba-world-top, ${floatingPosition.top}px)`,
-      insetInlineStart: `var(--gba-world-left, ${floatingPosition.left}px)`,
+      insetInlineStart: inlineStart,
     } : {}),
   };
 
@@ -162,7 +170,7 @@ const FloatButttons: React.FC<IFloatButttons> = ({ actions, onResetPanelSize, on
     position: floatingPosition ? 'fixed' : 'absolute',
     insetBlockStart: floatingPosition ? `var(--gba-world-top, ${floatingPosition.top}px)` : 15,
     insetBlockEnd: 'auto',
-    insetInlineStart: floatingPosition ? `calc(var(--gba-world-left, ${floatingPosition.left}px) + ${FLOAT_SUBMENU_OFFSET}px)` : 15 + FLOAT_SUBMENU_OFFSET,
+    insetInlineStart: floatingPosition ? `calc(${inlineStart} + ${FLOAT_SUBMENU_OFFSET}px)` : 15 + FLOAT_SUBMENU_OFFSET,
     insetInlineEnd: 'auto',
     flexDirection: 'row',  // Menu em Horizontal
   };
@@ -190,6 +198,8 @@ const FloatButttons: React.FC<IFloatButttons> = ({ actions, onResetPanelSize, on
   return (
     <>
       <FloatButton.Group 
+        data-testid="world-floating-menu"
+        className="gba-floating-toolbar"
         shape="square" 
         style={columnButtonStyle}
       >
@@ -226,15 +236,15 @@ const FloatButttons: React.FC<IFloatButttons> = ({ actions, onResetPanelSize, on
             return (
               <Dropdown
                 key={action.key}
-                placement="rightTop"
-                align={{ offset: [-24, 0] }}
+                placement={isRtl ? 'topRight' : 'topLeft'}
+                align={{ points: isRtl ? ['tr', 'cc'] : ['tl', 'cc'], offset: [0, 0] }}
                 menu={{ items: action.subMenu?.items.map(subItems => ({
                   key: subItems.key, 
                   label: (
-                    <Tooltip placement="rightTop" title={subItems.tooltip} color={token.colorBorder}>
+                    <Tooltip placement={isRtl ? 'leftTop' : 'rightTop'} title={subItems.tooltip} color={token.colorBorder}>
                       <Row>
-                        {React.isValidElement(subItems.icon) ? React.cloneElement(subItems.icon, { style: { ...baseIconStyle(action.iconSize), marginRight: 8 } }) : action.icon }
-                        <>{subItems.key}</>
+                        {React.isValidElement(subItems.icon) ? React.cloneElement(subItems.icon, { style: { ...baseIconStyle(action.iconSize), marginInlineEnd: 8 } }) : action.icon }
+                        <>{subItems.label ?? subItems.key}</>
                       </Row>
                     </Tooltip>
                   ),
@@ -242,21 +252,21 @@ const FloatButttons: React.FC<IFloatButttons> = ({ actions, onResetPanelSize, on
                   disabled: action.disabled || subItems.disabled,
                   onClick: () => {
                     if (action.disabled || subItems.disabled) return;
-                    handleButtonClick(action.key, subItems.key);
+                    if (!subItems.preserveActiveTool) handleButtonClick(action.key, subItems.key);
                     subItems.onClick?.();
                   }
                   })) 
                 }}
                 trigger={['click']}
               >
-                {btn}
+                <Tooltip placement={isRtl ? 'left' : 'right'} title={action.tooltip} color={token.colorBorder}>{btn}</Tooltip>
               </Dropdown>
             );
           }
             
           {/* Outras Opções */}
           return (
-            <Tooltip placement="right" key={action.key} title={action.tooltip} color={token.colorBorder}>
+            <Tooltip placement={isRtl ? 'left' : 'right'} key={action.key} title={action.tooltip} color={token.colorBorder}>
               {btn}
             </Tooltip>
           );
@@ -265,10 +275,10 @@ const FloatButttons: React.FC<IFloatButttons> = ({ actions, onResetPanelSize, on
         {showFloatButton && (
           <FloatButton
             shape="square"
-            aria-label="Restore navigator panel"
-            tooltip="Reopen the navigator panel"
+            aria-label={t("world.navigator.restoreNavigatorPanel")}
+            tooltip={t("world.navigator.reopenTheNavigatorPanel")}
             style={{ ...baseButtonStyle, borderBlockStart: `1px solid ${token.colorSplit}` }}
-            icon={<LayoutFilled style={{ ...baseIconStyle(), }} />}
+            icon={<PanelsTopLeft size="1em" aria-hidden style={baseIconStyle()} />}
             onClick={() => { onResetPanelSize?.(); onShowFloatButton?.(false); }} // Voltar ao tamanho original
           />
         )}
@@ -277,7 +287,7 @@ const FloatButttons: React.FC<IFloatButttons> = ({ actions, onResetPanelSize, on
       {/* Renderiza submenus */}
       {actions.map(action =>
         action.active && action.subMenu?.type && action.subMenu.type !== SubMenuType.DROPDOWN && action.subMenu ? (
-          <FloatButton.Group key={action.key} shape="square" style={subMenuStyle}>
+          <FloatButton.Group data-testid="world-floating-submenu" className="gba-floating-toolbar" key={action.key} shape="square" style={subMenuStyle}>
             {action.subMenu.items.map((subItem, index)  => {
               const subBtn = (
                 <FloatButton
@@ -287,7 +297,7 @@ const FloatButttons: React.FC<IFloatButttons> = ({ actions, onResetPanelSize, on
                   icon={React.isValidElement(subItem.icon) ? React.cloneElement(subItem.icon, { style: { ...baseIconStyle(subItem.iconSize) } }) : action.icon }
                   onClick={() => {
                     if (subItem.disabled) return;
-                    handleButtonClick(action.key, subItem.key);
+                    if (!subItem.preserveActiveTool) handleButtonClick(action.key, subItem.key);
                     subItem.onClick?.();
                   }}
                   style={{

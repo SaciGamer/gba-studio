@@ -51,19 +51,19 @@
       "command": "EVENT_ACTOR_SET_STATE",
       "args": {
         "actorId": "__PLAYER__",
-        "stateId": "state-1791400556442",
+        "stateId": "f31a576e-1c28-476f-b02a-bda9a4a5bd22",
         "__collapse": false
       }
     },
     {
       "id": "42839de5-16c1-4391-bb6f-c1c0e973227f",
+      "version": 1,
       "command": "EVENT_FADE_IN",
       "args": {
         "speed": 1,
         "__automatic": true,
         "__collapse": true
-      },
-      "version": 1
+      }
     },
     {
       "id": "b7fb2d42-11e6-4171-aeeb-218cea4eddbe",

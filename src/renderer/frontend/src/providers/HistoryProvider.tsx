@@ -1,6 +1,8 @@
 import { isModalOpen } from '@/utils/isModalOpen';
+import { isTextEditingTarget } from '@/utils/isTextEditingTarget';
 import { createHistorySnapshotCache } from './historySnapshot';
 import React, { ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { v4 as nextId } from 'uuid';
 import { BackgroundContext, ElementContext, PalettesContext, PrefabsContext, ProjectContext, SceneContext, ScriptsContext, SettingsContext, SettingsUtilsContext, SpriteContext, VariablesContext } from './Providers';
 
 type Snapshot = {
@@ -30,13 +32,11 @@ export const HistoryContext = createContext<HistoryContextValue | undefined>(und
 
 const clone = <T,>(value: T): T => value === undefined ? value : JSON.parse(JSON.stringify(value)) as T;
 
-const nextId = () => crypto.randomUUID();
-
-const duplicateEvents = (events: any[] | undefined): any[] | undefined => events?.map(event => ({
+const duplicateEvents = (events: any[] | undefined): any[] | undefined => Array.isArray(events) ? events.map(event => ({
   ...clone(event),
   id: nextId(),
   children: event.children ? Object.fromEntries(Object.entries(event.children).map(([key, items]) => [key, duplicateEvents(items as any[])])) : undefined,
-}));
+})) : events;
 
 const duplicateEventGraphs = (graphs: Record<string, any> | undefined): Record<string, any> | undefined => {
   if (!graphs) return graphs;
@@ -56,6 +56,12 @@ const duplicateScene = (source: any, scenes: any[]) => {
   const copied = clone(source) as any;
   const index = scenes.reduce((highest, scene) => Math.max(highest, Number(scene._index) || 0), -1) + 1;
   const sceneId = nextId();
+  const actorIds = new Map<string, string>();
+  const actors = source.actors?.map((actor: any) => {
+    const id = nextId();
+    actorIds.set(actor.id, id);
+    return { ...clone(actor), id, sceneId };
+  });
   return {
     ...copied,
     id: sceneId,
@@ -67,8 +73,12 @@ const duplicateScene = (source: any, scenes: any[]) => {
     x: typeof source.x === 'number' ? source.x + 16 : source.x,
     y: typeof source.y === 'number' ? source.y + 16 : source.y,
     collisions: source.collisions?.map((item: any) => ({ ...clone(item), id: nextId(), sceneId })),
-    triggers: source.triggers?.map((item: any) => ({ ...clone(item), id: nextId(), sceneId, script: duplicateEvents(item.script), onEnterScript: duplicateEvents(item.onEnterScript), onLeaveScript: duplicateEvents(item.onLeaveScript) })),
-    actors: source.actors?.map((item: any) => ({ ...clone(item), id: nextId(), sceneId })),
+    triggers: source.triggers?.map((item: any) => ({
+      ...clone(item), id: nextId(), sceneId,
+      activatorIds: item.activatorIds?.map((id: string) => actorIds.get(id) ?? id),
+      script: duplicateEvents(item.script), onEnterScript: duplicateEvents(item.onEnterScript), onLeaveScript: duplicateEvents(item.onLeaveScript),
+    })),
+    actors,
     spawnPoints: source.spawnPoints?.map((item: any) => ({ ...clone(item), id: nextId() })),
     script: duplicateEvents(source.script),
     playerHit1Script: duplicateEvents(source.playerHit1Script),
@@ -333,20 +343,24 @@ export const HistoryProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => {
     const commitScenePlacement = (event: Event) => {
-      const { id, mode, x, y } = (event as CustomEvent<{ id: string; mode: 'copy' | 'cut'; x: number; y: number }>).detail;
+      const placement = (event as CustomEvent<{ id: string; mode: 'copy' | 'cut'; x: number; y: number; committed: boolean }>).detail;
+      const { id, mode, x, y } = placement;
       if (mode === 'cut') {
+        const restored = scene.scenesRef.current.find(item => item.id === id);
+        if (!restored) return;
         scene.setScenes(previous => previous.map(item => item.id === id ? { ...item, x, y, editorPosition: { x, y }, _saved: false, _deleted: false } : item));
-        const restored = scene.scenes.find(item => item.id === id);
-        if (restored) element.setElementSelected({ ...restored, x, y, editorPosition: { x, y }, _saved: false, _deleted: false });
+        element.setElementSelected({ ...restored, x, y, editorPosition: { x, y }, _saved: false, _deleted: false });
         settingsUtils.setSettingUtils(previous => ({ ...previous, activeButton: 'select', activeSubButton: '', selectedSceneIds: [id] }));
         updateSceneClipboard(null);
+        placement.committed = true;
         return;
       }
-      if (!copiedSceneRef.current) return;
-      const duplicated = { ...duplicateScene(copiedSceneRef.current, scene.scenes), x, y, editorPosition: { x, y } };
+      if (copiedSceneRef.current?.id !== id) return;
+      const duplicated = { ...duplicateScene(copiedSceneRef.current, scene.scenesRef.current), x, y, editorPosition: { x, y } };
       scene.setScenes(previous => [...previous, duplicated]);
       element.setElementSelected(duplicated);
       settingsUtils.setSettingUtils(previous => ({ ...previous, activeButton: 'select', activeSubButton: '', selectedSceneIds: [duplicated.id] }));
+      placement.committed = true;
     };
     window.addEventListener('gba-studio:commit-scene-placement', commitScenePlacement);
     return () => window.removeEventListener('gba-studio:commit-scene-placement', commitScenePlacement);
@@ -357,6 +371,12 @@ export const HistoryProvider = ({ children }: { children: ReactNode }) => {
       if (isModalOpen()) return;
       if (event.key === 'Escape') {
         clearSceneClipboard();
+        return;
+      }
+      if (event.key === 'Delete' && document.querySelector('[data-asset-kind="images"]')) {
+        if (isTextEditingTarget(event.target as Element | null) || isTextEditingTarget(document.activeElement)) return;
+        event.preventDefault();
+        window.dispatchEvent(new CustomEvent('gba-studio:image-delete-request'));
         return;
       }
       if (event.key === 'Delete' && document.querySelector('[data-asset-kind="palettes"]')) {
@@ -410,6 +430,11 @@ export const HistoryProvider = ({ children }: { children: ReactNode }) => {
       // Tile editing owns its own clipboard. Let the scene canvas handle
       // Ctrl+C/X/V so these shortcuts copy tile selections instead of scenes.
       if (settingsUtils.settingUtils.tileEditSceneId && ['c', 'x', 'v'].includes(event.key.toLowerCase())) return;
+      if (document.querySelector('[data-asset-kind="sprites"]') && ['c', 'x', 'v'].includes(event.key.toLowerCase())) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        window.dispatchEvent(new CustomEvent('gba-studio:sprite-edit-command', { detail: { command: ({ c: 'copy', x: 'cut', v: 'paste' } as Record<string, string>)[event.key.toLowerCase()] } }));
+        return;
+      }
       const key = event.key.toLowerCase();
       if (key === 'z') { event.preventDefault(); event.shiftKey ? redo() : undo(); }
       else if (key === 'c') { event.preventDefault(); copySelectedScene(); }
@@ -419,7 +444,9 @@ export const HistoryProvider = ({ children }: { children: ReactNode }) => {
     const onUndo = () => undo();
     const onRedo = () => redo();
     const routeMusicCommand = (command: string, fallback: () => void) => {
-      if (document.querySelector('[data-editor-history="music"]')) {
+      if (document.querySelector('[data-asset-kind="sprites"]') && ['copy', 'cut', 'paste'].includes(command)) {
+        window.dispatchEvent(new CustomEvent('gba-studio:sprite-edit-command', { detail: { command } }));
+      } else if (document.querySelector('[data-editor-history="music"]')) {
         window.dispatchEvent(new CustomEvent('gba-studio:music-edit-command', { detail: { command } }));
       } else fallback();
     };
@@ -429,7 +456,8 @@ export const HistoryProvider = ({ children }: { children: ReactNode }) => {
     const onDuplicate = () => routeMusicCommand('duplicate', () => { copySelectedScene(); pasteScene(); });
     const onDelete = () => {
       if (isModalOpen()) return;
-      if (document.querySelector('[data-asset-kind="palettes"]')) window.dispatchEvent(new CustomEvent('gba-studio:palette-delete-request'));
+      if (document.querySelector('[data-asset-kind="images"]')) window.dispatchEvent(new CustomEvent('gba-studio:image-delete-request'));
+      else if (document.querySelector('[data-asset-kind="palettes"]')) window.dispatchEvent(new CustomEvent('gba-studio:palette-delete-request'));
       else if (document.querySelector('[data-asset-kind="sounds"]')) window.dispatchEvent(new CustomEvent('gba-studio:sound-delete-request'));
       else if (document.querySelector('[data-editor-history="music"], [data-music-workspace="true"]')) window.dispatchEvent(new CustomEvent('gba-studio:music-delete-request'));
       else window.dispatchEvent(new CustomEvent('gba-studio:scene-delete'));

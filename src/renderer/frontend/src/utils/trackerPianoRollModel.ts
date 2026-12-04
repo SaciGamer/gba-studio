@@ -31,7 +31,7 @@ export function buildTrackerPianoEdit(format: TrackerRollFormat, rows: TrackerPa
   const updates: TrackerPatternEventUpdate[] = [];
   if (oldNote) {
     updates.push({ row: oldNote.row, channel: oldNote.channel, patch: { note: 0, instrument: 0 } });
-    if (oldNote.end < rows.length) {
+    if (oldNote.end < rows.length && (oldNote.end < startRow || oldNote.end >= endRow)) {
       const previousRelease = rows[oldNote.end]?.[oldNote.channel];
       if (format === 'MOD' && previousRelease?.effect === 14 && (previousRelease.parameter >> 4) === 12) {
         updates.push({ row: oldNote.end, channel: oldNote.channel, patch: { effect: 0, parameter: 0 } });
@@ -119,6 +119,9 @@ export function buildTrackerPianoEdit(format: TrackerRollFormat, rows: TrackerPa
   }
   if (endRow < rows.length) {
     const release = rows[endRow]?.[channel];
+    if (format !== 'MOD' && isNote(release) && !tail) {
+      return { updates: [], warning: 'The duration cannot overwrite a note at its release row.' };
+    }
     if (format === 'MOD' && !isNote(release) && !tail && (release && release.effect !== 0 && !(release.effect === 14 && (release.parameter >> 4) === 12))) {
       return { updates: [], warning: 'The duration cannot cross an existing MOD event at its note cut row.' };
     }

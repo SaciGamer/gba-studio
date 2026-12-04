@@ -8,18 +8,18 @@
   "startDirection": "up",
   "colorMode": "mono",
   "demoFilter": "crt-easymode.glslp",
-  "playerSpriteId": "player",
+  "playerSpriteId": "fe8804b5-bcfb-4ef8-ba89-ee423d12eba1",
   "demoAudioMuted": false,
   "demoAudioVolume": 0.5,
   "demoShowMenu": true,
-  "uiCursorImage": "cursor.png",
-  "uiFrameImage": "frame.png",
-  "font8x16Image": "customized_8x16_font.bmp",
-  "font8x16VariablesImage": "customized_variable_8x16_font.bmp",
+  "uiCursorImage": "ca9094a6-8b05-4a57-a9ac-7df804278aa9",
+  "uiFrameImage": "e3b0f8a9-70ab-4f3e-86c6-a63ce84638b3",
+  "font8x16Image": "5117a828-0976-455d-9a6c-2ea8842ce56f",
+  "font8x16VariablesImage": "26ebb5d9-1d85-4e7f-bf42-8083556dd540",
   "font16x16VariablesImage": null,
   "autoTileSlots": [
     {
-      "autoTileId": "Back_Tiles",
+      "autoTileId": "70593554-fec2-42b3-bcbe-156a2efde7ed",
       "name": "Grass",
       "tileSize": 16,
       "parts": [
@@ -73,7 +73,7 @@
       ]
     },
     {
-      "autoTileId": "Ground_Tiles",
+      "autoTileId": "8e308f7e-b828-4ab4-aba5-051c11c7f645",
       "name": "Blue Platform",
       "tileSize": 16,
       "parts": [
@@ -127,7 +127,7 @@
       ]
     },
     {
-      "autoTileId": "Ground_Tiles",
+      "autoTileId": "8e308f7e-b828-4ab4-aba5-051c11c7f645",
       "name": "Red Platform",
       "tileSize": 16,
       "parts": [
@@ -181,7 +181,7 @@
       ]
     },
     {
-      "autoTileId": "Ground_Tiles",
+      "autoTileId": "8e308f7e-b828-4ab4-aba5-051c11c7f645",
       "name": "",
       "tileSize": 32,
       "parts": [
@@ -235,7 +235,7 @@
       ]
     },
     {
-      "autoTileId": "Back_Tiles",
+      "autoTileId": "70593554-fec2-42b3-bcbe-156a2efde7ed",
       "tileSize": 8,
       "parts": [
         46,

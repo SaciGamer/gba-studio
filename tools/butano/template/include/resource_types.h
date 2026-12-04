@@ -1,9 +1,11 @@
+struct BackgroundTileStream;
 // resource_types.h
 #ifndef RESOURCE_TYPES_H
 #define RESOURCE_TYPES_H
 
 #include <cstdint>
 #include "player_physics.h"
+#include "execution_pause.h"
 #include "numeric_values.h"
 #include "bn_color.h"
 #include "event_change_layer.h"
@@ -118,6 +120,7 @@ struct SceneLayer
     int map_cell_overrides_count;
     bool affine = false;
     const char* affine_graphics_name = nullptr;
+    const BackgroundTileStream* tile_stream = nullptr;
 };
 
 struct InputBinding
@@ -272,8 +275,63 @@ struct HbeEffectEventData {
     int intensity;
     int layer_id;
     bool enabled;
+    int color_start = 0x0000ff;
+    int color_end = 0xff0000;
+    int center_x = 120, center_y = 80;
+    int radius_x = 56, radius_y = 48;
+    int edge_softness = 0;
+    const char* actor_id = nullptr;
+    int start_line = 0, end_line = 159;
+    int amplitude = 8, wavelength = 32;
+    int phase = 0, phase_speed = 4;
+    int duration_frames = 0;
+    int waveform = 0;
+    bool vertical = false;
+    int dead_zone_width = 0, dead_zone_height = 0;
 };
-struct BlendAlphaEventData { int alpha; };
+struct BlendAlphaEventData { int alpha; int bottom_alpha = -1; };
+struct ActorBlendEventData { const char* actor_id; bool enabled; };
+struct ActorFlipEventData { const char* actor_id; int axis; int operation; }; // axis: 1=X, 2=Y, 3=both; operation: 0=off, 1=on, 2=toggle
+enum ActorCopyProperty {
+    ACTOR_COPY_POSITION_X = 1 << 0,
+    ACTOR_COPY_POSITION_Y = 1 << 1,
+    ACTOR_COPY_DIRECTION = 1 << 2,
+    ACTOR_COPY_ANIMATION_STATE = 1 << 3,
+    ACTOR_COPY_ANIMATION_CLIP = 1 << 4,
+    ACTOR_COPY_ANIMATION_FRAME = 1 << 5,
+    ACTOR_COPY_ANIMATION_SPEED = 1 << 6,
+    ACTOR_COPY_ANIMATION_PLAYBACK = 1 << 7,
+    ACTOR_COPY_ROTATION = 1 << 8,
+    ACTOR_COPY_SCALE = 1 << 9,
+    ACTOR_COPY_SHEAR = 1 << 10,
+    ACTOR_COPY_HORIZONTAL_FLIP = 1 << 11,
+    ACTOR_COPY_VERTICAL_FLIP = 1 << 12,
+    ACTOR_COPY_PALETTE_COLORS = 1 << 13,
+    ACTOR_COPY_PALETTE_INVERTED = 1 << 14,
+    ACTOR_COPY_PALETTE_GRAYSCALE = 1 << 15,
+    ACTOR_COPY_PALETTE_HUE = 1 << 16,
+    ACTOR_COPY_PALETTE_FADE = 1 << 17,
+    ACTOR_COPY_PALETTE_ROTATION = 1 << 18,
+    ACTOR_COPY_PRIORITY = 1 << 19,
+    ACTOR_COPY_VISIBILITY = 1 << 20,
+    ACTOR_COPY_BLEND = 1 << 21,
+    ACTOR_COPY_POSITION = ACTOR_COPY_POSITION_X | ACTOR_COPY_POSITION_Y,
+    ACTOR_COPY_ANIMATION = ACTOR_COPY_ANIMATION_STATE | ACTOR_COPY_ANIMATION_CLIP | ACTOR_COPY_ANIMATION_FRAME | ACTOR_COPY_ANIMATION_SPEED | ACTOR_COPY_ANIMATION_PLAYBACK,
+    ACTOR_COPY_TRANSFORM = ACTOR_COPY_ROTATION | ACTOR_COPY_SCALE | ACTOR_COPY_SHEAR | ACTOR_COPY_HORIZONTAL_FLIP | ACTOR_COPY_VERTICAL_FLIP,
+    ACTOR_COPY_PALETTE = ACTOR_COPY_PALETTE_COLORS | ACTOR_COPY_PALETTE_INVERTED | ACTOR_COPY_PALETTE_GRAYSCALE | ACTOR_COPY_PALETTE_HUE | ACTOR_COPY_PALETTE_FADE | ACTOR_COPY_PALETTE_ROTATION,
+    ACTOR_COPY_ALL = (1 << 22) - 1
+};
+struct ActorCopyPropertiesEventData { const char* source_actor_id; const char* actor_id; int properties; bool invert_vertical = false; int direction_invert = 0; int animation_invert = 0; int inverted_properties = 0; };
+struct BackgroundFadeEventData { int layer_id; int duration_frames; };
+struct BackgroundFadeState {
+    int layer = -1;
+    int frame = 0;
+    int duration = 0;
+    bool original_visible = true;
+    bool interrupted = false;
+};
+struct BackgroundBlendEventData { int layer_id; bool top; bool bottom; };
+struct BackgroundColorEventData { int color; };
 
 struct ShooterStatEventData {
     const char* stat;
@@ -286,9 +344,19 @@ struct ShooterGrantEventData {
     int value;
 };
 
+struct TransitionMaskData
+{
+    const uint16_t* rows;
+    const uint8_t* indices;
+    bool outside = false;
+    const uint32_t* sprite_tiles = nullptr;
+    const uint16_t* sprite_maps = nullptr;
+};
+
 struct FadeEventData
 {
     int speed;
+    const TransitionMaskData* mask = nullptr;
 };
 
 struct CameraEventData
@@ -308,6 +376,7 @@ struct SceneChangeEventData
     int y;
     const char* direction;
     int fade_speed;
+    const TransitionMaskData* mask = nullptr;
 };
 
 struct LayerChangeEventData
@@ -409,6 +478,7 @@ struct VariableSetValueData {
 };
 
 enum class TriggerActivation : uint8_t { enter, exit, stay, interact, touch, input, timer };
+enum class TriggerActivators : uint8_t { player, any, selected };
 
 struct ScriptTrigger {
     int x;
@@ -424,6 +494,20 @@ struct ScriptTrigger {
     const ScriptCommandData* on_leave;
     int on_leave_count;
     const char* id = nullptr;
+    int8_t exclusivity_group = -1;
+    TriggerActivators activators = TriggerActivators::player;
+    const char* const* activator_ids = nullptr;
+    int activator_count = 0;
+};
+
+struct TriggerActorBody {
+    const char* id = nullptr;
+    int x = 0, y = 0, width = 0, height = 0;
+    bool overlaps(const ScriptTrigger& trigger) const {
+        return width > 0 && height > 0 && trigger.width > 0 && trigger.height > 0 &&
+            x < trigger.x + trigger.width && x + width > trigger.x &&
+            y < trigger.y + trigger.height && y + height > trigger.y;
+    }
 };
 
 struct ActorMoveEventData {
@@ -442,10 +526,13 @@ struct ActorMoveEventData {
 struct ActorSpawnEventData { const char* actor_id; int x; int y; bool from_prefab = false; };
 struct ActorRemoveEventData { const char* actor_id; bool from_prefab = false; };
 struct ActorVisibilityEventData { const char* actor_id; bool visible; };
-struct ShowEmoteEventData { const char* actor_id; const char* emote_id; int distance = 12; };
+struct UiImageAnimationEventData;
+struct ShowEmoteEventData { const char* actor_id; const char* emote_id; int distance = 12; int size = 0; bool move = true; int duration_frames = 36; bool fade_in = false; bool fade_out = false; const char* direction = nullptr; const UiImageAnimationEventData* initial_animation = nullptr; };
 struct ActorAnimationSpeedEventData { const char* actor_id; int speed; };
 struct ActorAnimationControlEventData { const char* actor_id; const char* action; const char* state_id; const char* animation_id; int speed; int frame; bool reverse; };
 struct ActorDirectionEventData { const char* actor_id; int direction; };
+struct ActorChangePaletteEventData { const char* actor_id; const char* palette_id; };
+struct ActorChangeSpriteEventData { const char* actor_id; const char* sprite_id; };
 struct ActorStateEventData { const char* actor_id; const char* state_id; };
 struct ActorPriorityEventData { const char* actor_id; int priority; };
 struct SceneActor {
@@ -463,6 +550,7 @@ struct SceneActor {
     int on_update_count;
     const char* spawn_prefab_id = nullptr;
     bool keep_running_while_offscreen = false;
+    bool collide_actors = true;
 };
 struct SceneCollision { int x; int y; int width; int height; const char* side; };
 struct PlayMusicEventData { const char* music_id; int volume; bool loop; };
@@ -482,6 +570,7 @@ struct DialogueEventData {
     const char* text;
     const char* dialogue_font;
     bool show_frame;
+    bool rtl;
     const char* horizontal_align;
     const char* vertical_align;
     bool animate;
@@ -492,6 +581,22 @@ struct DialogueEventData {
     const char* avatar_anchor;
     int avatar_x;
     int avatar_y;
+    bool wait_action = true;
+    const char* direction = nullptr;
+    bool confirm_every_three_lines = false;
+    const UiImageAnimationEventData* initial_animation = nullptr;
+};
+struct DialogueSkinEventData { bool change_cursor; const char* cursor_image; bool change_frame; const char* frame_image; };
+struct UiSetImageEventData { const char* ui_id; const char* sprite_id; int x; int y; };
+struct UiImageAnimationEventData {
+    const char* ui_id;
+    const char* action;
+    const char* state_id;
+    const char* animation_id;
+    int speed;
+    int frame;
+    bool reverse;
+    const char* actor_id = nullptr;
 };
 struct UiSetTextEventData {
     const char* ui_id;
@@ -535,7 +640,19 @@ struct SpriteEffectEventData {
 struct ActorTransformEventData {
     const char* actor_id;
     int value;
+    int value_y;
     int duration_frames;
+};
+struct ActorFadeEventData {
+    const char* actor_id;
+    int duration_frames;
+};
+struct ActorFadeState {
+    const char* actor_id = nullptr;
+    int root = -1;
+    int frame = 0;
+    int duration = 0;
+    bool original_visible = true;
 };
 struct ActorVisualEventData {
     const char* actor_id;
@@ -551,6 +668,7 @@ struct DialogueChoiceEventData {
     const char* options;
     const char* dialogue_font;
     bool show_frame;
+    bool rtl;
     const char* horizontal_align;
     const char* vertical_align;
     bool animate;
@@ -566,6 +684,7 @@ struct DialogueChoiceEventData {
     bool column_major = false;
     int initial_selection = 0;
     int menu_position = 0;
+    const char* direction = nullptr;
 };
 struct VariableTextEventData {
     const char* variable_id;
@@ -614,6 +733,7 @@ struct Scenes
     int tile_animations_count;
     const SpawnerTimeline* spawner_timelines;
     int spawner_timelines_count;
+    const char* player_sprite_id = nullptr; // Empty inherits Settings. Reset on every scene entry.
 };
 
 struct ScriptParameterDefinition {
@@ -651,6 +771,9 @@ struct SpriteAnimationDefinition
     const int* frames;
     int frames_count;
     bool flip_right_to_create_left_frames;
+    const char* animation_key = nullptr;
+    const char* state_name = nullptr;
+    const char* key() const { return animation_key ? animation_key : animation_id; }
 };
 
 struct Sprites
@@ -674,6 +797,9 @@ struct Sprites
     int canvas_height;
     int composite_columns;
     int composite_rows;
+    const char* image_asset = nullptr;
+    bool portrait_asset = false;
+    bool ui_asset = false;
 };
 
 struct Settings
@@ -699,6 +825,8 @@ struct Settings
     unsigned short input_group_masks[3] = { 0x3cf, 0x3f3, 1 };
     const SceneInputMap* scene_input_maps = nullptr;
     int scene_input_maps_count = 0;
+    int background_color = 32767;   // RGB555 backdrop; legacy projects keep white.
+    const char* dialogue_pause_image = nullptr;
 };
 
 #endif // RESOURCE_TYPES_H

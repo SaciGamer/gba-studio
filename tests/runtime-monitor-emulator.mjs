@@ -23,6 +23,11 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'gba-studio-monitor-window-'));
 const harness = path.join(temp, 'main.cjs');
 fs.writeFileSync(harness, `const {app,BrowserWindow,ipcMain}=require('electron');
+app.setPath('userData',${JSON.stringify(path.join(temp,'user-data'))});
+app.setPath('sessionData',${JSON.stringify(path.join(temp,'session-data'))});
+global.mainProcessErrors=[];
+process.on('uncaughtException',error=>global.mainProcessErrors.push(String(error?.stack||error)));
+process.on('unhandledRejection',error=>global.mainProcessErrors.push(String(error?.stack||error)));
 app.commandLine.appendSwitch('autoplay-policy','no-user-gesture-required');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -45,15 +50,174 @@ const gameSaveMessages = [];
 const prefabMessages = [];
 const visualMessages = [];
 const backgroundAnimationMessages = [];
+const backgroundColorMessages = [];
 const inputPerformanceMessages = [];
 let scenarioEvidence;
 try {
  electronApp = await electron.launch({args:[harness]});
  const emulator = await electronApp.firstWindow();
- emulator.on('console', message=>{logs.push(message.text());if(message.text().includes('[BACKGROUND_ANIMATION_OK]'))backgroundAnimationMessages.push(message.text());if(message.text().includes('[VISUAL_SMOKE_OK]'))visualMessages.push(message.text());if(message.text().includes('[PREFAB_'))prefabMessages.push(message.text());if(message.text().includes('[NUMERIC_TEST:'))numericMessages.push(message.text());if(message.text().includes('[SCENARIO_'))scenarioMessages.push(message.text());if(message.text().includes('[PLATFORM_STEP]'))platformMessages.push(message.text());if(message.text().includes('[DROP_TEST]'))dropMessages.push(message.text());if(message.text().includes('[MOVE_OPTIONS_'))movementOptionsMessages.push(message.text());if(message.text().includes('[GAME_SAVE_'))gameSaveMessages.push(message.text());if(logs.length>25)logs.shift();});
+ emulator.on('console', message=>{if(message.text().includes('[BG_STREAM_OK]'))emulator.evaluate(()=>window.bgStreamVerified=true).catch(()=>{});logs.push(message.text());if(message.text().includes('[BACKGROUND_ANIMATION_OK]'))backgroundAnimationMessages.push(message.text());if(message.text().includes('[VISUAL_SMOKE_OK]'))visualMessages.push(message.text());if(message.text().includes('[PREFAB_'))prefabMessages.push(message.text());if(message.text().includes('[NUMERIC_TEST:'))numericMessages.push(message.text());if(message.text().includes('[SCENARIO_'))scenarioMessages.push(message.text());if(message.text().includes('[PLATFORM_STEP]'))platformMessages.push(message.text());if(message.text().includes('[DROP_TEST]'))dropMessages.push(message.text());if(message.text().includes('[MOVE_OPTIONS_'))movementOptionsMessages.push(message.text());if(message.text().includes('[GAME_SAVE_'))gameSaveMessages.push(message.text());if(logs.length>25)logs.shift();});
  emulator.on('pageerror', error=>logs.push(error.message));
  emulator.on('console', message=>{if(message.text().includes('[INPUT_PERFORMANCE]'))inputPerformanceMessages.push(message.text());});
+ emulator.on('console', message=>{if(/\[BACKGROUND_(?:STARTUP_OK|STATE|ROM_OK)\]/.test(message.text()))backgroundColorMessages.push(message.text());});
+ // Diagnostic harness explicitly opts in; ordinary emulator sessions remain idle.
+ await emulator.waitForFunction(()=>Boolean(window.EJS_emulator?.gameManager),null,{timeout:45000});
+ if (process.argv.includes('--composed-title-bmp')) {
+  const filename = process.argv[process.argv.indexOf('--composed-title-bmp') + 1];
+  const { indexedPixelIndices, indexedPalette } = await import(pathToFileURL(path.join(root, 'dist/main/utils/builders/spriteCanvasPixels.js')).href);
+  const bitmap = fs.readFileSync(filename), sheet = indexedPixelIndices(bitmap), palette = indexedPalette(bitmap);
+  assert.ok(sheet && palette, 'Pass the original indexed title strip from the project build');
+  const stripWidth = bitmap.readInt32LE(18);
+  const expected = [];
+  for (let y = 0; y < 94; y++)
+    for (let x = 0; x < 240; x++) {
+      const sx = 72 + Math.floor(((x - 120) * 100 + 50) / 120);
+      const sy = 68 + Math.floor(((y - 68) * 100 + 50) / 120);
+      if (sx < 0 || sx >= 144 || sy < 0 || sy >= 80) continue;
+      const part = Math.floor(sy / 16) * 9 + Math.floor(sx / 16);
+      const index = sheet[(sy % 16) * stripWidth + part * 16 + sx % 16];
+      if (index) expected.push([(y * 240 + x) * 3, palette[index]]);
+    }
+  assert.ok(expected.length > 1000);
+  const screenshot = path.join(temp, 'composed-title.png');
+  const deadline = Date.now() + 25000;
+  let bestMatch = 0;
+  while (Date.now() < deadline && bestMatch < 0.98) {
+    await emulator.locator('canvas.ejs_canvas').screenshot({ path: screenshot });
+    const rgb = execFileSync(path.join(root, 'bin/image-magick/magick.exe'),
+      [screenshot, '-filter', 'point', '-resize', '240x160!', '-depth', '8', 'rgb:-'], { windowsHide: true });
+    const matches = expected.filter(([offset, color]) => Math.abs(rgb[offset] - (color >> 16 & 255)) <= 8
+      && Math.abs(rgb[offset + 1] - (color >> 8 & 255)) <= 8
+      && Math.abs(rgb[offset + 2] - (color & 255)) <= 8).length;
+    bestMatch = Math.max(bestMatch, matches / expected.length);
+    if (bestMatch < 0.98) await emulator.waitForTimeout(125);
+  }
+  assert.ok(bestMatch >= 0.98, `The title sampled in mGBA must match the globally scaled indexed frame (best match ${bestMatch})`);
+  console.log(`Real Miauween-v2 title at 120% matches ${(bestMatch * 100).toFixed(2)}% of ${expected.length} visible source pixels.`);
+ }
+ if(process.argv.includes('--palette-order')) {
+  const deadline=Date.now()+45000;
+  while(!logs.some(line=>line.includes('[PALETTE_ORDER_OK]'))&&Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,50));
+  assert.ok(logs.some(line=>line.includes('[PALETTE_ORDER_OK]')),'Both painted layers must preserve their indexed palette colors in native palette RAM');
+  console.log('Real mGBA painted palettes passed: shared 8bpp palette, exact indexed colors and independent layer slot identities.');
+ }
+ if(process.argv.includes('--actor-fade')) {
+  const deadline=Date.now()+45000;
+  while(!logs.some(line=>line.includes('[ACTOR_FADE_OK]'))&&Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,50));
+  if (!logs.some(line => line.includes('[ACTOR_FADE_OK]'))) {
+    fs.mkdirSync('test-results', { recursive: true });
+    await emulator.locator('canvas.ejs_canvas').screenshot({ path: 'test-results/actor-fade-emulator-failure.png' });
+  }
+  assert.ok(logs.some(line=>line.includes('[ACTOR_FADE_OK]')),
+    `Native actor fades must complete with scene transition, restored weights and cancellation.\n${logs.slice(-10).join('\n')}`);
+  if (process.argv.includes('--composed-raster-benchmark')) {
+    const playback = logs.find(line => line.includes('[COMPOSED_SCALE_PLAYBACK_OK]'));
+    assert.ok(playback, 'The ROM must finish playback with the baked frame at every scale');
+    for (const timing of logs.filter(line => line.includes('[BAKED_SCALE_TIMING]'))) console.log(timing);
+    console.log(playback);
+  } else {
+  const screenshot = path.join(temp, 'scaled-actor.png');
+  await emulator.locator('canvas.ejs_canvas').screenshot({ path: screenshot });
+  const rgb = execFileSync(path.join(root, 'bin/image-magick/magick.exe'),
+    [screenshot, '-filter', 'point', '-resize', '240x160!', '-depth', '8', 'rgb:-'], { windowsHide: true });
+  const redAt = (x, y) => {
+    const offset = (y * 240 + x) * 3;
+    return rgb[offset] > 180 && rgb[offset + 1] < 70 && rgb[offset + 2] < 70;
+  };
+  for (let x = 38; x <= 200; ++x) assert.ok(redAt(x, 49), `Horizontal seam at ${x},49`);
+  for (let y = 22; y <= 110; ++y) assert.ok(redAt(105, y), `Vertical seam at 105,${y}`);
+  }
+  console.log('Real mGBA actor fades passed: scheduler, composite isolation, screen fade priority, endpoints, UI coexistence and cancellation.');
+ }
+ if(process.argv.includes('--background-fade')) {
+  const deadline = Date.now() + 45000;
+  while (!logs.some(line => line.includes('[BACKGROUND_FADE_OK]')) && Date.now() < deadline)
+   await new Promise(resolve => setTimeout(resolve, 50));
+  assert.ok(logs.some(line => line.includes('[BACKGROUND_FADE_OK]')),
+   'Selected background fade must preserve other layers, actors and blend state.\n' + logs.join('\n'));
+  console.log('Real mGBA background fade passed.');
+ }
+ if(process.argv.includes('--window-effects')) {
+  const deadline = Date.now() + 45000;
+  while (!logs.some(line => line.includes('[TRANSITION_SPRITE_MASK_READY]')) && Date.now() < deadline)
+   await new Promise(resolve => setTimeout(resolve, 50));
+  assert.ok(logs.some(line => line.includes('[TRANSITION_SPRITE_MASK_READY]')), 'Sprite transition did not start.\n' + logs.join('\n'));
+  const screenshot = path.join(temp, 'spotlight-mask.png');
+  await emulator.locator('canvas.ejs_canvas').screenshot({ path: screenshot });
+  const stripes = execFileSync(path.join(root, 'bin/image-magick/magick.exe'),
+    [screenshot, '-filter', 'point', '-resize', '240x160!', '-depth', '8', 'rgb:-'], { windowsHide: true });
+  for (const y of [12, 80, 145]) {
+   for (const x of [18, 66, 130, 194, 238]) {
+    const offset = (y * 240 + x) * 3;
+    assert.ok(stripes[offset] - stripes[offset + 3] > 100, `Sprite mask must preserve separate spans at ${x}, ${y}`);
+   }
+  }
+  const playerOffset = (80 * 240 + 116) * 3;
+  assert.ok(stripes[playerOffset] > 180 && stripes[playerOffset + 1] < 70 && stripes[playerOffset + 2] < 70,
+   'Masked Fade In must reveal the player color along with the background');
+  assert.ok(stripes.subarray(playerOffset + 3, playerOffset + 6).every(channel => channel < 70),
+   'Masked Fade In must keep the adjacent covered player pixel dark');
+  await emulator.evaluate(() => window.EJS_emulator.gameManager.simulateInput(0, 8, 1));
+  while (!logs.some(line => line.includes('[SOFT_SPOTLIGHT_HANDOFF_OK]')) && Date.now() < deadline)
+   await new Promise(resolve => setTimeout(resolve, 50));
+  assert.ok(logs.some(line => line.includes('[SOFT_SPOTLIGHT_HANDOFF_OK]')),
+   'A sprite mask must hand shared VRAM back to the soft spotlight.\n' + logs.join('\n'));
+  await emulator.locator('canvas.ejs_canvas').screenshot({ path: screenshot });
+  const handoff = execFileSync(path.join(root, 'bin/image-magick/magick.exe'),
+    [screenshot, '-filter', 'point', '-resize', '240x160!', '-depth', '8', 'rgb:-'], { windowsHide: true });
+  const handoffRed = (x, y) => handoff[(y * 240 + x) * 3];
+  assert.ok(handoffRed(120, 80) > 180 && handoffRed(0, 0) < 30, 'The spotlight must keep the exterior black');
+  assert.ok(handoffRed(230, 80) > 180 && handoffRed(231, 80) < 30, 'The first restored spotlight must have a soft edge');
+  await emulator.evaluate(() => window.EJS_emulator.gameManager.simulateInput(0, 8, 0));
+  while (!logs.some(line => line.includes('[WINDOW_EFFECTS_OK]')) && Date.now() < deadline)
+   await new Promise(resolve => setTimeout(resolve, 50));
+  assert.ok(logs.some(line => line.includes('[WINDOW_EFFECTS_OK]')),
+   'Native H-Blank and spotlight effects must coexist and stop independently.\n' + logs.join('\n'));
+  const followTiming = logs.find(line => line.includes('[WIDE_SPOTLIGHT_FOLLOW]'));
+  assert.ok(followTiming, 'The wide spotlight must follow the player across the viewport');
+  assert.ok(logs.some(line => line.includes('[SPOTLIGHT_DEAD_ZONE_OK]')),
+   'The spotlight must hold its position inside the dead zone and move with the scene when the camera pans');
+  console.log(followTiming);
+  await emulator.locator('canvas.ejs_canvas').screenshot({ path: screenshot });
+  const rgb = execFileSync(path.join(root, 'bin/image-magick/magick.exe'),
+    [screenshot, '-filter', 'point', '-resize', '240x160!', '-depth', '8', 'rgb:-'], { windowsHide: true });
+  const redAt = (x, y) => rgb[(y * 240 + x) * 3];
+  const light = redAt(92, 80);
+  const dark = redAt(239, 80);
+  assert.ok(light - dark > 60, 'The core and exterior must have different intensities');
+  assert.equal(redAt(192, 80), dark, 'The spotlight must move away from its original center when the camera moves');
+  assert.equal(redAt(154, 80), light, 'The moving penumbra must leave selected pixels clear');
+  assert.equal(redAt(155, 80), dark, 'Adjacent pixels on the same scanline must remain dark');
+  assert.ok(rgb[(80 * 240 + 154) * 3 + 1] < 60, 'The selected pixel must be the overlapping red sprite');
+  assert.equal(redAt(92, 130), light, 'Dithering must also soften the bottom of the ellipse');
+  await emulator.evaluate(() => window.EJS_emulator.gameManager.simulateInput(0, 0, 1));
+  const sceneDeadline = Date.now() + 15000;
+  while (!logs.some(line => line.includes('[MASKED_SCENE_CHANGE_OK]')) && Date.now() < sceneDeadline)
+   await new Promise(resolve => setTimeout(resolve, 50));
+  await emulator.evaluate(() => window.EJS_emulator.gameManager.simulateInput(0, 0, 0));
+  assert.ok(logs.some(line => line.includes('[MASKED_SCENE_CHANGE_OK]')),
+   'Change Scene must complete its masked fade and release all 20 sprites.\n' + logs.join('\n'));
+  console.log('Real mGBA H-Blank and window effects passed.');
+ }
+ if(process.argv.includes('--ui-image')) {
+  const deadline = Date.now() + 45000;
+  while (!logs.some(line => line.includes('[UI_IMAGE_OK]')) && Date.now() < deadline)
+   await new Promise(resolve => setTimeout(resolve, 50));
+  assert.ok(logs.some(line => line.includes('[UI_IMAGE_OK]')), 'UI image lifecycle must pass in mGBA.\n' + logs.join('\n'));
+  console.log('Real mGBA UI image lifecycle passed.');
+ }
+ if(process.argv.includes('--ui-effects')) {
+  const deadline=Date.now()+45000;
+  while(!logs.some(line=>line.includes('[UI_EFFECTS_OK]'))&&Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,50));
+  assert.ok(logs.some(line=>line.includes('[UI_EFFECTS_OK]')),'Native UI wave/fade assertions must complete through 240 frames');
+  console.log('Real mGBA UI effects passed: individual glyph wave, independent static UI, fade out/in, completion and later frames.');
+ }
+ await emulator.evaluate(()=>window.EJS_emulator.setRuntimeMonitorEnabled?.(true));
  const audioCaptureRequested=process.argv.includes('--music-audio')||process.argv.includes('--sfx-audio');
+ if(process.argv.includes('--bg-stream')) {
+  await emulator.waitForFunction(()=>window.bgStreamVerified===true,null,{timeout:45000});
+  console.log('Real mGBA tile streaming passed: ROM/VRAM contents and fixed allocation across camera jumps.');
+ }
  if(audioCaptureRequested) {
   const gameReadyDeadline=Date.now()+45000;
   while(!logs.some(line=>line.includes('Game RUN'))&&Date.now()<gameReadyDeadline)await new Promise(resolve=>setTimeout(resolve,50));
@@ -64,6 +228,33 @@ try {
   },null,{timeout:45000});
  }
  else await emulator.waitForFunction(()=>window.metrics.length>=2,null,{timeout:45000});
+ if(process.argv.includes('--scene-player-sprite')) {
+  const deadline=Date.now()+30000;
+  while(scenarioMessages.filter(line=>line.includes('[SCENARIO_PLAYER]')).length<3&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,50));
+  const entries=scenarioMessages.filter(line=>line.includes('[SCENARIO_PLAYER]'));
+  for(const expected of ['scene:1a73e98f-8b09-44d6-bd51-346a4b4bd4bd','a98f9b10-e0db-4ffa-bc54-80305983b8f8:hero','cd099726-90f1-4ec7-81d9-02c5d880a5ea:1a73e98f-8b09-44d6-bd51-346a4b4bd4bd'])assert.ok(entries.some(line=>line.includes(expected)), 'Missing initial player selection '+expected);
+  assert.ok(!logs.some(line=>/ASSERTION FAILED|Illegal opcode/.test(line)));
+  console.log('Real scene player sprite passed: starting-scene override, Change Sprite, Change Scene to inherited global and entry into another scene with override.');
+ }
+ if(process.argv.includes('--actor-flip')) {
+  const deadline=Date.now()+45000;
+  while(!scenarioMessages.some(line=>line.includes('[SCENARIO_FLIP_RESTORED]')) && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,100));
+  for(const phase of ['ON','OFF','RESTORED']) assert.ok(scenarioMessages.some(line=>line.includes('[SCENARIO_FLIP_'+phase+']')), 'Missing actor flip phase '+phase);
+  console.log('Real mGBA flip passed: persistent vertical reflection during continuous copy/position expressions, affine source and repeated toggles.');
+ }
+ if(process.argv.includes('--actor-copy')) {
+  const deadline=Date.now()+45000;
+  while(!scenarioMessages.some(line=>line.includes('[SCENARIO_COPY_RESTORED]')) && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,100));
+  for(const phase of ['SNAPSHOT','INDEPENDENT','FADE','RESTORED']) assert.ok(scenarioMessages.some(line=>line.includes('[SCENARIO_COPY_'+phase+']')), 'Missing actor copy phase '+phase);
+  console.log('Real mGBA actor copy passed: position/animation snapshot, independent palette and affine matrix, Self and blend restored after fade.');
+ }
+ if(process.argv.includes('--scene-blend')) {
+  const deadline=Date.now()+45000;
+  while(!scenarioMessages.some(line=>line.includes('[SCENARIO_BLEND_RESET]')) && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,100));
+  for(const phase of ['ACTIVE','FADE','RESET']) assert.ok(scenarioMessages.some(line=>line.includes('[SCENARIO_BLEND_'+phase+']')), 'Missing blend phase '+phase);
+  assert.ok(!logs.some(line=>/ASSERTION FAILED|Illegal opcode/.test(line)));
+  console.log('Real mGBA scene blend passed: selected player/background, independent weights, fade restoration and scene reset.');
+ }
  if(audioCaptureRequested) {
   const tap=await emulator.evaluate(()=>{
    const audio=window.EJS_emulator?.Module?.AL?.currentCtx;
@@ -219,17 +410,20 @@ try {
    while(!scenarioMessages.some(message=>message.includes(text))&&Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,50));
    assert.ok(scenarioMessages.some(message=>message.includes(text)),`Expected native scenario trace ${text}`);
   };
-  await waitForTrace('[SCENARIO_BEGIN]EVENT_DISPLAY_DIALOGUE');
-  assert.ok(!scenarioMessages.some(message=>message.includes('[SCENARIO_DONE]EVENT_DISPLAY_DIALOGUE')),'Interactive dialogue must block before input');
+  await waitForTrace('[SCENARIO_DONE]EVENT_INPUT_ENABLE');
+  const dialogueCompletions=()=>scenarioMessages.filter(message=>message.includes('[SCENARIO_DONE]EVENT_DISPLAY_DIALOGUE')).length;
+  assert.equal(dialogueCompletions(),2,'Both automatic dialogues must finish with input disabled; interactive dialogue must still block');
+  assert.deepEqual(scenarioMessages.flatMap(message=>message.match(/\[SCENARIO_DIALOGUE_FRAME\](\d+)/)?.[1] ?? []),['0','8'],'Replacement must keep the dialogue frame open');
+  await emulator.waitForTimeout(350);
   const shown=path.join(temp,'dialogue-ui.png');await emulator.locator('canvas.ejs_canvas').screenshot({path:shown});
   const red=Number(execFileSync(path.join(root,'bin/image-magick/magick.exe'),[shown,'-format','%[fx:mean.r]','info:'],{encoding:'utf8',windowsHide:true}));
   assert.ok(red>0.04,`The native dialogue/UI must produce visible pixels above the dark background: ${red}`);
   const dialoguePixels=execFileSync(path.join(root,'bin/image-magick/magick.exe'),[shown,'-resize','240x160!','-crop','240x64+0+96','+repage','-depth','8','RGB:-'],{windowsHide:true});
   await emulator.evaluate(()=>window.EJS_emulator.gameManager.simulateInput(0,8,1));
-  await waitForTrace('[SCENARIO_DONE]EVENT_DISPLAY_DIALOGUE');
-  await emulator.evaluate(()=>window.EJS_emulator.gameManager.simulateInput(0,8,0));
   await waitForTrace('[SCENARIO_DONE]EVENT_STOP_MUSIC');
-  for(const command of ['EVENT_DIALOGUE_SHOW','EVENT_UI_SET_TEXT','EVENT_UI_ANIMATE','EVENT_UI_HIDE','EVENT_UI_SHOW','EVENT_DIALOGUE_CLOSE','EVENT_DISPLAY_DIALOGUE','EVENT_MUSIC_PAUSE','EVENT_MUSIC_RESUME','EVENT_MUSIC_FADE','EVENT_UI_DESTROY'])
+  await emulator.evaluate(()=>window.EJS_emulator.gameManager.simulateInput(0,8,0));
+  assert.equal(dialogueCompletions(),3,'Interactive dialogue must finish after confirmation');
+  for(const command of ['EVENT_UI_SET_TEXT','EVENT_UI_ANIMATE','EVENT_UI_HIDE','EVENT_UI_SHOW','EVENT_HIDE_DIALOGUE','EVENT_DISPLAY_DIALOGUE','EVENT_MUSIC_PAUSE','EVENT_MUSIC_RESUME','EVENT_MUSIC_FADE','EVENT_UI_DESTROY'])
    assert.ok(scenarioMessages.some(message=>message.includes('[SCENARIO_DONE]'+command)),`Scenario must complete ${command}`);
   for(const [command,playing] of [['EVENT_PLAY_MUSIC',true],['EVENT_MUSIC_PAUSE',false],['EVENT_MUSIC_RESUME',true],['EVENT_STOP_MUSIC',false]])
    assert.ok(scenarioMessages.some(message=>message.includes(`[SCENARIO_DONE]${command},music=${playing}`)),`Native audio state after ${command}`);
@@ -297,11 +491,20 @@ try {
   }
   console.log('Real layer matrix passed: ordinary blue tileset, red autotile and green Colorize on three independent layers.');
  }
+ if(process.argv.includes('--actor-init-priority')) {
+  const index=logs.findIndex(message=>message.includes('[ACTOR_INIT_PRIORITY]'));
+  assert.ok(index>=0,'Actor On Init must set priority');
+  const match=logs[index].match(/\[ACTOR_INIT_PRIORITY\](\d+),(\d+)/);
+  assert.ok(match);assert.equal(Number(match[1]),0,'Priority must already be applied to the sprite');
+  assert.ok(Number(match[2])>0,'Actor priority must be applied while Fade In is still active');
+  assert.ok(logs.slice(index+1).some(message=>message.includes('runFade: fade end')),'Scene Fade In must finish after actor initialization');
+  console.log('Actor priority is applied from On Init before scene Fade In completes.');
+ }
  if(process.argv.includes('--actor-states')) {
   const check=async(filename,flipped)=>{
    const screenshot=path.join(temp,filename);await emulator.locator('canvas.ejs_canvas').screenshot({path:screenshot});
    fs.mkdirSync(path.join(root,'test-results'),{recursive:true});fs.copyFileSync(screenshot,path.join(root,'test-results',filename));
-   for(const [baseX,y] of [[48,54],[flipped?84:72,78]])for(const [offset,channel] of [[2,flipped?'b':'r'],[6,flipped?'r':'b'],[12,'g']]){
+   for(const [baseX,y] of [[40,46],[flipped?84:72,78]])for(const [offset,channel] of [[2,flipped?'b':'r'],[6,flipped?'r':'b'],[12,'g']]){
     const other=['r','g','b'].filter(value=>value!==channel);const x=baseX+offset;
     const predicate=`p{${x},${y}}.${channel}>0.8&&p{${x},${y}}.${other[0]}<0.2&&p{${x},${y}}.${other[1]}<0.2`;
     const value=Number(execFileSync(path.join(root,'bin/image-magick/magick.exe'),[screenshot,'-resize','240x160!','-format',`%[fx:${predicate}]`,'info:'],{encoding:'utf8',windowsHide:true}));
@@ -383,6 +586,15 @@ try {
   while(visualMessages.length<2 && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,100));
   assert.equal(visualMessages.length,2,'The ROM must confirm affine transforms, shared actor palette effects and opacity restored after a complete fade cycle');
  }
+ if(process.argv.includes('--background-color')) {
+  const deadline=Date.now()+20000;
+  while(!backgroundColorMessages.some(message=>message.includes('[BACKGROUND_ROM_OK]'))&&Date.now()<deadline)await emulator.waitForTimeout(100);
+  assert.ok(backgroundColorMessages.some(message=>message.includes('[BACKGROUND_STARTUP_OK]')),'Startup must keep its white backdrop');
+  assert.ok(backgroundColorMessages.some(message=>message.includes('[BACKGROUND_ROM_OK]')),'Custom backdrop must survive a scene transition');
+  const states=backgroundColorMessages.filter(message=>message.includes('[BACKGROUND_STATE]')).map(message=>message.match(/\[BACKGROUND_STATE\](\d+):(\d+)/).slice(1).map(Number));
+  assert.deepEqual(states,[[0,8868],[1,0],[2,32767],[3,19846]]);
+  console.log(backgroundColorMessages.join('\n'));
+ }
  const monitorPromise=electronApp.waitForEvent('window');
  monitorPromise.catch(()=>{});
  await icon.evaluate(element=>element.click());
@@ -419,8 +631,19 @@ try {
  await emulator.goto(origin+'/#/emulator?hide-menu=1&rom='+encodeURIComponent(origin+'/game.gba'));
  await emulator.reload();await emulator.waitForFunction(()=>window.EJS_emulator?.started===true,null,{timeout:45000});
  assert.equal(await emulator.getByRole('button',{name:'Monitor de recursos',exact:true}).count(),0);
- const closed=reopened.waitForEvent('close');await electronApp.evaluate(()=>global.owner.destroy());await closed;
+ const closed=reopened.waitForEvent('close');await electronApp.evaluate(()=>global.owner.close());await closed;
  assert.equal(await electronApp.evaluate(()=>global.monitor),null);
+ // Also close the owner before the monitor finishes loading its renderer.
+ await electronApp.evaluate(async({BrowserWindow})=>{
+   const owner=new BrowserWindow({show:false});
+   global.manager.attach(owner);
+   global.manager.open(owner.webContents,'Resources');
+   const closed=new Promise(resolve=>owner.once('closed',resolve));
+   owner.close();await closed;
+   await new Promise(resolve=>setTimeout(resolve,100));
+ });
+ assert.equal(await electronApp.evaluate(()=>global.monitor),null);
+ assert.deepEqual(await electronApp.evaluate(()=>global.mainProcessErrors),[],'Closing the emulator must not raise main-process exceptions or unhandled navigation rejections');
  console.log('Real Electron/EmulatorJS monitor passed: menu visibility, metrics IPC, fixed window, singleton/reopen, retained sample, alert states and emulator-owned destruction.');
  console.log(messages.join('\n'));
  const reportIndex=process.argv.indexOf('--scenario-report');

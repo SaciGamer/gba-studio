@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { CloseOutlined, DeleteOutlined } from '@ant-design/icons';
+import { CloseOutlined, DeleteOutlined } from '@/components/common/EditorIcons';
 import { Button, message, Layout, List, Typography } from 'antd';
 import cartuchoGBA from '@/img/cartuchoGBA.png';
 import cartridgeShell from '@/img/CartuchoGBASemFundo.png';
@@ -85,7 +85,7 @@ const RecentProjectList: React.FC<RecentProjectListProps> = ({ projects, handleR
     if (exists) {
       handleSelectProject(projectPath);
     } else {
-      message.error(`Arquivo ${projects[index].title} não foi encontrado.`);
+      message.error(t('launcher.recentMissing', { name: projects[index].title }));
     }
   };
 
@@ -104,6 +104,7 @@ const RecentProjectList: React.FC<RecentProjectListProps> = ({ projects, handleR
         @media (prefers-reduced-motion: reduce) { .launcher-clear-recents-button { transition: none; transform: none; } }
       `}</style>}
       <List
+        locale={{ emptyText: t('launcher.emptyRecents') }}
         className="launcher-clear-recents-list"
         itemLayout="vertical"
         size="small"
@@ -149,20 +150,21 @@ const RecentProjectList: React.FC<RecentProjectListProps> = ({ projects, handleR
               <img src={cartridgeShell} alt='' draggable={false} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
             </div>
             <List.Item.Meta
-              style={{ marginLeft: '10px' }}
+              style={{ marginInlineStart: '10px' }}
               title={
                 <span style={{  marginTop: '10px', fontWeight: 600, fontSize: 20, display: 'block' }}>
                   {item.title}
                 </span>
               }
               description={
-                <Typography.Text ellipsis type='secondary' style={{ marginBottom: '5px' }} >
+                <Typography.Text dir="ltr" ellipsis type='secondary' style={{ marginBottom: '5px' }} >
                   {item.path}
                 </Typography.Text>
               }
             />
             {(listHoveredItem === index) && (
               <Button
+                aria-label={t('launcher.removeRecent', { name: item.title })}
                 danger size='small'
                 icon={<CloseOutlined />}
                 onClick={(e) => {

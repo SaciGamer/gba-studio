@@ -17,9 +17,9 @@ try {
     { layerId: 1, backgroundId: 'front', priority: 2, zOrder: -12 },
   ] });
   const output = result.headerContent.toString('utf8');
-  assert.match(output, /\{ 0, "back", nullptr, 0, 0, 0, nullptr, 0 \}/,
+  assert.match(output, /\{ 0, "back", nullptr, 0, 0, 0, nullptr, 0, false, nullptr, nullptr \}/,
     'the first layer must receive the default z-order');
-  assert.match(output, /\{ 1, "front", nullptr, 0, 0, -12, nullptr, 0 \}/,
+  assert.match(output, /\{ 1, "front", nullptr, 0, 0, -12, nullptr, 0, false, nullptr, nullptr \}/,
     'the explicit z-order must survive generation');
   assert.match(graphics, /set_priority\(3 - bn::clamp\(layer\.layerId, 0, 3\)\)/);
   assert.match(graphics, /set_z_order\(bn::clamp\(layer\.z_order, -32767, 32767\)\)/);

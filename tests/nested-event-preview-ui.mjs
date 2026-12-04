@@ -13,7 +13,7 @@ const outer={id:'c2d15146-f824-4401-8d4a-08e92e2ef6ab',command:'EVENT_IF_ACTOR_F
 const inner={id:'54520591-68f7-486d-9248-871ee0a27681',command:'EVENT_CAMERA_FOLLOW',args:{__collapse:true,actorId:'__PLAYER__',deadZoneWidth:32,deadZoneHeight:16}};
 function Harness(){const[value,setValue]=useState(''),[clicks,setClicks]=useState(0),[showInner,setShowInner]=useState(true),[event,setEvent]=useState({id:'7d8e8d48-6b83-4f31-bfe7-bbfbe9dd8acb',command:'EVENT_UI_SET_TEXT',args:{text:'Test',__collapse:true}});
 window.setShowInner=setShowInner;window.setGrandEvent=setEvent;
-return <ConfigProvider theme={{token:{motion:false}}}><App><I18nProvider language="en_US"><div className="ant-collapse-item" data-testid="outer" style={{marginLeft:500,width:440,padding:12,minHeight:620,border:'1px solid #aaa'}}>
+return <ConfigProvider theme={{token:{motion:false}}}><App><I18nProvider language="en_US"><div data-event-preview-center-view style={{position:"fixed",left:0,top:0,width:450,height:900}}/><div className="ant-collapse-item" data-testid="outer" style={{marginLeft:500,width:440,padding:12,minHeight:620,border:'1px solid #aaa'}}>
 <Facing event={outer}><button type="button" data-testid="outer-button">Outer header</button></Facing>
 {showInner&&<div className="ant-collapse-item" data-testid="inner" style={{padding:12,marginTop:16,border:'1px solid #aaa'}}>
 <Follow event={inner}><button type="button" data-testid="inner-button" onClick={()=>setClicks(clicks+1)}>Inner button {clicks}</button><input aria-label="Inner input" value={value} onChange={event=>setValue(event.target.value)}/><Tooltip title="Nested tooltip"><button type="button">Inner help</button></Tooltip></Follow>
@@ -24,6 +24,8 @@ return <ConfigProvider theme={{token:{motion:false}}}><App><I18nProvider languag
 ` }, bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic', alias: { '@': frontend }, loader: { '.css': 'empty', '.png': 'dataurl', '.jpg': 'dataurl' }, define: { 'process.env.NODE_ENV': '"production"' }, plugins: [{ name: 'context', setup(builder) {
   builder.onResolve({ filter: /AppContexts$/ }, () => ({ path: 'context', namespace: 'fixture' }));
   builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: 'export default()=>window.context;', loader: 'js' }));
+  builder.onResolve({ filter: /glyphPreviewRenderer$/ }, () => ({ path: 'glyphs', namespace: 'glyphs' }));
+  builder.onLoad({ filter: /.*/, namespace: 'glyphs' }, () => ({ contents: 'export const renderGlyphPreview=async()=>()=>{};', loader: 'js' }));
 } }] });
 const browser = await chromium.launch({ headless: true });
 try {
@@ -55,13 +57,14 @@ try {
   await page.getByRole('tooltip', { name: 'Nested tooltip', exact: true }).hover();
   await expect(inner).toBeVisible(); await expect(outer).toHaveCount(0);
   await page.getByTestId('outer-button').hover(); await expect(outer).toBeVisible(); await expect(inner).toHaveCount(0);
-  // Keyboard focus in a descendant must win even though focusin bubbles to its ancestors.
+  // Keyboard focus must not displace the preview owned by the pointer.
   await page.getByRole('textbox', { name: 'Inner input', exact: true }).focus();
-  await expect(inner).toBeVisible(); await expect(outer).toHaveCount(0);
+  await expect(inner).toHaveCount(0); await expect(outer).toBeVisible();
   await page.getByTestId('inner-button').hover();
   await page.evaluate(() => window.setShowInner(false));
+  await page.getByTestId('outer-button').hover();
   await expect(outer).toBeVisible(); await expect(inner).toHaveCount(0);
   await page.getByTestId('outside').click(); await expect(outer).toHaveCount(0);
   assert.deepEqual(errors, []);
-  console.log('Nested previews: deepest hover/focus, button clicks, typing, dropdowns, tooltip portals, parent restoration and unmount cleanup passed.');
+  console.log('Nested previews: pointer ownership, retained focus, clicks, typing, dropdowns, tooltips and unmount cleanup passed.');
 } finally { await browser.close(); }

@@ -6,7 +6,7 @@
     <script>
       const route = window.location.hash.slice(1).split(/[?]/, 1)[0].replace(/^\//, '');
       // EmulatorJS ships Emscripten extraction helpers that use eval and the
-      // emulator window currently depends on webSecurity being disabled.
+      // emulator window uses its own isolated session and local asset server.
       // Keep this policy on the other app windows until that runtime is
       // migrated to a CSP-compatible build.
       if (route !== 'emulator') {

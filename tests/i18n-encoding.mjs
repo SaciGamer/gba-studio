@@ -3,14 +3,18 @@ import fs from 'node:fs';
 import ts from 'typescript';
 let checked = 0;
 const catalogs = new Map();
-for (const filename of ['src/renderer/frontend/src/i18n/I18n.tsx', 'src/main/mainI18n.ts']) {
+for (const filename of ['src/renderer/frontend/src/i18n/I18n.tsx', 'src/renderer/frontend/src/i18n/eventPicker.ts', 'src/renderer/frontend/src/i18n/menu.ts', 'src/main/mainI18n.ts']) {
   const source = ts.createSourceFile(filename, fs.readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true);
   function visit(node) {
-    if (ts.isVariableDeclaration(node) && ts.isObjectLiteralExpression(node.initializer)) {
+    if (ts.isStringLiteral(node)) {
+      assert.doesNotMatch(node.text, /\?\?|[\p{L}]\?[\p{L}]|\uFFFD|[\u00c3\u00c2][\u0080-\u00bf]|\u00e2\u20ac/u, `${filename}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}: damaged translation encoding`);
+      assert.equal(node.text.replace(/\?\s*$/, '').includes('?'), false, `${filename}: unexpected replacement question mark in ${node.text}`);
+    }
+    if (ts.isVariableDeclaration(node) && node.initializer && ts.isObjectLiteralExpression(node.initializer)) {
       const entries = new Map();
       let ownValuesSeen = false;
       for (const property of node.initializer.properties) {
-        if (ts.isSpreadAssignment(property) && ['enUS', 'ptBR', 'esES', 'frFR'].includes(node.name.getText(source))) {
+        if (ts.isSpreadAssignment(property) && property.expression.getText(source) === 'enUS' && ['ptBR', 'esES', 'frFR'].includes(node.name.getText(source))) {
           assert.equal(ownValuesSeen, false, `${filename} ${node.name.getText(source)}: English fallback must precede translated values`);
         }
         if (ts.isPropertyAssignment(property) && ts.isStringLiteral(property.initializer)) {

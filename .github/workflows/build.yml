@@ -1,0 +1,119 @@
+name: GBA Studio Builds
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Require quick validation
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  package:
+    name: Package ${{ matrix.name }}
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            runner: windows-2022
+            script: build:win64
+            platform: windows
+            architecture: x64
+          - name: linux-x64
+            runner: ubuntu-24.04
+            script: build:linux
+            platform: linux
+            architecture: x64
+          - name: macos-x64
+            runner: macos-15-intel
+            script: build:mac
+            platform: macos
+            architecture: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 20
+          cache: yarn
+          cache-dependency-path: yarn.lock
+
+      - name: Select the locked Yarn version
+        run: corepack prepare yarn@1.22.22 --activate
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Read app version
+        id: metadata
+        run: node -e "require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + require('./package.json').version + String.fromCharCode(10))"
+
+      - name: Build distributable packages
+        run: yarn ${{ matrix.script }}
+
+      - name: Check that bundled ImageMagick runs on the target OS
+        run: node --input-type=module -e "import { execFileSync } from 'node:child_process'; import { bundledImageMagick } from './dist/main/utils/bundledImageMagick.js'; const executable = bundledImageMagick(process.cwd()); if (!executable) throw new Error('Bundled ImageMagick executable is missing'); execFileSync(executable, ['-version'], { stdio:'inherit' })"
+
+      - name: Write package manifest and SHA-256 checksums
+        run: node scripts/write-build-manifest.mjs "${{ matrix.platform }}" "${{ matrix.architecture }}" "${{ steps.metadata.outputs.version }}" "${{ github.sha }}" "release/${{ steps.metadata.outputs.version }}"
+
+      - name: Upload packages and build manifest
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: gba-studio-${{ matrix.name }}-${{ github.sha }}
+          path: |
+            release/${{ steps.metadata.outputs.version }}/*.AppImage
+            release/${{ steps.metadata.outputs.version }}/*.deb
+            release/${{ steps.metadata.outputs.version }}/*.dmg
+            release/${{ steps.metadata.outputs.version }}/*.exe
+            release/${{ steps.metadata.outputs.version }}/*.snap
+            release/${{ steps.metadata.outputs.version }}/*.zip
+            release/${{ steps.metadata.outputs.version }}/build-manifest.json
+            release/${{ steps.metadata.outputs.version }}/checksums-sha256.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  verify-artifacts:
+    name: Verify platform manifests and checksums
+    needs: package
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 20
+
+      - name: Read app version
+        id: metadata
+        run: node -e "require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + require('./package.json').version + String.fromCharCode(10))"
+
+      - name: Download artifacts from this commit
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          pattern: gba-studio-*-${{ github.sha }}
+          path: build-artifacts
+          merge-multiple: false
+
+      - name: Verify package contents and SHA-256 values
+        run: node scripts/verify-build-artifacts.mjs build-artifacts "${{ steps.metadata.outputs.version }}" "${{ github.sha }}"

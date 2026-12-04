@@ -2,15 +2,16 @@ import WarningIndicator from '../WarningIndicator';
 import { eventWarningMessage } from './eventWarningMessage';
 import useAppContexts from '@/providers/contexts/AppContexts';
 import { IArgs, IScriptGraph, IScriptsElement } from '@/providers/contexts/interfaces/ISceneElement';
-import { useI18n } from '@/i18n/I18n';
-import { DeleteOutlined, DisconnectOutlined, HomeFilled, HomeOutlined } from '@ant-design/icons';
+import { getLanguageDirection, useI18n } from '@/i18n/I18n';
+import { DeleteOutlined, DisconnectOutlined, HomeFilled, HomeOutlined } from '@/components/common/EditorIcons';
 import { addEdge, Background, Connection, Controls, Edge, Handle, MiniMap, Node, NodeProps, Position, ReactFlow, ReactFlowProvider, reconnectEdge, useEdgesState, useNodes, useNodesState } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Button, Drawer, Flex, Tag, Tooltip, Typography, theme } from 'antd';
 import React, { ReactElement, ReactNode, cloneElement, useCallback, useEffect, useMemo, useRef } from 'react';
 import { v4 as uuidv4 } from 'uuid';
-import { getEventDepthColor } from './EventColors';
+
 import PanelEvents from './PanelEvents';
+import { EventScriptContext } from './ActorSpriteContext';
 import { graphToScripts, mergeNewScriptNodes, migrateScriptsToGraph, reachableNodeIds, validateScriptGraph, wouldCreateCycle } from './eventGraph';
 import { EEvents, getEventLabel } from './interfaces/IEvents';
 import { exposeScriptInputs } from '../../../../../shared/scriptParameters';
@@ -25,10 +26,10 @@ type EventEdge = Edge;
 function EventFlowNode({ data }: NodeProps<EventNode>) {
   const { token } = theme.useToken();
   const { t } = useI18n();
-  const event = data.event, color = getEventDepthColor(0);
+  const event = data.event, color = token.colorText;
   const events = useNodes<EventNode>().map(node => node.data.event);
   const warning = eventWarningMessage(event, t, events);
-  return <div data-event-preview-area={event.id} style={{ width: 280, border: `1px solid ${data.reachable ? color : token.colorBorder}`, borderRadius: token.borderRadiusLG, background: event.args?.__comment ? token.colorSuccessBg : token.colorBgContainer, boxShadow: data.entry ? `0 0 0 2px ${token.colorPrimary}` : token.boxShadowSecondary, opacity: data.reachable ? 1 : .72, position: 'relative', overflow: 'visible' }}>
+  return <div data-event-preview-area={event.id} style={{ width: 280, border: `1px solid ${token.colorBorder}`, borderRadius: token.borderRadiusLG, background: event.args?.__comment ? token.colorSuccessBg : token.colorBgContainer, boxShadow: data.entry ? `0 0 0 2px ${token.colorPrimary}` : token.boxShadowSecondary, opacity: data.reachable ? 1 : .72, position: 'relative', overflow: 'visible' }}>
     <Handle id="input" type="target" position={Position.Left} isConnectable />
     <Flex align="center" justify="space-between" style={{ padding: '8px 10px', borderBottom: `1px solid ${token.colorBorderSecondary}` }}>
       <Flex align="center" gap={6} style={{ minWidth: 0, flex: 1 }}><Typography.Text strong ellipsis={{ tooltip: { title: getEventLabel(event.command, t), mouseEnterDelay: 0.6 } }} style={{ color, minWidth: 0, flex: 1 }}>{getEventLabel(event.command, t)}</Typography.Text>{!data.reachable && <Tag icon={<DisconnectOutlined />}>Draft</Tag>}{event.args?.__comment && <Tag color="success">{t('flow.disabled')}</Tag>}</Flex>
@@ -115,10 +116,10 @@ function FlowCanvas({ scriptKey, addEventControl }: Pick<Props, 'scriptKey' | 'a
   const addDisconnected = useCallback((event: IScriptsElement) => { const node: EventNode = { id: event.id, type: 'event', position: { x: 80, y: 100 + nodesRef.current.length * 60 }, data: { event, reachable: false, entry: false, onArgsChange: (id, args) => actionsRef.current.updateArgs(id, args), onDelete: id => actionsRef.current.removeNode(id), onSetEntry: id => actionsRef.current.setEntry(id) } }; commit([...nodesRef.current, node], edgesRef.current); }, [commit]);
   const addControl = React.isValidElement(addEventControl) ? cloneElement(addEventControl as ReactElement<any>, { onEventCreated: addDisconnected }) : addEventControl;
 
-  return <div style={{ height: '100%', minHeight: 600, position: 'relative' }}><div style={{ position: 'absolute', zIndex: 5, top: 12, right: 12 }}>{addControl}</div><ReactFlow<EventNode, EventEdge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={connect} onEdgesDelete={deleteEdges} onReconnect={reconnect} isValidConnection={valid as any} onNodeDragStop={dragStop} fitView minZoom={.2} snapToGrid snapGrid={[20, 20]} deleteKeyCode={['Backspace', 'Delete']} style={{ background: token.colorBgLayout }}><Background color={token.colorBorderSecondary} gap={20} /><Controls /><MiniMap maskColor={token.colorFillSecondary} nodeColor={getEventDepthColor(0)} style={{ background: token.colorBgContainer }} /></ReactFlow></div>;
+  return <EventScriptContext.Provider value={graphToScripts(graphFrom(nodes, edges))}><div dir="ltr" style={{ height: '100%', minHeight: 600, position: 'relative' }}><div style={{ position: 'absolute', zIndex: 5, top: 12, right: 12 }}>{addControl}</div><ReactFlow<EventNode, EventEdge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={connect} onEdgesDelete={deleteEdges} onReconnect={reconnect} isValidConnection={valid as any} onNodeDragStop={dragStop} fitView minZoom={.2} snapToGrid snapGrid={[20, 20]} deleteKeyCode={['Backspace', 'Delete']} style={{ background: token.colorBgLayout }}><Background color={token.colorBorderSecondary} gap={20} /><Controls /><MiniMap maskColor={token.colorFillSecondary} nodeColor={token.colorBorder} style={{ background: token.colorBgContainer }} /></ReactFlow></div></EventScriptContext.Provider>;
 }
 
 export default function FlowEditorManager({ open, onClose, scriptKey, addEventControl }: Props) {
-  const { t } = useI18n();
-  return <Drawer destroyOnClose open={open} placement="right" title={t('flow.title')} width="100vw" onClose={onClose} styles={{ body: { padding: 0 } }}><ReactFlowProvider><FlowCanvas scriptKey={scriptKey} addEventControl={addEventControl} /></ReactFlowProvider></Drawer>;
+  const { t, language } = useI18n();
+  return <Drawer destroyOnHidden open={open} placement={getLanguageDirection(language) === 'rtl' ? 'left' : 'right'} title={t('flow.title')} width="100vw" onClose={onClose} styles={{ body: { padding: 0 } }}><ReactFlowProvider><FlowCanvas scriptKey={scriptKey} addEventControl={addEventControl} /></ReactFlowProvider></Drawer>;
 }

@@ -142,6 +142,8 @@ namespace bn::bg_blocks_manager
 
     void reload(int id);
 
+    void reload_regular_map_cells_partial(int id, uint32_t columns_mask, uint32_t rows_mask);
+
     void overwrite_tile(int id, int tile_index, const tile& tiles_ref);
 
     [[nodiscard]] const regular_bg_tiles_ptr& regular_map_tiles(int id);

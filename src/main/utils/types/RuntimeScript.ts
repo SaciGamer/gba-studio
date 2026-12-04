@@ -1,15 +1,18 @@
 import { PHYSICS_EVENT_CODES } from '../../../shared/events/physicsEvents';
-import { EVENT_CATALOG_BY_CODE, EVENT_DEFAULTS } from '../../../shared/events/eventCatalog';
+import { actorCopyMask, actorCopySelection, LEGACY_ACTOR_COPY_PROPERTIES } from '../../../shared/events/actorCopy';
+import { resolveBackgroundColor } from '../../../shared/backgroundColor';
+import { EVENT_CATALOG_BY_CODE, EVENT_DEFAULTS, normalizeLegacyDialogue } from '../../../shared/events/eventCatalog';
 import { validateNumericValue, type NumericValue } from '../../../shared/numericValues';
 import { hasEventCompiler } from '../events/EventCompilerRegistry';
 import { withEventContext } from '../events/EventDiagnostics';
 import { SCRIPT_PARAMETER_LIMIT, type ScriptArgument } from '../../../shared/scriptParameters';
+import type { ConditionInputValue } from '../../../shared/inputMap';
 
 export type RuntimeScriptValue = string | number | boolean | null | NumericValue
   | ScriptArgument
   | { kind: 'literal'; type: 'number' | 'boolean' | 'string'; value: string | number | boolean }
   | { kind: 'variable'; type: 'number' | 'boolean' | 'string'; variableId: string }
-  | { kind: 'button'; type: 'boolean'; button: string }
+  | ConditionInputValue
   | { type: 'number'; value: number }
   | RuntimeScriptValue[];
 
@@ -37,7 +40,6 @@ const aliases: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   EVENT_ACTOR_SET_ANIMATION: { actorId: 'actor_id' }, EVENT_SET_ACTOR_PRIORITY: { actorId: 'actor_id' },
   EVENT_PLAY_MUSIC: { musicId: 'music_id' }, EVENT_MUSIC_PLAY_JINGLE: { musicId: 'music_id' },
   EVENT_PLAY_SOUND: { soundId: 'sound_id' }, EVENT_DISPLAY_DIALOGUE: { text: 'dialogue' },
-  EVENT_DIALOGUE_SHOW: { text: 'dialogue' }, EVENT_TEXT_SCROLL: { text: 'dialogue' },
 };
 
 /** Project metadata never survives the explicit value constructor. */
@@ -54,7 +56,10 @@ function toRuntimeValue(source: unknown, selfActorId?: string): RuntimeScriptVal
   if (value.kind === 'variable' && ['number', 'boolean', 'string'].includes(type)) {
     return { kind: 'variable', type, variableId: value.variableId };
   }
-  if (value.kind === 'button') return { kind: 'button', type: 'boolean', button: value.button };
+  if (value.kind === 'input') {
+    if (type !== 'boolean' || typeof value.inputId !== 'string' || !value.inputId.trim()) throw new Error('Invalid condition input');
+    return { kind: 'input', type: 'boolean', inputId: value.inputId };
+  }
   if (value.kind === undefined && type === 'number') return { type: 'number', value: value.value };
   validateNumericValue(value);
   switch (value.kind) {
@@ -89,10 +94,11 @@ function validateEventVersion(source: Record<string, any>): void {
 }
 
 /** Compile editing policy and reconstruct every payload using its contract. */
-export function toRuntimeScripts(events: readonly unknown[], selfActorId?: string): RuntimeScript[] {
+export function toRuntimeScripts(events: readonly unknown[], selfActorId?: string, selfTriggerId?: string): RuntimeScript[] {
   const result: RuntimeScript[] = [];
   const expandedEvents: unknown[] = [];
-  for (const event of events) {
+  for (const rawEvent of events) {
+    const event = normalizeLegacyDialogue(rawEvent);
     const source = event && typeof event === 'object' ? event as Record<string, any> : undefined;
     if (source && source.args?.__comment !== true && source.disabled !== true && source.enabled !== false) validateEventVersion(source);
     if (source?.command !== 'EVENT_SWITCH') { expandedEvents.push(event); continue; }
@@ -107,7 +113,7 @@ export function toRuntimeScripts(events: readonly unknown[], selfActorId?: strin
       const current = cases[index];
       validateEventVersion(current);
       if (typeof current.id !== 'string' || !current.id || !current.args?.value) throw new Error(`Invalid Switch event ${source.id}: a case has no value`);
-      const switchType = source.args.value.type ?? (source.args.value.kind === 'button' ? 'boolean' : 'number');
+      const switchType = source.args.value.type ?? 'number';
       const storedCaseValue = current.args.value;
       // Older Switch editors initialized a case from the selected variable
       // operand, leaving kind/variableId metadata beside the editable literal.
@@ -141,6 +147,12 @@ export function toRuntimeScripts(events: readonly unknown[], selfActorId?: strin
     const contract = EVENT_CATALOG_BY_CODE[source.command];
     if (!contract || !hasEventCompiler(source.command)) throw new Error(`Unsupported runtime command ${source.command} (${source.id ?? '<unknown>'})`);
     if (typeof source.id !== 'string' || !source.id) throw new Error(`Missing command id for ${source.command}`);
+    if (source.command === 'EVENT_SET_BACKGROUND_COLOR') resolveBackgroundColor(source.args?.mode ?? 'black', source.args?.color);
+    if (source.command === 'EVENT_ACTOR_COPY_PROPERTIES') {
+      actorCopyMask(source.args ?? {});
+      for (const field of ['sourceActorId', 'actorId']) if (source.args?.[field] !== undefined &&
+          (typeof source.args[field] !== 'string' || !source.args[field].trim())) throw new Error(`Invalid ${source.command}: ${field} must select an actor`);
+    }
     const args: Record<string, RuntimeScriptValue> = {};
     if (source.command === 'EVENT_CHANGE_DEFAULT_PALETTES') {
       const ids = source.args?.paletteIds;
@@ -149,13 +161,17 @@ export function toRuntimeScripts(events: readonly unknown[], selfActorId?: strin
       }
     }
     for (const field of [...Object.keys(contract.payload), ...(extraFields[source.command] ?? [])]) {
-      if (['EVENT_ACTOR_SET_ROTATION', 'EVENT_ACTOR_SET_SCALE', 'EVENT_ACTOR_SET_TINT', ...PHYSICS_EVENT_CODES].includes(source.command)) {
+      if (source.command === 'EVENT_ACTOR_COPY_PROPERTIES') {
+        if ((LEGACY_ACTOR_COPY_PROPERTIES as readonly string[]).includes(field)) continue;
+        if (field === 'properties') { args.properties = actorCopySelection(source.args ?? {}); continue; }
+      }
+      if (['EVENT_ACTOR_SET_ROTATION', 'EVENT_ACTOR_SET_SCALE', 'EVENT_ACTOR_SET_TINT', 'EVENT_BACKGROUND_FADE_IN', 'EVENT_BACKGROUND_FADE_OUT', ...PHYSICS_EVENT_CODES].includes(source.command)) {
         const raw = source.args?.[field];
         if (raw === null || (typeof raw === 'number' && !Number.isFinite(raw))) {
           throw new Error(`Invalid ${source.command} ${source.id}: ${field} must have a finite, non-null value`);
         }
       }
-      const transformDefaults = ['EVENT_ACTOR_SET_DIRECTION', 'EVENT_ACTOR_SET_ROTATION', 'EVENT_ACTOR_SET_SCALE', 'EVENT_BACKGROUND_ANIMATE', 'EVENT_BACKGROUND_SET_SCALE', 'EVENT_BACKGROUND_SET_ROTATION', 'EVENT_BACKGROUND_SET_SHEAR', 'EVENT_ACTOR_SET_TINT', 'EVENT_ACTOR_SET_SATURATION', 'EVENT_ACTOR_SET_BRIGHTNESS', 'EVENT_ACTOR_SET_OPACITY'].includes(source.command) ? EVENT_DEFAULTS[source.command] as Record<string, unknown> : undefined;
+      const transformDefaults = ['EVENT_ACTOR_FADE_IN', 'EVENT_ACTOR_FADE_OUT', 'EVENT_ACTOR_SET_FLIP', 'EVENT_ACTOR_COPY_PROPERTIES', 'EVENT_ACTOR_SET_BLEND', 'EVENT_BACKGROUND_SET_BLEND', 'EVENT_BACKGROUND_FADE_IN', 'EVENT_BACKGROUND_FADE_OUT', 'EVENT_ACTOR_SET_DIRECTION', 'EVENT_ACTOR_SET_ROTATION', 'EVENT_ACTOR_SET_SCALE', 'EVENT_BACKGROUND_ANIMATE', 'EVENT_BACKGROUND_SET_SCALE', 'EVENT_BACKGROUND_SET_ROTATION', 'EVENT_BACKGROUND_SET_SHEAR', 'EVENT_ACTOR_SET_TINT', 'EVENT_ACTOR_SET_SATURATION', 'EVENT_ACTOR_SET_BRIGHTNESS', 'EVENT_ACTOR_SET_OPACITY'].includes(source.command) ? EVENT_DEFAULTS[source.command] as Record<string, unknown> : undefined;
       const value = source.args?.[field] ?? source.args?.[aliases[source.command]?.[field]] ?? transformDefaults?.[field];
       if (source.command === 'EVENT_CALL_SCRIPT' && field === 'arguments' && value !== undefined) {
         if (!Array.isArray(value) || value.length > SCRIPT_PARAMETER_LIMIT) throw new Error('Call Script accepts at most 20 parameters');
@@ -165,11 +181,24 @@ export function toRuntimeScripts(events: readonly unknown[], selfActorId?: strin
         });
       } else if (value !== undefined) args[field] = toRuntimeValue(value, selfActorId);
     }
+    if (typeof args.transitionMask === 'string' && args.transitionMask) {
+      const speedField = source.command === 'EVENT_CHANGE_SCENE' ? 'fadeSpeed' : 'speed';
+      const speed = args[speedField];
+      const literal = speed && typeof speed === 'object' && 'value' in speed ? speed.value : speed;
+      if (literal === 0) {
+        // Retain the editor selection while omitting data an instant fade cannot use.
+        args[speedField] = 0;
+        delete args.transitionMask;
+        delete args.invertTransition;
+      }
+    }
     const command: RuntimeScript = { id: source.id, command: source.command, args };
     // Bind Self to the owner at export, keeping copied actor programs portable.
     if (selfActorId && args.actorId === '__SELF__') args.actorId = selfActorId;
+    if (selfActorId && args.sourceActorId === '__SELF__') args.sourceActorId = selfActorId;
+    if (selfTriggerId && source.command === 'EVENT_TRIGGER_SET_ENABLED' && args.triggerId === '__SELF__') args.triggerId = selfTriggerId;
     if (source.version !== undefined) command.version = source.version;
-    if (source.children) command.children = { then: toRuntimeScripts(source.children.then ?? [], selfActorId), else: toRuntimeScripts(source.children.else ?? [], selfActorId) };
+    if (source.children) command.children = { then: toRuntimeScripts(source.children.then ?? [], selfActorId, selfTriggerId), else: toRuntimeScripts(source.children.else ?? [], selfActorId, selfTriggerId) };
     result.push(command);
     } catch (error) { throw withEventContext(event, error); }
   }

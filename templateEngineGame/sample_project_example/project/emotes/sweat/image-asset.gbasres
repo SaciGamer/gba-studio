@@ -1,0 +1,15 @@
+{
+  "id": "deb8dd45-ea38-4b01-ad38-9deabdd29785",
+  "_resourceType": "image-asset",
+  "folder": "emotes",
+  "filename": "sweat.png",
+  "sourceFilename": "sweat.png",
+  "aliases": [
+    "sweat.png",
+    "sweat"
+  ],
+  "fingerprint": "fe829c4b6511dd2c21578dbe95a617bc045b937ff9f283925ae66025b1d8052b",
+  "sourceSize": 166,
+  "sourceModifiedAt": 1791552250713.4019,
+  "sourceFileId": "1090506678:2533274790624344"
+}

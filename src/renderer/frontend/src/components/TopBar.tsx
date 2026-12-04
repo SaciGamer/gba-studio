@@ -2,8 +2,8 @@ import { WarningField } from './WarningIndicator';
 import { getEditorAttention } from '@/utils/editorAttention';
 import { loadPaletteLibrary } from './resourceEditors/paletteLibrary';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AutoComplete, Dropdown, Input, Button, Tooltip, Flex, Typography, message } from 'antd';
-import { DownOutlined, FolderOpenOutlined, ExportOutlined, PlaySquareOutlined, CloseCircleOutlined, ToolFilled, CloseOutlined, LoadingOutlined } from '@ant-design/icons';
+import { AutoComplete, Dropdown, Input, Button, Tooltip, Flex, Typography } from 'antd';
+import { DownOutlined, FolderOpenOutlined, ExportOutlined, PlaySquareOutlined, CloseCircleOutlined, ToolFilled, CloseOutlined, LoadingOutlined } from '@/components/common/EditorIcons';
 import { AntdToken } from '../components/common/AntDToken';
 import { useBuildState } from '../providers/BuildStateProvider';
 import useAppContexts from '@/providers/contexts/AppContexts';
@@ -81,7 +81,7 @@ const TopBar: React.FC<TopBarProps> = ({ contenView, setContentView: controllerV
   }, [settingUtils.projectPathFile]);
   const [assetFiles, setAssetFiles] = useState<Array<{ folder: string; filename: string; view: number }>>([]);
   const [selectedKey, setSelectedKey] = useState<number>(1);
-  const { isBuilding, isRunning, setBuilding } = useBuildState();
+  const { isBuilding, isCancelling, cancelBuild, isRunning, setBuilding } = useBuildState();
 
   useEffect(() => {
     const trackPointer = (event: PointerEvent) => { lastPointerPosition.current = { x: event.clientX, y: event.clientY }; };
@@ -209,13 +209,13 @@ const TopBar: React.FC<TopBarProps> = ({ contenView, setContentView: controllerV
     window.electronAPI.send('open-project-folder', null);
   }
 
-  const handleExportBuild = async () => {
-    const result = await window.electronAPI.exportBuildAs();
-    if (result?.success) {
-      message.success(`Build exportado para ${result.filePath}`);
-    } else if (!result?.cancelled) {
-      message.error(result?.message || 'Não foi possível exportar o build.');
-    }
+  const exportMenu = {
+    items: [
+      { key: 'game-export-butano', label: t('topbar.exportButano') },
+      { key: 'game-export-executable', label: t('topbar.exportExecutable') },
+      { key: 'game-export-web', label: t('topbar.exportWeb') },
+    ],
+    onClick: ({ key }: { key: string }) => window.dispatchEvent(new Event(key)),
   };
 
   const handleSaveSettingsLocalStorage = () => {
@@ -260,7 +260,7 @@ const TopBar: React.FC<TopBarProps> = ({ contenView, setContentView: controllerV
     }}>
       <Dropdown menu={menu} placement={editorMenuPlacement} trigger={['click']} open={editorMenuOpen} onOpenChange={setEditorMenuOpen} align={{ offset: editorMenuOffset }} autoFocus={false}>
         <Button ref={editorMenuTrigger} onClick={() => { setEditorMenuPlacement('bottomLeft'); setEditorMenuOffset([0, 0]); }} style={{ width: 'fit-content', minWidth: 150, maxWidth: 280, display: 'flex', alignItems: 'center', gap: 8, overflow: 'hidden' }}>
-          <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'left' }}>
+          <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'start' }}>
             {t(activeEditor.labelKey)}
           </span>
           <DownOutlined style={{ flex: '0 0 auto' }} />
@@ -298,25 +298,28 @@ const TopBar: React.FC<TopBarProps> = ({ contenView, setContentView: controllerV
           />
         </Tooltip>
         <Tooltip title={t('topbar.export')}>
-          <Button 
-            icon={<ExportOutlined />} 
-            onClick={handleExportBuild}
-            disabled={isBuilding}
-            style={{ paddingInline: '10px' }}
-          />
+          <Dropdown menu={exportMenu} trigger={['click']} disabled={isBuilding}>
+            <Button
+              icon={<ExportOutlined />}
+              aria-label={t('topbar.export')}
+              disabled={isBuilding}
+              style={{ paddingInline: '10px' }}
+            />
+          </Dropdown>
         </Tooltip>
-        <Tooltip title={isBuilding && isBuildButtonHovered ? t('topbar.stop') : t('topbar.build')}>
+        <Tooltip title={isCancelling ? t('compiler.cancelling') : isBuilding && isBuildButtonHovered ? t('topbar.stop') : t('topbar.build')}>
           <Button 
             danger={isBuilding && isBuildButtonHovered}
-            icon={isBuilding ? (isBuildButtonHovered ? <CloseCircleOutlined /> : <LoadingOutlined spin />) : <ToolFilled />}
-            disabled={isRunning}
+            icon={isCancelling ? <LoadingOutlined spin /> : isBuilding ? (isBuildButtonHovered ? <CloseCircleOutlined /> : <LoadingOutlined spin />) : <ToolFilled />}
+            disabled={isRunning || isCancelling}
             onMouseEnter={() => setIsBuildButtonHovered(true)}
             onMouseLeave={() => setIsBuildButtonHovered(false)}
             onClick={(e) => { 
               e.stopPropagation();
               if (isBuilding) {
+                if (isCancelling) return;
                 console.log('..: TopBar Stop build');
-                window.electronAPI.send('stop-build', null);
+                cancelBuild();
                 return;
               }
               console.log('..: TopBar Build - request compile'); 
@@ -339,7 +342,7 @@ const TopBar: React.FC<TopBarProps> = ({ contenView, setContentView: controllerV
               else { 
                 handleSaveSettingsLocalStorage();
                 console.log('..: TopBar Run-live requested'); 
-                window.electronAPI.send('run-live', null); 
+                window.electronAPI.send('run-live', settings);
               }
             }}
             style={{ paddingInline: '10px' }}

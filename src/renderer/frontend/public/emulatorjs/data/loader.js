@@ -200,6 +200,7 @@ const config = {
     askBeforeExit: window.EJS_askBeforeExit,
     showBottomMenu: window.EJS_showBottomMenu,
     gbaStudioGamepad: window.EJS_gbaStudioGamepad,
+    disableSpeedControls: window.EJS_disableSpeedControls === true,
 };
 
 async function prepareLanguage() {

@@ -1,4 +1,5 @@
-import { SearchOutlined } from '@ant-design/icons';
+import { getLanguageDirection, useI18n } from '@/i18n/I18n';
+import { SearchOutlined } from '@/components/common/EditorIcons';
 import { Flex, Layout, Splitter, theme, Tooltip, Typography } from 'antd';
 import React, { ReactNode } from 'react';
 
@@ -18,6 +19,8 @@ interface ResourceEditorShellProps {
 }
 
 export default function ResourceEditorShell({ assetKind, title, library, children, inspector, libraryActions, searchOpen = false, onToggleSearch, hideLibrary = false, hideHeader = false, customPanels = false, onLibraryBackgroundClick }: ResourceEditorShellProps) {
+  const { t, language } = useI18n();
+  const tooltipSide = getLanguageDirection(language) === 'rtl' ? 'left' : 'right';
   const { token } = theme.useToken();
   const panelStyle: React.CSSProperties = {
     backgroundColor: token.colorBorder,
@@ -39,7 +42,7 @@ export default function ResourceEditorShell({ assetKind, title, library, childre
             <Flex align="center" gap={8} onClick={event => event.stopPropagation()}>
               {library}
               {libraryActions}
-              {onToggleSearch && <Tooltip placement="right" title="Search" color={token.colorBorder}><SearchOutlined style={{ padding: 4, borderRadius: token.borderRadius, backgroundColor: searchOpen ? token.colorPrimary : 'transparent', cursor: 'pointer' }} onClick={onToggleSearch} /></Tooltip>}
+              {onToggleSearch && <Tooltip placement={tooltipSide} title={t("common.search")} color={token.colorBorder}><SearchOutlined style={{ padding: 4, borderRadius: token.borderRadius, backgroundColor: searchOpen ? token.colorPrimary : 'transparent', cursor: 'pointer' }} onClick={onToggleSearch} /></Tooltip>}
             </Flex>
           </Flex>}
           <main style={{ flex: 1, minWidth: 0, minHeight: 0, overflow: hideHeader ? 'hidden' : 'auto', padding: hideHeader ? 0 : 16, background: token.colorBgContainer }}>{children}</main>
@@ -52,7 +55,7 @@ export default function ResourceEditorShell({ assetKind, title, library, childre
               <Typography.Text strong ellipsis style={{ color: '#fff', minWidth: 0 }}>{title.toUpperCase()}</Typography.Text>
               <Flex align="center" gap={2} onClick={event => event.stopPropagation()}>
                 {libraryActions}
-                {onToggleSearch && <Tooltip placement="right" title="Search" color={token.colorBorder}><SearchOutlined style={{ padding: 4, borderRadius: token.borderRadius, backgroundColor: searchOpen ? token.colorPrimary : 'transparent', cursor: 'pointer' }} onClick={onToggleSearch} /></Tooltip>}
+                {onToggleSearch && <Tooltip placement={tooltipSide} title={t("common.search")} color={token.colorBorder}><SearchOutlined style={{ padding: 4, borderRadius: token.borderRadius, backgroundColor: searchOpen ? token.colorPrimary : 'transparent', cursor: 'pointer' }} onClick={onToggleSearch} /></Tooltip>}
               </Flex>
             </Flex>
             <div onClick={onLibraryBackgroundClick} style={{ height: 'calc(100% - 40px)', overflow: 'auto', padding: '8px 16px' }}>{library}</div>

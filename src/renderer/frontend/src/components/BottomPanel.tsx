@@ -8,7 +8,7 @@ import { Content } from 'antd/es/layout/layout';
 import Layout from 'antd/lib/layout/layout';
 import { useI18n } from '@/i18n/I18n';
 import { translateCompilerLog } from '@/utils/compilerLogTranslation';
-import { CaretRightOutlined } from '@ant-design/icons';
+import { CaretRightOutlined } from '@/components/common/EditorIcons';
 import { NAVIGATION_HEADER_HEIGHT } from '@/utils/workspaceLayout';
 
 const { Text } = Typography;
@@ -21,7 +21,7 @@ const BottomPanel: React.FC<{ expanded: boolean; onToggle: () => void }> = ({ ex
   const { token } = AntdToken();
   const [notificationApi, notificationContextHolder] = notification.useNotification();
   const [statusLines, setStatusLines] = useState<string[]>([]);
-  const { isBuilding } = useBuildState();
+  const { isBuilding, isCancelling, outcome } = useBuildState();
   const listenersAttached = useRef(false);
   const wasBuilding = useRef(false);
   const listenerId = useRef(Math.random().toString(36).substr(2, 9));
@@ -39,7 +39,7 @@ const BottomPanel: React.FC<{ expanded: boolean; onToggle: () => void }> = ({ ex
       // Build terminou - verifica se foi sucesso
       console.log(`[BottomPanel-${listenerId.current}] Build finalizado, verificando sucesso`);
       const hasErrors = statusLines.some(line => line.startsWith('ERROR'));
-      if (!hasErrors && statusLines.length > 0) {
+      if (outcome === 'finished' && !hasErrors && statusLines.length > 0) {
         notificationApi.success({
           message: t('compiler.finished'),
           description: t('compiler.success'),
@@ -48,7 +48,7 @@ const BottomPanel: React.FC<{ expanded: boolean; onToggle: () => void }> = ({ ex
       }
     }
     wasBuilding.current = isBuilding;
-  }, [isBuilding, statusLines]);
+  }, [isBuilding, statusLines, outcome]);
 
   useEffect(() => {
     // Evita adicionar listeners múltiplas vezes
@@ -152,7 +152,7 @@ const BottomPanel: React.FC<{ expanded: boolean; onToggle: () => void }> = ({ ex
           <Space>
             {isBuilding && <Spin size="small" />}
             <Typography.Text type={isBuilding ? 'warning' : 'secondary'}>
-              {isBuilding ? t('compiler.building') : t('compiler.idle')}
+              {isCancelling ? t('compiler.cancelling') : isBuilding ? t('compiler.building') : outcome === 'cancelled' ? t('compiler.cancelled') : outcome === 'failed' ? t('compiler.failed') : t('compiler.idle')}
             </Typography.Text>
           </Space>
         </Row>

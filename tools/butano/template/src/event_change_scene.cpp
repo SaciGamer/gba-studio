@@ -8,6 +8,11 @@
 
 ChangeScene changeScene;
 
+#if GBA_STUDIO_FEATURE_TRANSITION_MASK
+static Fade scene_mask_fade;
+static const TransitionMaskData* scene_mask;
+#endif
+
 bool run_change_scene(const void* args)
 {
     if(!args) return true;
@@ -18,8 +23,16 @@ bool run_change_scene(const SceneChangeEventData& data)
 {
     if(changeScene.active)
     {
-        if(run_fade(changeScene.fadeSpeed, FadeType::OUT, true))
+        const bool faded =
+#if GBA_STUDIO_FEATURE_TRANSITION_MASK
+            scene_mask ? run_fade(FadeEventData{changeScene.fadeSpeed, scene_mask}, FadeType::OUT, scene_mask_fade) :
+#endif
+            run_fade(changeScene.fadeSpeed, FadeType::OUT, true);
+        if(faded)
         {
+#if GBA_STUDIO_FEATURE_TRANSITION_MASK
+            scene_mask = nullptr;
+#endif
             if(const Scenes* currentScene = GraphicsManager::instance().getScene())
             {
                 ScriptCommand::instance().cancel_scene(currentScene->id);
@@ -45,7 +58,15 @@ bool run_change_scene(const SceneChangeEventData& data)
         changeScene.x = data.x;
         changeScene.y = data.y;
         changeScene.direction = data.direction ? data.direction : "right";
-        changeScene.fadeSpeed = data.fade_speed < 1 ? 1 : data.fade_speed;
+        changeScene.fadeSpeed = data.fade_speed < 0 ? 1 : data.fade_speed;
+#if GBA_STUDIO_FEATURE_TRANSITION_MASK
+        scene_mask = changeScene.fadeSpeed > 0 ? data.mask : nullptr;
+        if(scene_mask)
+        {
+            cancel_transition_mask();
+            scene_mask_fade = {};
+        }
+#endif
         changeScene.countFixed = bn::fixed(0);
         changeScene.active = true;
     }

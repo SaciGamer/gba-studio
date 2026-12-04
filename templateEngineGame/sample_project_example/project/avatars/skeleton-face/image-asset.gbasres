@@ -1,0 +1,16 @@
+{
+  "id": "5a497e69-b014-4d0c-964f-c02ad741651d",
+  "_resourceType": "image-asset",
+  "folder": "avatars",
+  "filename": "skeleton-face.bmp",
+  "sourceFilename": "skeleton-face.bmp",
+  "aliases": [
+    "skeleton-face.bmp",
+    "skeleton-face",
+    "skeleton_face"
+  ],
+  "fingerprint": "8d7cc50374876db9aa9a92f378e42688f5e522f26aae54348fa2cb2ef45e6bfc",
+  "sourceSize": 2102,
+  "sourceModifiedAt": 1791573703819.9082,
+  "sourceFileId": "1090506678:73464968921537677"
+}

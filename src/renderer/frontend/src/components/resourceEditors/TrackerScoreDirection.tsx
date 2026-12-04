@@ -49,7 +49,7 @@ export default function TrackerScoreDirection({ effect, x, base, next, xAt, limi
   let symbol: React.ReactNode;
   if (name === 'patternLoop') return null;
   if (name === 'vibrato' || name === 'fineVibrato' || name === 'tremolo' || name === 'panbrello') {
-    symbol = <><text data-score-direction-label="true" x={x} y={y}>{name === 'tremolo' ? 'trem.' : name === 'panbrello' ? 'pan' : 'vib.'}</text><path d={wave(x, y + 9, 32)} fill="none" stroke="currentColor" strokeWidth="1.2" /></>;
+    symbol = <><text data-score-direction-label="true" x={x} y={y}>{name === 'tremolo' ? t("music.interface.trem") : name === 'panbrello' ? t("music.interface.pan") : t("music.interface.vib")}</text><path d={wave(x, y + 9, 32)} fill="none" stroke="currentColor" strokeWidth="1.2" /></>;
   } else if (name === 'arpeggio') {
     const pitches = base ? [...new Set([base.pitch, Math.min(96, base.pitch + (parameter >> 4)), Math.min(96, base.pitch + (parameter & 15))])] : [];
     const top = pitches.length ? Math.min(...pitches.map(scorePitchY)) : pitchY;
@@ -64,7 +64,7 @@ export default function TrackerScoreDirection({ effect, x, base, next, xAt, limi
       }
       return { pitch, y, sharp, column };
     });
-    symbol = <><text data-score-direction-label="true" x={x} y={y}>arp.</text>
+    symbol = <><text data-score-direction-label="true" x={x} y={y}>{t("music.interface.arp")}</text>
       {pitches.length > 1 && <g data-score-arpeggio="true">
         <title>{t('music.score.arpeggioGuide', { notes: pitches.map(scorePitchLabel).join(' – ') })}</title>
         <path d={wave(0, 0, Math.max(16, pitchY - top + 8))} transform={`translate(${accidentalColumns.length ? x - 18 - (accidentalColumns.length - 1) * 11 : x + 2} ${top - 4}) rotate(90)`} fill="none" stroke="currentColor" />
@@ -77,23 +77,23 @@ export default function TrackerScoreDirection({ effect, x, base, next, xAt, limi
     const portamento = name === 'portamento';
     const targetX = Math.min(limit - 5, next && portamento ? xAt(next.start) + 6 : x + 40);
     const targetY = next && portamento ? scorePitchY(next.pitch) : pitchY + (name.includes('Down') ? 16 : -16);
-    symbol = <><text data-score-direction-label="true" x={x} y={y}>{portamento ? 'port.' : name === 'glissando' ? 'gliss.' : 'slide'}</text>
+    symbol = <><text data-score-direction-label="true" x={x} y={y}>{portamento ? t("music.interface.port") : name === 'glissando' ? t("music.interface.gliss") : t("music.interface.slide")}</text>
       {base && targetX > x + 22 && <line x1={x + 24} y1={pitchY} x2={targetX} y2={targetY} stroke="currentColor" strokeWidth="1.2" />}
     </>;
   } else if (name === 'retrigger') {
-    symbol = <><text data-score-direction-label="true" x={x} y={y}>reart.</text>{base && [0, 1, 2].map(index => <path key={index} d={`M ${x + 15} ${pitchY - 20 + index * 5} l 10 -5`} stroke="currentColor" strokeWidth="2" />)}</>;
+    symbol = <><text data-score-direction-label="true" x={x} y={y}>{t("music.interface.reart")}</text>{base && [0, 1, 2].map(index => <path key={index} d={`M ${x + 15} ${pitchY - 20 + index * 5} l 10 -5`} stroke="currentColor" strokeWidth="2" />)}</>;
   } else if (['volumeSlide', 'fineVolumeUp', 'fineVolumeDown', 'channelVolumeSlide', 'globalVolumeSlide'].includes(name)) {
     const up = name.endsWith('Up') || !name.endsWith('Down') && (parameter >> 4) > 0;
-    symbol = <><text data-score-direction-label="true" x={x} y={y}>{up ? 'cresc.' : 'dim.'}</text><path d={up ? `M ${x + 36} 235 L ${x} 230 L ${x + 36} 225` : `M ${x} 235 L ${x + 36} 230 L ${x} 225`} fill="none" stroke="currentColor" strokeWidth="1.2" /></>;
+    symbol = <><text data-score-direction-label="true" x={x} y={y}>{up ? t("music.interface.cresc") : t("music.interface.dim")}</text><path d={up ? `M ${x + 36} 235 L ${x} 230 L ${x + 36} 225` : `M ${x} 235 L ${x + 36} 230 L ${x} 225`} fill="none" stroke="currentColor" strokeWidth="1.2" /></>;
   } else if (name === 'patternDelay' || name === 'finePatternDelay') {
     symbol = <><path d={`M ${x} 92 a 12 10 0 0 1 24 0`} fill="none" stroke="currentColor" strokeWidth="1.6" /><circle cx={x + 12} cy="90" r="2" /><text data-score-direction-label="true" x={x} y={y}>+{parameter}{name === 'finePatternDelay' ? 't' : '×'}</text></>;
   } else if (name === 'orderJump') {
     symbol = <text data-score-direction-label="true" x={x} y={y}>{scoreDirectionText(effect)}</text>;
   } else if (name === 'patternBreak') {
     symbol = <text data-score-direction-label="true" x={x} y={y}>{scoreDirectionText(effect)}</text>;
-  } else if (name === 'tempo') symbol = <text data-score-direction-label="true" x={x} y={y}>{parameter >= 32 ? `♩ = ${parameter}` : parameter < 16 ? 'rit.' : 'accel.'}</text>;
+  } else if (name === 'tempo') symbol = <text data-score-direction-label="true" x={x} y={y}>{parameter >= 32 ? `♩ = ${parameter}` : parameter < 16 ? t("music.interface.rit") : t("music.interface.accel")}</text>;
   else if (name === 'speed') symbol = <text data-score-direction-label="true" x={x} y={y}>{parameter}t</text>;
-  else if (name === 'pan') symbol = <text data-score-direction-label="true" x={x} y={y}>pan {parameter.toString(16).toUpperCase().padStart(2, '0')}</text>;
+  else if (name === 'pan') symbol = <text data-score-direction-label="true" x={x} y={y}>{t("music.interface.pan")} {parameter.toString(16).toUpperCase().padStart(2, '0')}</text>;
   else symbol = <text data-score-direction-label="true" x={x} y={y}>{scoreDirectionText(effect)}</text>;
   return <g className={`gba-score-effect gba-score-direction ${showLabel ? '' : 'gba-score-direction-dense'}`} data-score-direction={name} fill="currentColor" pointerEvents="visiblePainted" onClick={event => event.stopPropagation()}>
     <title>{label} · {parameter.toString(16).toUpperCase().padStart(2, '0')}</title>{symbol}

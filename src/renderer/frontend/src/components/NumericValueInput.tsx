@@ -1,12 +1,14 @@
+import FormulaInput from './FormulaInput';
 import { isActiveProjectEntry } from '../../../../shared/projectCollectionEntries';
+import type { ConditionInputValue } from '../../../../shared/inputMap';
 import DirectionRadioGroup from './DirectionRadioGroup';
-import React, { useRef, useState } from 'react';
-import { AutoComplete, Button, Dropdown, Flex, Input, Radio, Select, Space, Typography, theme } from 'antd';
-import type { InputRef, MenuProps } from 'antd';
-import { parseNumericFormula } from '../../../../shared/numericFormula';
-import { CaretLeftFilled, CaretUpFilled, CaretDownFilled, CaretRightFilled, CheckOutlined } from '@ant-design/icons';
+import React, { useContext, useState } from 'react';
+import { Button, ConfigProvider, Dropdown, Flex, Input, Radio, Select, Space, Tooltip, Typography, theme } from 'antd';
+import type { MenuProps } from 'antd';
+import { CaretLeftFilled, CaretUpFilled, CaretDownFilled, CaretRightFilled, CheckOutlined } from '@/components/common/EditorIcons';
 import { InputNumber } from './StepInputNumber';
 import useAppContexts from '@/providers/contexts/AppContexts';
+import type { IVariableDefinition } from '@/providers/contexts/interfaces/IVariablesElement';
 import { useScriptParameterVariables } from './events/ScriptParameterContext';
 import { filterVariableOption, variableOptions, variableOptionLabel } from './events/variableOptions';
 import { isWritableScriptValue, validateScriptArgumentDomain } from '../../../../shared/scriptParameters';
@@ -14,12 +16,34 @@ import { useI18n } from '@/i18n/I18n';
 import useActorSelf from './events/useActorSelf';
 import { normalizeNumericValue, NUMERIC_CONSTANTS, NUMERIC_DIRECTIONS, NUMERIC_ENGINE_FIELDS, NUMERIC_MAX_DEPTH, NUMERIC_OPERATIONS, NUMERIC_PROPERTIES, NUMERIC_TRIGGER_PROPERTIES, validateNumericValue, type NumericOperation, type NumericValue } from '../../../../shared/numericValues';
 
-let copiedValue: NumericValue | null = null;
-type Props = { value: unknown; onChange: (value: NumericValue) => void; label?: string; min?: number; max?: number; style?: React.CSSProperties; depth?: number; disabled?: boolean; scriptArgument?: boolean; referenceOnly?: boolean; referenceType?: 'number' | 'boolean'; renderNumber?: (value: number, onChange: (value: number) => void) => React.ReactNode };
+type ExtendedValue = { kind: 'literal'; type: 'string'; value: string } | ConditionInputValue;
+let copiedValue: NumericValue | ExtendedValue | null = null;
+type Props = { value: unknown; onChange: (value: NumericValue) => void; label?: string; min?: number; max?: number; style?: React.CSSProperties; depth?: number; disabled?: boolean; scriptArgument?: boolean; referenceOnly?: boolean; referenceType?: 'number' | 'boolean'; renderNumber?: (value: number, onChange: (value: number) => void) => React.ReactNode;
+  extended?: { onChange: (value: ExtendedValue) => void; variables?: IVariableDefinition[]; textOnly?: boolean; buttonOptions?: Array<{ value: string; label: string }> };
+};
 const zero = (): NumericValue => ({ kind: 'number', value: 0 });
 
+function useNumericSubmenu() {
+  const [openKeys, setOpenKeys] = useState<string[]>([]);
+  const { getPrefixCls } = useContext(ConfigProvider.ConfigContext);
+  return {
+    reset: () => setOpenKeys([]),
+    menu: {
+      openKeys,
+      // Ant Design appends the newly opened submenu to openKeys.
+      onOpenChange: (keys: string[]) => setOpenKeys(keys.slice(-1)),
+      subMenuOpenDelay: 0,
+      subMenuCloseDelay: 0.5,
+      motion: {
+        motionName: `${getPrefixCls()}-zoom-big`,
+        motionLeave: openKeys.length === 0,
+      },
+    } satisfies MenuProps,
+  };
+}
+
 /** Shared numeric operand editor. Every operand can open the same type menu. */
-export default function NumericValueInput({ value: raw, onChange: onValueChange, label, min, max, style, depth = 0, disabled, scriptArgument, referenceOnly, referenceType, renderNumber }: Props) {
+export default function NumericValueInput({ value: raw, onChange: onValueChange, label, min, max, style, depth = 0, disabled, scriptArgument, referenceOnly, referenceType, renderNumber, extended }: Props) {
   const { t } = useI18n();
   const { token } = theme.useToken();
   const context = useAppContexts();
@@ -27,10 +51,14 @@ export default function NumericValueInput({ value: raw, onChange: onValueChange,
   const parameterVariables = useScriptParameterVariables();
   const [open, setOpen] = useState(false);
   const [operatorOpen, setOperatorOpen] = useState(false);
+  const typeSubmenu = useNumericSubmenu();
+  const operatorSubmenu = useNumericSubmenu();
   const [pasteError, setPasteError] = useState(false);
-  const formulaInputRef = useRef<InputRef>(null);
-  const [formulaVariableRange, setFormulaVariableRange] = useState<{ start: number; end: number; query: string } | null>(null);
   const booleanLiteral = raw && typeof raw === 'object' && 'kind' in raw && raw.kind === 'literal' && 'type' in raw && raw.type === 'boolean' && 'value' in raw;
+  const extra = extended && raw && typeof raw === 'object' && 'kind' in raw && (
+    raw.kind === 'literal' && 'type' in raw && raw.type === 'string' && 'value' in raw && typeof raw.value === 'string'
+    || raw.kind === 'input' && 'inputId' in raw && typeof raw.inputId === 'string'
+  ) ? raw as ExtendedValue : undefined;
   const value: NumericValue = booleanLiteral ? { kind: 'constant', constant: raw.value ? 'true' : 'false' } : normalizeNumericValue(raw);
   const onChange = (next: NumericValue) => {
     if (referenceOnly && !isWritableScriptValue(next)) { setPasteError(true); return; }
@@ -46,7 +74,12 @@ export default function NumericValueInput({ value: raw, onChange: onValueChange,
     }
     catch { setPasteError(true); }
   };
-  const variables = [...parameterVariables, ...(context.variables?.variables ?? [])].filter(isActiveProjectEntry).filter(variable => variable.type !== 'string' && (!referenceOnly || !referenceType || variable.type === referenceType));
+  const availableVariables: IVariableDefinition[] = extended?.variables ?? [...parameterVariables, ...(context.variables?.variables ?? [])];
+  const variables = availableVariables.filter(isActiveProjectEntry).filter(variable =>
+    (extended?.textOnly ? variable.type === 'string' : extended || variable.type !== 'string')
+    && (!referenceOnly || !referenceType || variable.type === referenceType));
+  const numericVariables = variables.filter(variable => variable.type !== 'string');
+  const textVariable = value.kind === 'variable' && variables.some(variable => variable.id === value.variableId && variable.type === 'string');
   const owner = scriptArgument ? context.settingUtils.activeSceneObject : null;
   const scene = (context.scenes ?? []).find(scene => !scene._deleted && scene.id === context.elementSelected?.id);
   const actors = (context.scenes ?? []).filter(scene => !scene._deleted && scene.id === context.elementSelected?.id)
@@ -57,73 +90,74 @@ export default function NumericValueInput({ value: raw, onChange: onValueChange,
   const triggers = (scene?.triggers ?? []).map((trigger, index) => ({ ...trigger, name: trigger.name?.trim() || `${t('values.triggerName')} ${index + 1}` }))
     .filter(trigger => !owner || owner.type === 'trigger' && owner.id === trigger.id);
   const booleanConstant = value.kind === 'constant' && (value.constant === 'true' || value.constant === 'false');
-  const prefix = booleanConstant ? value.constant === 'true' ? 'T' : 'F' : ({ number: '#', variable: '$', constant: 'C', property: 'P', trigger: 'P', engine: 'G', direction: 'D', expression: '', formula: '\u2211' } as const)[value.kind];
+  const prefix = extra?.kind === 'literal' ? '""' : extra?.kind === 'input' ? 'B' : booleanConstant ? value.constant === 'true' ? 'T' : 'F' : ({ number: '#', variable: '$', constant: 'C', property: 'P', trigger: 'P', engine: 'G', direction: 'D', expression: '', formula: '\u2211' } as const)[value.kind];
   const formulaBindings = { ...(value.kind === 'formula' ? value.variables : {}) };
-  variables.forEach(variable => {
+  numericVariables.forEach(variable => {
     formulaBindings[variable.id] = variable.id;
     if (variable.symbol) formulaBindings[variable.symbol.replace(/^\$/, '')] = variable.id;
     if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(variable.name ?? '')) formulaBindings[variable.name!] = variable.id;
   });
-  const findFormulaVariable = (source: string, cursor: number) => {
-    const match = source.slice(0, cursor).match(/\$([A-Za-z0-9_]*)$/);
-    if (!match) { setFormulaVariableRange(null); return; }
-    const tail = source.slice(cursor).match(/^[A-Za-z0-9_]*/)?.[0] ?? '';
-    setFormulaVariableRange({ start: cursor - match[0].length, end: cursor + tail.length, query: match[1] });
-  };
-  const formulaVariableOptions: Array<{ value: string; label: string; reference?: string; variableId?: string; disabled?: boolean }> = value.kind === 'formula' && formulaVariableRange ? variables
-    .filter(variable => `${variable.name} ${variable.symbol} ${variable.id}`.toLowerCase().includes(formulaVariableRange.query.toLowerCase()))
-    .map(variable => {
-      const symbol = variable.symbol?.replace(/^\$/, '') || variable.name || '';
-      const reference = /^[A-Za-z_][A-Za-z0-9_]*$/.test(symbol) && formulaBindings[symbol] === variable.id ? '$' + symbol : '$[' + variable.id + ']';
-      return { value: value.source.slice(0, formulaVariableRange.start) + reference + value.source.slice(formulaVariableRange.end),
-        label: variableOptionLabel(variable, t), reference, variableId: variable.id };
-    }) : [];
   const menuIcon = (selected = false) => <span aria-hidden="true" style={{ display: 'inline-flex', width: 14, minWidth: 14, justifyContent: 'center' }}>{selected ? <CheckOutlined /> : null}</span>;
   const operationGroups = (['math', 'boolean', 'comparison', 'bitwise'] as const).map(group => ({ key: group, label: t(`values.${group}`), icon: menuIcon(value.kind === 'expression' && NUMERIC_OPERATIONS[value.operation].group === group),
     children: [...(group === 'boolean' ? [
       { key: 'boolean:true', label: t('values.constant.true'), icon: menuIcon(value.kind === 'constant' && value.constant === 'true') },
       { key: 'boolean:false', label: t('values.constant.false'), icon: menuIcon(value.kind === 'constant' && value.constant === 'false') },
     ] : []), ...Object.entries(NUMERIC_OPERATIONS).filter(([, definition]) => definition.group === group).map(([key, definition]) => ({ key: `op:${key}`, icon: menuIcon(value.kind === 'expression' && value.operation === key), label: <Flex justify="space-between" gap={20}><span>{t(`values.operation.${key}`)}</span><Typography.Text type="secondary">{definition.symbol}</Typography.Text></Flex> }))] }));
-  const checked = (kind: NumericValue['kind']) => menuIcon(value.kind === kind);
+  const checked = (kind: NumericValue['kind']) => menuIcon(!extra && value.kind === kind);
+  const clipboard = copiedValue;
+  const canPaste = clipboard && (clipboard.kind === 'literal'
+    ? Boolean(extended)
+    : clipboard.kind === 'input'
+      ? Boolean(extended?.buttonOptions && !extended.textOnly)
+      : !extended?.textOnly || clipboard.kind === 'variable' && variables.some(variable => variable.id === clipboard.variableId));
   const items: MenuProps['items'] = [
     { type: 'group', label: t('values.sourcesTitle'), children: [
-      { key: 'number', label: t('values.number'), icon: checked('number'), disabled: referenceOnly },
+      ...(extended?.textOnly ? [] : [{ key: 'number', label: t('values.number'), icon: checked('number'), disabled: referenceOnly }]),
+      ...(extended ? [{ key: 'text', label: t('scripts.type.string'), icon: menuIcon(extra?.kind === 'literal') }] : []),
       { key: 'variable', label: t('values.variable'), icon: checked('variable'), disabled: variables.length === 0 },
+      ...(extended?.textOnly ? [] : [
       { key: 'constant', label: t('values.constant'), icon: checked('constant'), disabled: referenceOnly },
       { key: 'property', label: t('values.property'), icon: menuIcon(value.kind === 'property' || value.kind === 'trigger'), disabled: !self.actor && !triggers.length && (referenceOnly && referenceType === 'boolean' || !playerAvailable && !actors.length) },
       { key: 'engine', label: t('values.engine'), icon: checked('engine'), disabled: !engineAvailable || referenceOnly && referenceType === 'boolean' },
       { key: 'expression', label: t('values.expression'), icon: checked('formula'), disabled: referenceOnly },
       { key: 'direction', label: t('values.direction'), icon: checked('direction'), disabled: referenceOnly },
+      ]),
     ] },
-    { type: 'group', label: t('values.operationsTitle'), children: operationGroups.map(group => ({ ...group, disabled: referenceOnly || depth >= NUMERIC_MAX_DEPTH })) },
+    ...(extended?.textOnly ? [] : [{ type: 'group' as const, label: t('values.operationsTitle'), children: operationGroups.map(group => ({ ...group, disabled: referenceOnly || depth >= NUMERIC_MAX_DEPTH })) }]),
     { type: 'divider' },
     { key: 'copy', label: t('values.copy'), icon: menuIcon() },
-    { key: 'paste', label: t('values.paste'), icon: menuIcon(), disabled: !copiedValue },
+    { key: 'paste', label: t('values.paste'), icon: menuIcon(), disabled: !canPaste },
   ];
   const selectKind = (key: string) => {
     setOpen(false);
     setOperatorOpen(false);
+    typeSubmenu.reset();
+    operatorSubmenu.reset();
     setPasteError(false);
-    setFormulaVariableRange(null);
     if (key === 'boolean:true' || key === 'boolean:false') { onChange({ kind: 'constant', constant: key === 'boolean:true' ? 'true' : 'false' }); return; }
     if (key === 'remove' && value.kind === 'expression') { onChange(value.left); return; }
-    if (key === 'copy') { copiedValue = structuredClone(value); return; }
+    if (key === 'copy') { copiedValue = structuredClone(extra ?? value); return; }
+    if (key === 'text') { extended?.onChange({ kind: 'literal', type: 'string', value: '' }); return; }
     if (key === 'paste') {
-      if (copiedValue) {
+      if (clipboard && canPaste) {
+        if (clipboard.kind === 'literal' || clipboard.kind === 'input') {
+          extended?.onChange(structuredClone(clipboard));
+          return;
+        }
         // Enforce the total nesting budget when pasting into an operand.
-        let candidate = structuredClone(copiedValue);
+        let candidate = structuredClone(clipboard);
         for (let index = 0; index < depth; ++index) candidate = { kind: 'expression', operation: 'abs', left: candidate };
         try {
           validateNumericValue(candidate, { allowIncompleteFormula: true });
-          if (scriptArgument) onValueChange(structuredClone(copiedValue));
-          else onChange(structuredClone(copiedValue));
+          if (scriptArgument) onValueChange(structuredClone(clipboard));
+          else onChange(structuredClone(clipboard));
         } catch { setPasteError(true); }
       }
       return;
     }
     if (key === 'expression') {
       let source = value.kind === 'formula' ? value.source : value.kind === 'number' ? String(value.value) : '0';
-      if (value.kind === 'variable') {
+      if (value.kind === 'variable' && !textVariable) {
         const variable = variables.find(variable => variable.id === value.variableId);
         const symbol = variable?.symbol?.replace(/^\$/, '') || variable?.name || '';
         source = /^[A-Za-z_][A-Za-z0-9_]*$/.test(symbol) ? '$' + symbol : '$[' + value.variableId + ']';
@@ -133,7 +167,7 @@ export default function NumericValueInput({ value: raw, onChange: onValueChange,
     }
     if (key.startsWith('op:')) {
       const operation = key.slice(3) as NumericOperation;
-      onChange({ kind: 'expression', operation, left: value.kind === 'expression' ? value.left : value,
+      onChange({ kind: 'expression', operation, left: value.kind === 'expression' ? value.left : extra || textVariable ? zero() : value,
         ...(NUMERIC_OPERATIONS[operation].arity === 2 ? { right: value.kind === 'expression' ? value.right ?? zero() : zero() } : {}) });
     } else if (key === 'number') onChange(zero());
     else if (key === 'variable') onChange({ kind: 'variable', variableId: variables[0]?.id ?? '' });
@@ -150,23 +184,25 @@ export default function NumericValueInput({ value: raw, onChange: onValueChange,
     ...operationGroups,
     { type: 'divider' },
     { key: 'copy', label: t('values.copy'), icon: menuIcon() },
-    { key: 'paste', label: t('values.paste'), icon: menuIcon(), disabled: !copiedValue },
+    { key: 'paste', label: t('values.paste'), icon: menuIcon(), disabled: !canPaste },
     { type: 'divider' },
     { key: 'remove', label: t('values.remove'), icon: menuIcon(), danger: true },
   ];
-  const operatorControl = value.kind === 'expression' ? <Dropdown overlayClassName="numeric-operator-menu" destroyOnHidden trigger={['click']} open={operatorOpen} onOpenChange={setOperatorOpen} disabled={disabled}
-    menu={{ items: operatorItems, selectedKeys: [`op:${value.operation}`], subMenuOpenDelay: 0, subMenuCloseDelay: 0.5, onClick: ({ key }) => selectKind(key) }}>
+  const operatorControl = value.kind === 'expression' ? <Dropdown overlayClassName="numeric-operator-menu" destroyOnHidden trigger={['click']} open={operatorOpen} onOpenChange={next => { setOperatorOpen(next); if (!next) operatorSubmenu.reset(); }} disabled={disabled}
+    menu={{ ...operatorSubmenu.menu, items: operatorItems, selectedKeys: [`op:${value.operation}`], onClick: ({ key }) => selectKind(key) }}>
     <Button type="text" size="small" aria-label={t('values.editOperator')} title={t(`values.operation.${value.operation}`)} disabled={disabled}
       style={{ alignSelf: 'flex-start', paddingInline: 4, height: 24, color: token.colorTextSecondary }}>
       {NUMERIC_OPERATIONS[value.operation].symbol}
     </Button>
   </Dropdown> : null;
-  const prefixControl = <Dropdown destroyOnHidden menu={{ items, subMenuOpenDelay: 0, subMenuCloseDelay: 0.5, onClick: ({ key }) => selectKind(key) }} trigger={['click']} open={open} onOpenChange={setOpen} disabled={disabled}>
-    <Button aria-label={t('values.chooseType')} title={t(`values.${booleanConstant ? 'boolean' : value.kind === 'formula' ? 'expression' : value.kind === 'expression' ? 'math' : value.kind === 'trigger' ? 'property' : value.kind}`)} disabled={disabled} style={{ paddingInline: 10, flex: 'none', background: token.colorBgContainerDisabled, color: disabled ? token.colorTextDisabled : token.colorText }}>{prefix}</Button>
+  const prefixControl = <Dropdown destroyOnHidden menu={{ ...typeSubmenu.menu, items, onClick: ({ key }) => selectKind(key) }} trigger={['click']} open={open} onOpenChange={next => { setOpen(next); if (!next) typeSubmenu.reset(); }} disabled={disabled}>
+    <Button aria-label={t('values.chooseType')} title={t(extra?.kind === 'literal' ? 'scripts.type.string' : extra?.kind === 'input' ? 'controls.groups.button' : `values.${booleanConstant ? 'boolean' : value.kind === 'formula' ? 'expression' : value.kind === 'expression' ? 'math' : value.kind === 'trigger' ? 'property' : value.kind}`)} disabled={disabled} style={{ paddingInline: 10, flex: 'none', background: token.colorBgContainerDisabled, color: disabled ? token.colorTextDisabled : token.colorText }}>{prefix}</Button>
   </Dropdown>;
   const selectStyle = { flex: 1, minWidth: 0 };
   let control: React.ReactNode;
-  if (value.kind === 'number') control = renderNumber ? renderNumber(value.value, next => onChange({ kind: 'number', value: next })) : <InputNumber aria-label={label || t('values.number')} value={value.value} min={min ?? -2147483648} max={max ?? 2147483647} precision={0} disabled={disabled} style={selectStyle} onChange={next => onChange({ kind: 'number', value: Number(next ?? 0) })} />;
+  if (extra?.kind === 'literal') control = <Input aria-label={t('scripts.type.string')} value={extra.value} disabled={disabled} style={selectStyle} onChange={event => extended?.onChange({ ...extra, value: event.target.value })} />;
+  else if (extra?.kind === 'input') control = <Select aria-label={t('controls.groups.button')} value={extra.inputId} disabled={disabled} style={selectStyle} options={extended?.buttonOptions} onChange={inputId => extended?.onChange({ ...extra, inputId })} />;
+  else if (value.kind === 'number') control = renderNumber ? renderNumber(value.value, next => onChange({ kind: 'number', value: next })) : <InputNumber aria-label={label || t('values.number')} value={value.value} min={min ?? -2147483648} max={max ?? 2147483647} precision={0} disabled={disabled} style={selectStyle} onChange={next => onChange({ kind: 'number', value: Number(next ?? 0) })} />;
   else if (value.kind === 'variable') control = <Select aria-label={t('values.variable')} showSearch optionFilterProp="label" filterOption={filterVariableOption} value={value.variableId || undefined} placeholder={t('values.selectVariable')} disabled={disabled} style={selectStyle} options={variableOptions(variables, t)} onChange={variableId => onChange({ kind: 'variable', variableId })} />;
   else if (value.kind === 'constant') control = booleanConstant
     ? <Select<'true' | 'false'> aria-label={t('values.boolean')} value={value.constant === 'true' ? 'true' : 'false'} disabled={disabled || referenceOnly} style={selectStyle}
@@ -174,8 +210,8 @@ export default function NumericValueInput({ value: raw, onChange: onValueChange,
       onChange={constant => onChange({ kind: 'constant', constant })} />
     : <Select aria-label={t('values.constant')} value={value.constant} disabled={disabled} style={selectStyle} options={Object.entries(NUMERIC_CONSTANTS).map(([key, number]) => ({ value: key, label: `${t(`values.constant.${key}`)} (${number})` }))} onChange={constant => onChange({ ...value, constant })} />;
   else if (value.kind === 'engine') control = <Select aria-label={t('values.engine')} value={value.field} disabled={disabled} style={selectStyle} options={NUMERIC_ENGINE_FIELDS.filter(field => !referenceOnly || ['cameraX', 'cameraY'].includes(field)).map(field => ({ value: field, label: t(`values.engine.${field}`) }))} onChange={field => onChange({ ...value, field })} />;
-  else if (value.kind === 'direction') control = <DirectionRadioGroup aria-label={t('values.direction')} buttonStyle="solid" value={value.direction} disabled={disabled} style={{ ...selectStyle, display: 'flex' }} onChange={event => onChange({ ...value, direction: event.target.value })}>
-    {([['left', CaretLeftFilled], ['up', CaretUpFilled], ['down', CaretDownFilled], ['right', CaretRightFilled]] as const).map(([direction, Icon]) => <Radio.Button key={direction} value={direction} aria-label={t(`values.direction.${direction}`)} title={t(`values.direction.${direction}`)} style={{ flex: '1 1 0', minWidth: 0, paddingInline: 0, textAlign: 'center', ...(direction === 'left' ? { borderStartStartRadius: 0, borderEndStartRadius: 0 } : {}) }}><Icon /></Radio.Button>)}
+  else if (value.kind === 'direction') control = <DirectionRadioGroup aria-label={t('values.direction')} buttonStyle="solid" value={value.direction} disabled={disabled} style={{ ...selectStyle, display: 'flex', width: '100%' }} onChange={event => onChange({ ...value, direction: event.target.value })}>
+    {([['left', CaretLeftFilled], ['up', CaretUpFilled], ['down', CaretDownFilled], ['right', CaretRightFilled]] as const).map(([direction, Icon]) => <Tooltip key={direction} title={`${NUMERIC_DIRECTIONS[direction]}: ${t(`values.direction.${direction}`)}`}><Radio.Button value={direction} aria-label={t(`values.direction.${direction}`)} style={{ flex: '1 1 0', minWidth: 0, paddingInline: 0, textAlign: 'center', ...(direction === 'left' ? { borderStartStartRadius: 0, borderEndStartRadius: 0 } : {}) }}><Icon /></Radio.Button></Tooltip>)}
   </DirectionRadioGroup>;
   else if (value.kind === 'property' || value.kind === 'trigger') control = <Select aria-label={t('values.property')} value={JSON.stringify([value.kind, value.kind === 'property' ? value.actorId : value.triggerId, value.property])} disabled={disabled} style={selectStyle}
     labelRender={() => value.kind === 'property'
@@ -188,28 +224,10 @@ export default function NumericValueInput({ value: raw, onChange: onValueChange,
         options: NUMERIC_TRIGGER_PROPERTIES.filter(property => !referenceOnly || (referenceType === 'boolean' ? property === 'enabled' : property !== 'enabled')).map(property => ({ value: JSON.stringify(['trigger', trigger.id, property]), label: t(`scripts.trigger.${property}`) })) })),
     ]}
     onChange={key => { const [kind, id, property] = JSON.parse(key); onChange(kind === 'trigger' ? { kind: 'trigger', triggerId: id, property } : { kind: 'property', actorId: id, property }); }} />;
-  else if (value.kind === 'formula') control = <AutoComplete style={selectStyle} disabled={disabled} value={value.source}
-    open={formulaVariableRange !== null} virtual={false}
-    options={formulaVariableOptions.length ? formulaVariableOptions : [{ value: '__no_variable__', label: t('values.noVariables'), disabled: true }]}
-    filterOption={false} onBlur={() => setFormulaVariableRange(null)}
-    onChange={source => onChange({ kind: 'formula', source, variables: formulaBindings })}
-    onSearch={source => findFormulaVariable(source, formulaInputRef.current?.input?.selectionStart ?? source.length)}
-    onSelect={(source, option) => {
-      const cursor = (formulaVariableRange?.start ?? source.length) + String(option.reference ?? '').length;
-      setFormulaVariableRange(null);
-      onChange({ kind: 'formula', source, variables: formulaBindings });
-      requestAnimationFrame(() => { formulaInputRef.current?.focus(); formulaInputRef.current?.input?.setSelectionRange(cursor, cursor); });
-    }}>
-    <Input ref={formulaInputRef} aria-label={t('values.expression')} placeholder={t('values.formulaHint')} disabled={disabled}
-      onClick={() => findFormulaVariable(value.source, formulaInputRef.current?.input?.selectionStart ?? value.source.length)}
-      onKeyDown={event => { if (event.key === 'Escape') { setFormulaVariableRange(null); event.stopPropagation(); } }} />
-  </AutoComplete>;
-  let formulaInvalid = false;
-  if (value.kind === 'formula' && !formulaVariableRange) { try { parseNumericFormula(value.source, value.variables ?? {}); } catch { formulaInvalid = true; } }
+  else if (value.kind === 'formula') control = <FormulaInput source={value.source} bindings={formulaBindings} variables={numericVariables} disabled={disabled} onCommit={source => onChange({ kind: 'formula', source, variables: formulaBindings })} />;
   return <Flex vertical gap={4} style={{ minWidth: 0, width: '100%', ...style }} data-numeric-value={value.kind} data-expression-depth={depth} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
     {pasteError && <Typography.Text type="danger">{t(scriptArgument ? 'scripts.configureInput' : 'values.tooComplex')}</Typography.Text>}
     {label && <Typography.Text style={{ fontSize: 12 }}>{label}</Typography.Text>}
-    {formulaInvalid && <Typography.Text type="danger" style={{ fontSize: 12 }}>{t('values.formulaInvalid')}</Typography.Text>}
     {value.kind !== 'expression' && <Space.Compact block style={{ width: '100%', alignItems: 'flex-start' }}>{prefixControl}{control}</Space.Compact>}
     {value.kind === 'expression' && <Flex vertical gap={6} style={{ minWidth: 0, paddingLeft: 7, borderLeft: `2px solid ${token.colorBorder}`, paddingBlock: 4 }}>
       {NUMERIC_OPERATIONS[value.operation].arity === 1 && operatorControl}

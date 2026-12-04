@@ -21,7 +21,7 @@ try {
     '-I', output, '-I', scenes, '-I', scheduler, '-I', path.join(root, 'tests/native/support'), '-I', path.join(template, 'include'),
       ...['game.cpp', 'actor_manager.cpp', 'combat_manager.cpp', 'shooter_kit.cpp', 'spawner_timeline_manager.cpp', 'script_command_manager.cpp', 'event_wait.cpp', 'event_wait_input.cpp', 'variable_manager.cpp', 'script_trigger_manager.cpp', 'event_change_scene.cpp']
       .map(file => path.join(template, 'src', file)),
-    path.join(scheduler, 'handlers.cpp'), path.join(scenes, 'fade.cpp'), path.join(scenes, 'main.cpp'), '-o', executable,
+    path.join(scheduler, 'handlers.cpp'), path.join(scenes, 'hbe_manager.cpp'), path.join(scenes, 'fade.cpp'), path.join(scenes, 'main.cpp'), '-o', executable,
   ], { encoding: 'utf8', windowsHide: true });
   assert.equal(build.status, 0, `Scene lifecycle compilation failed:\n${build.error ?? ''}${build.stdout}${build.stderr}`);
   const run = spawnSync(executable, [], { encoding: 'utf8', windowsHide: true, timeout: 10000 });

@@ -51,6 +51,16 @@ private:
         WaitSignal wait_signal_state{};
 #endif
         Fade fade_state{};
+#if GBA_STUDIO_FEATURE_DIALOGUE
+        bool dialogue_revealing = false;
+#endif
+#if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
+        ActorFadeState actor_fade_state{};
+        uint16_t actor_scale_frames_remaining = 0;
+#endif
+#if GBA_STUDIO_FEATURE_BACKGROUND_FADE
+        BackgroundFadeState background_fade_state{};
+#endif
 #if GBA_STUDIO_FEATURE_NUMERIC
         NumericEventCache numeric_cache{};
 #endif
@@ -109,6 +119,7 @@ private:
     ScriptInstance* find_or_create(const bn::string<64>& scene_id,
                                    const ScriptCommandData* data, const char* self_actor_id, const char* trigger_owner_id = nullptr);
     void execute_instance(ScriptInstance& instance);
+    void reset_instance(ScriptInstance& instance);
     bool queue_button_action(ScriptInstance& instance, const ButtonActionEventData& action);
     void attach_button(const bn::string<64>& scene_id, const ScriptCommandData* data, int count, int branch_index, int continuation_index, const ButtonWaitEventData& event, const char* self_actor_id = nullptr, uint32_t local_owner = 0);
     void remove_button_script(const bn::string<64>& scene_id, const ButtonScriptRemoveEventData& event);

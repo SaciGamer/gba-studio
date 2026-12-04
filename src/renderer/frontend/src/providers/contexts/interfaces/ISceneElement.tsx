@@ -1,4 +1,5 @@
 import type { NumericValue } from '../../../../../../shared/numericValues';
+import type { ConditionInputValue } from '../../../../../../shared/inputMap';
 import type { ScriptArgument } from '../../../../../../shared/scriptParameters';
 import { IChangeScene } from "@/components/events/interfaces/IScene";
 import { IFade, IFadeOptions } from "@/components/events/interfaces/IFade";
@@ -72,7 +73,7 @@ export interface ICallScriptArgs extends IArgs {
 export type IConditionValue =
     | { kind: 'literal'; value: VariableValue; type: EVariableType }
     | { kind: 'variable'; variableId: string; symbol: string; type: EVariableType }
-    | { kind: 'button'; button: string; type: 'boolean' }
+    | ConditionInputValue
     | (NumericValue & { type?: 'number'; symbol?: string });
 
 export interface IIfArgs extends IArgs {
@@ -144,6 +145,11 @@ interface IPosAndWidth {
 }
 
 export interface ISceneTrigger extends IPosAndWidth {
+    exclusivityGroup?: string;
+    activatedBy?: 'player' | 'any' | 'selected';
+    activatorIds?: string[];
+    prefabParametersEnabled?: boolean;
+    prefabEventOverrides?: import('../../../../../../shared/prefabInstances').PrefabEventOverrides;
     id: string;
     prefabId?: string;
     prefabEventsDetached?: boolean;
@@ -175,7 +181,10 @@ export interface IScriptGraph {
 }
 
 export interface ISceneActor extends IPosAndWidth {
+    prefabParametersEnabled?: boolean;
+    prefabEventOverrides?: import('../../../../../../shared/prefabInstances').PrefabEventOverrides;
     showCollider?: boolean;
+    collideActors?: boolean;
     keepRunningWhileOffscreen?: boolean;
     onInitScript?: IScriptsElement[];
     onInteractScript?: IScriptsElement[];

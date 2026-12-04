@@ -221,6 +221,9 @@ namespace
         bool is_big: 1 = false;
         bool is_affine: 1 = false;
         bool commit: 1 = false;
+        bool partial_map_commit: 1 = false;
+        uint32_t dirty_map_columns = 0;
+        uint32_t dirty_map_rows = 0;
 
         [[nodiscard]] status_type status() const
         {
@@ -1048,6 +1051,37 @@ namespace
         }
     }
 
+    void _commit_regular_map_partial(const item_type& item)
+    {
+        const uint16_t* source_data = item.data;
+        uint16_t* destination_vram = hw::bg_blocks::vram(item.start_block);
+        const uint16_t offset = hw::bg_blocks::regular_map_cells_offset(
+                    unsigned(item.regular_tiles_offset()), unsigned(item.palette_offset()));
+        const uint32_t rows = item.dirty_map_rows;
+
+        for(int y = 0; y < 32; ++y)
+        {
+            if(rows & (uint32_t(1) << y))
+            {
+                _hw_commit_offset(source_data + y * 32, 32, offset, destination_vram + y * 32);
+            }
+        }
+
+        for(int x = 0; x < 32; ++x)
+        {
+            if(item.dirty_map_columns & (uint32_t(1) << x))
+            {
+                for(int y = 0; y < 32; ++y)
+                {
+                    if(! (rows & (uint32_t(1) << y)))
+                    {
+                        destination_vram[y * 32 + x] = source_data[y * 32 + x] + offset;
+                    }
+                }
+            }
+        }
+    }
+
     void _fix_blocks_count(const item_type& item, int new_item_blocks_count)
     {
         static_data& data = data_ref();
@@ -1165,6 +1199,9 @@ namespace
         item->set_bpp(create_data.bpp);
         item->is_big = create_data.is_big;
         item->is_affine = create_data.is_affine;
+        item->partial_map_commit = false;
+        item->dirty_map_columns = 0;
+        item->dirty_map_rows = 0;
 
         bool commit_item = false;
 
@@ -2244,6 +2281,8 @@ void set_regular_map_cells_ref(int id, const regular_bg_map_item& map_item, cons
 
         item.data = data_ptr;
         item.set_compression(compression);
+        item.partial_map_commit = false;
+        item.dirty_map_columns = item.dirty_map_rows = 0;
         item.commit = true;
         data.check_commit = true;
 
@@ -2252,6 +2291,8 @@ void set_regular_map_cells_ref(int id, const regular_bg_map_item& map_item, cons
     else if(compression != item.compression())
     {
         item.set_compression(compression);
+        item.partial_map_commit = false;
+        item.dirty_map_columns = item.dirty_map_rows = 0;
         item.commit = true;
         data.check_commit = true;
 
@@ -2312,10 +2353,36 @@ void reload(int id)
 
     BN_BASIC_ASSERT(item.data, "Item has no data");
 
+    item.partial_map_commit = false;
+    item.dirty_map_columns = item.dirty_map_rows = 0;
     item.commit = true;
     data.check_commit = true;
 
     BN_BG_BLOCKS_LOG_STATUS();
+}
+
+void reload_regular_map_cells_partial(int id, uint32_t columns_mask, uint32_t rows_mask)
+{
+    static_data& data = data_ref();
+    item_type& item = data.items.item(id);
+
+    BN_BASIC_ASSERT(item.data && ! item.is_tiles && ! item.is_affine && ! item.is_big &&
+                    item.compression() == compression_type::NONE,
+                    "Partial cells reload requires a regular map source");
+    BN_ASSERT(item.width == 32 && item.height == 32,
+              "Partial cells reload requires a 32x32 regular map");
+
+    if(item.commit && ! item.partial_map_commit)
+    {
+        // A full upload is already queued and includes the latest source cells.
+        return;
+    }
+
+    item.partial_map_commit = true;
+    item.dirty_map_columns |= columns_mask;
+    item.dirty_map_rows |= rows_mask;
+    item.commit = true;
+    data.check_commit = true;
 }
 
 void overwrite_tile(int id, int tile_index, const tile& tiles_ref)
@@ -3075,6 +3142,8 @@ void update()
                 item.height = 0;
                 item.set_status(status_type::FREE);
                 item.commit = false;
+                item.partial_map_commit = false;
+                item.dirty_map_columns = item.dirty_map_rows = 0;
                 data.free_blocks_count += item.blocks_count;
 
                 auto next_iterator = iterator;
@@ -3143,7 +3212,16 @@ void commit_uncompressed(bool use_dma)
             int item_index = data.to_commit_uncompressed_items_array[index];
             item_type& item = data.items.item(item_index);
             item.commit = false;
-            _commit_item(item, use_dma);
+            if(item.partial_map_commit)
+            {
+                _commit_regular_map_partial(item);
+                item.partial_map_commit = false;
+                item.dirty_map_columns = item.dirty_map_rows = 0;
+            }
+            else
+            {
+                _commit_item(item, use_dma);
+            }
         }
 
         data.to_commit_uncompressed_items_count = 0;

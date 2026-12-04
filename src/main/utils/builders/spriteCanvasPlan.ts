@@ -1,6 +1,11 @@
+import { normalizeCursorAnimation } from '../../../shared/cursorAnimation';
 import { spriteHardwareShape } from '../../../shared/sceneSpriteBudget';
+
+export const GBA_OBJ_GRAPHICS_BYTES = 32 * 1024;
+import { v5 as uuidv5, validate as isUuid } from 'uuid';
 export type SpriteStripOrientation = 'horizontal' | 'vertical';
 export interface CanvasPiece {
+    paletteSlot?: number;
     sourceX: number;
     sourceY: number;
     width: number;
@@ -18,8 +23,10 @@ export interface CanvasFramePlan {
 }
 export interface CanvasAnimationPlan {
     stateId: string;
+    stateName?: string;
     stateType: string;
     id: string;
+    key?: string;
     type: string;
     frames: number[];
     flipRightToCreateLeftFrames: boolean;
@@ -57,9 +64,12 @@ export function createSpriteCanvasPlan(resource: any, sourceWidth: number, sourc
     };
     const states = Array.isArray(resource.playerAnimationStates) && resource.playerAnimationStates.length
         ? resource.playerAnimationStates
-        : [{ id: 'default', type: 'fixed-direction', animations: Array.isArray(resource.playerAnimations) ? resource.playerAnimations : [] }];
+        : [{ id: 'default', name: 'Default', type: 'fixed-direction', animations: Array.isArray(resource.playerAnimations) ? resource.playerAnimations : [] }];
     for (const state of states)
-        for (const animation of state.animations ?? []) {
+        for (const sourceAnimation of state.animations ?? []) {
+            const animation = normalizeCursorAnimation(state.type, sourceAnimation);
+            if (resource.sourceFolder === 'ui' && state.type === 'cursor' && !animation.frames?.length
+                && !animation.canvasFrames?.some((frame: any) => frame.pieces?.length)) continue;
             const indices: number[] = [];
             for (const [position, index] of (animation.frames ?? []).entries()) {
                 indices.push(frames.length);
@@ -70,6 +80,8 @@ export function createSpriteCanvasPlan(resource: any, sourceWidth: number, sourc
                 if (width <= 0 || height <= 0)
                     throw new Error(`Sprite ${label}: invalid canvas frame ${frame.id}`);
                 const pieces = (frame.pieces ?? []).map((piece: any) => {
+                    if (piece.paletteSlot !== undefined && (!Number.isInteger(piece.paletteSlot) || piece.paletteSlot < 0 || piece.paletteSlot > 15))
+                        throw new Error(`Sprite ${label}: canvas piece ${piece.id} has an invalid palette slot`);
                     for (const key of ['sourceX', 'sourceY', 'width', 'height', 'x', 'y'])
                         if (!Number.isInteger(piece[key]))
                             throw new Error(`Sprite ${label}: canvas piece ${piece.id} has invalid ${key}`);
@@ -81,7 +93,7 @@ export function createSpriteCanvasPlan(resource: any, sourceWidth: number, sourc
                 frames.push({ id: String(frame.id), width, height, pieces });
             }
             if (indices.length)
-                animations.push({ stateId: String(state.id), stateType: String(state.type ?? ''), id: String(animation.id), type: String(animation.type ?? ''), frames: indices, flipRightToCreateLeftFrames: state.flipRightToCreateLeftFacingFrames !== false });
+                animations.push({ stateId: String(state.id), stateName: String(state.name ?? ''), stateType: String(state.type ?? ''), id: String(animation.id), key: String(animation.key ?? animation.id), type: String(animation.type ?? ''), frames: indices, flipRightToCreateLeftFrames: state.flipRightToCreateLeftFacingFrames !== false });
         }
     // Older resources without animation metadata retain their source cell order.
     if (!frames.length)
@@ -93,10 +105,8 @@ export function createSpriteCanvasPlan(resource: any, sourceWidth: number, sourc
     const shape = spriteHardwareShape(width, height);
     const partsColumns = Math.ceil(width / shape[0]);
     const partsRows = Math.ceil(height / shape[1]);
-    if (partsColumns * partsRows > 16)
-        throw new Error(`Sprite ${label}: canvas ${width}x${height} needs ${partsColumns * partsRows} GBA objects; one actor is limited to 16 composed objects`);
-    const maximumGraphicsBytes = 32 * 1024;
-    if (partsColumns * partsRows * shape[0] * shape[1] > maximumGraphicsBytes)
+    // Even at 4 bpp, all parts of one logical frame must fit in OBJ VRAM.
+    if (partsColumns * partsRows * shape[0] * shape[1] / 2 > GBA_OBJ_GRAPHICS_BYTES)
         throw new Error(`Sprite ${label}: canvas ${width}x${height} exceeds the 32 KiB GBA OBJ graphics memory budget`);
     // Hardware flip mirrors the padded GBA rectangle. If a logical canvas is
     // narrower, bake its automatic left variant so padding cannot move the actor.
@@ -107,17 +117,19 @@ export function createSpriteCanvasPlan(resource: any, sourceWidth: number, sourc
             const selectedFrames = animation.frames.map(index => frames[index]);
             const indices = selectedFrames.map(frame => { const index = packedFrames.length; packedFrames.push(frame); return index; });
             packedAnimations.push({ ...animation, frames: indices });
-            const leftId = animation.id === 'idle' ? 'idle-left' : ['running', 'moving'].includes(animation.id) ? 'moving-left' : animation.id.replace(/-right$/, '-left');
-            const automaticLeft = animation.flipRightToCreateLeftFrames && ['idle-right', 'moving-right', 'idle', 'running', 'moving'].includes(animation.id)
+            const key = animation.key ?? animation.id;
+            const leftKey = key === 'idle' ? 'idle-left' : ['running', 'moving'].includes(key) ? 'moving-left' : key.replace(/-right$/, '-left');
+            const leftId = isUuid(animation.id) ? uuidv5('automatic-left', animation.id) : leftKey;
+            const automaticLeft = animation.flipRightToCreateLeftFrames && ['idle-right', 'moving-right', 'idle', 'running', 'moving'].includes(key)
                 && selectedFrames.some(frame => frame.width !== shape[0])
-                && !animations.some(other => other.stateId === animation.stateId && other.id === leftId);
+                && !animations.some(other => other.stateId === animation.stateId && (other.key ?? other.id) === leftKey);
             if (automaticLeft) {
                 const leftFrames = selectedFrames.map(frame => {
                     const index = packedFrames.length;
                     packedFrames.push({ ...frame, id: `${frame.id}:auto-left`, pieces: frame.pieces.map(piece => ({ ...piece, x: frame.width - piece.x - piece.width, flipX: !piece.flipX })) });
                     return index;
                 });
-                packedAnimations.push({ ...animation, id: leftId, frames: leftFrames, flipRightToCreateLeftFrames: false });
+                packedAnimations.push({ ...animation, id: leftId, key: leftKey, frames: leftFrames, flipRightToCreateLeftFrames: false });
             }
         }
         frames.splice(0, frames.length, ...packedFrames);

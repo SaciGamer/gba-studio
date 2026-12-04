@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
-const utilSource = fs.readFileSync('src/renderer/frontend/src/utils/demoControls.ts', 'utf8');
+const utilSource = fs.readFileSync('src/shared/demoControls.ts', 'utf8');
 const compiled = ts.transpileModule(utilSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const context = { exports: {} };
 vm.runInNewContext(compiled, context);
@@ -52,6 +52,36 @@ axis(-1, 0); axis(1, -1);
 assert.deepEqual(Array.from(inputs.at(-1)), [0, 4, 0]);
 axis(-1, 1); emulator.releaseMappedInputs('gamepad:0:');
 assert.deepEqual(Array.from(inputs.at(-1)), [0, 4, 0]);
+
+emulator.config = { system: 'gba' };
+emulator.getCores = () => ({ gba: ['mgba'] });
+emulator.localization = label => label;
+emulator.controls = { ...migrated };
+for (const [direction, label, stickAxis, sign] of [
+  [4, 'DPAD_UP', 'LEFT_STICK_Y', -1], [5, 'DPAD_DOWN', 'LEFT_STICK_Y', 1],
+  [6, 'DPAD_LEFT', 'LEFT_STICK_X', -1], [7, 'DPAD_RIGHT', 'LEFT_STICK_X', 1]
+]) {
+  emulator.controls[0] = { [direction]: { value2: label } };
+  const dpad = type => emulator.gamepadEvent({ type, gamepadIndex: 0, label, index: direction + 8 });
+  const rightAxis = stickAxis.replace('LEFT_', 'RIGHT_');
+  const analog = (axisName, value, oldValue) => emulator.gamepadEvent({
+    type: 'axischanged', gamepadIndex: 0, axis: axisName, value, oldValue,
+    label: value ? axisName + (sign < 0 ? ':-1' : ':+1') : null
+  });
+  inputs.length = 0;
+  dpad('buttondown'); analog(stickAxis, sign, 0); analog(rightAxis, sign, 0);
+  dpad('buttonup'); analog(stickAxis, 0, sign);
+  assert.deepEqual(inputs.map(args => Array.from(args)), [[0, direction, 1]]);
+  analog(rightAxis, 0, sign);
+  assert.deepEqual(inputs.map(args => Array.from(args)), [[0, direction, 1], [0, direction, 0]]);
+  const stickBinding = stickAxis + (sign < 0 ? ':-1' : ':+1');
+  const rightBinding = stickBinding.replace('LEFT_', 'RIGHT_');
+  emulator.controls[0][direction].value2 = rightBinding;
+  assert.equal(emulator.formatGamepadBinding(direction, rightBinding), [label, stickBinding, rightBinding].join(' / '));
+  dpad('buttondown'); dpad('buttonup');
+  assert.deepEqual(inputs.map(args => Array.from(args)).slice(2), [[0, direction, 1], [0, direction, 0]]);
+}
+emulator.controls = migrated;
 // Project demo input requires the explicitly configured physical controller.
 emulator.gamepad = { gamepads: [{ id: 'First', index: 0 }, { id: 'Second', index: 1 }] };
 emulator.config = { gbaStudioGamepad: null };

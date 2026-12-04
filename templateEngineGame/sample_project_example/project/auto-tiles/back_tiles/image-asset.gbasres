@@ -1,0 +1,16 @@
+{
+  "id": "70593554-fec2-42b3-bcbe-156a2efde7ed",
+  "_resourceType": "image-asset",
+  "folder": "auto-tiles",
+  "filename": "Back_Tiles.png",
+  "sourceFilename": "Back_Tiles.png",
+  "aliases": [
+    "Back_Tiles.png",
+    "Back_Tiles",
+    "back_tiles"
+  ],
+  "fingerprint": "fa92d36fade4c25b8362b2bdce0ca619b46f099b47c3f35b81d9fc60f3afe0db",
+  "sourceSize": 2563,
+  "sourceModifiedAt": 1697461212000,
+  "sourceFileId": "1090506678:5629499534415176"
+}

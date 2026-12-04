@@ -14,7 +14,7 @@ namespace common
 {
 
 constexpr bn::utf8_character fixed_8x8_sprite_font_utf8_characters[] = {
-    "Á", "É", "Í", "Ó", "Ú", "Ü", "Ñ", "á", "é", "í", "ó", "ú", "ü", "ñ", "¡", "¿"
+    "Á", "É", "Í", "Ó", "Ú", "Ü", "Ñ", "á", "é", "í", "ó", "ú", "ü", "ñ", "¡", "¿", "Ç", "ç", "Ã", "ã", "Â", "â", "Ê", "ê", "Ô", "ô"
 };
 
 constexpr bn::span<const bn::utf8_character> fixed_8x8_sprite_font_utf8_characters_span(

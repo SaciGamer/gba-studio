@@ -2,13 +2,16 @@
 #include "runtime_monitor.h"
 #include "gba_studio_features.h"
 #include "script_command_manager.h"
+#include "execution_pause.h"
 #if GBA_STUDIO_FEATURE_SAVE
 #include "save_manager.h"
-#include "resource_registry.h"
 #endif
+#include "resource_registry.h"
 #include "script_event_handlers.h"
+#if GBA_STUDIO_FEATURE_CHOICES
+#include "dialogue_manager.h"
+#endif
 #include "event_change_layer.h"
-#include "resources.h"
 #include "bn_log.h"
 #include "input_manager.h"
 #include "runtime_name.h"
@@ -16,6 +19,9 @@
 #include "variable_manager.h"
 #endif
 #include "graphics_manager.h"
+#if GBA_STUDIO_FEATURE_SCENE_CHANGE
+#include "event_change_scene.h"
+#endif
 #if GBA_STUDIO_FEATURE_MOTION
 #include "actor_motion_manager.h"
 #endif
@@ -84,32 +90,86 @@ ScriptCommand::ScriptInstance* ScriptCommand::find_or_create(
     const uint32_t owner = local_owner_key(scene_id_param.data(), trigger_owner_id ? trigger_owner_id : self_actor_id, trigger_owner_id != nullptr);
     for(ScriptInstance& instance : instances)
     {
-        if(instance.occupied && instance.scene_id == scene_id_param && instance.root_data == data && instance.local_owner == owner)
+        if((instance.occupied || instance.completed) && instance.scene_id == scene_id_param && instance.root_data == data && instance.local_owner == owner)
         {
+            if(!instance.occupied) {
+                // On Update reuses the same completed program each frame. Its
+                // empty continuation/scope buffers need no multi-KiB reinitialization.
+                instance.occupied = true;
+                instance.completed = false;
+                instance.active_data = data;
+                instance.active_count = 0;
+                instance.current_index = 0;
+                instance.fade_state = {};
+                instance.motion_state = {};
+#if GBA_STUDIO_FEATURE_WAIT
+                instance.wait_state = {};
+#endif
+#if GBA_STUDIO_FEATURE_WAIT_INPUT
+                instance.wait_input_state = {};
+#endif
+#if GBA_STUDIO_FEATURE_WAIT_SIGNAL
+                instance.wait_signal_state = {};
+#endif
+#if GBA_STUDIO_FEATURE_NUMERIC
+                instance.numeric_cache.reset();
+#endif
+                for(int8_t& value : instance.structured_loop_remaining) value = -1;
+            }
             if(self_actor_id && self_actor_id[0]) instance.self_actor_id = self_actor_id;
             return &instance;
         }
     }
-    for(ScriptInstance& instance : instances)
-    {
-        if(!instance.occupied)
-        {
-            instance = ScriptInstance();
-            instance.occupied = true;
-            instance.scene_id = scene_id_param;
-            instance.root_data = data;
-            instance.local_owner = owner;
-            instance.active_data = data;
-            if(self_actor_id && self_actor_id[0]) instance.self_actor_id = self_actor_id;
-            return &instance;
+    ScriptInstance* available = nullptr;
+    for(ScriptInstance& instance : instances) {
+        if(!instance.occupied && (!instance.completed || !available)) {
+            available = &instance;
+            // Keep completed On Update programs cached while unused slots
+            // remain. Otherwise consecutive actors evict each other every frame.
+            if(!instance.completed) break;
         }
+    }
+    if(available) {
+        ScriptInstance& instance = *available;
+        #if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
+        GraphicsManager::instance().cancel_actor_fade(&instance.actor_fade_state);
+        #endif
+        #if GBA_STUDIO_FEATURE_BACKGROUND_FADE
+        GraphicsManager::instance().cancel_background_fade(&instance.background_fade_state);
+        #endif
+        reset_instance(instance);
+        instance.occupied = true;
+        instance.scene_id = scene_id_param;
+        instance.root_data = data;
+        instance.local_owner = owner;
+        instance.active_data = data;
+        if(self_actor_id && self_actor_id[0]) instance.self_actor_id = self_actor_id;
+        return &instance;
     }
     BN_LOG("ScriptScheduler: instance capacity exhausted");
     return nullptr;
 }
 
+void ScriptCommand::reset_instance(ScriptInstance& instance)
+{
+#if GBA_STUDIO_FEATURE_TRANSITION_MASK
+    cancel_transition_mask(&instance.fade_state);
+#endif
+#if GBA_STUDIO_FEATURE_CHOICES
+    if(instance.occupied) DialogueManager::instance().dismiss_choice(&instance);
+#endif
+    instance = ScriptInstance();
+}
+
 void ScriptCommand::resetIndex()
 {
+    ExecutionPause::resume();
+#if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
+    GraphicsManager::instance().cancel_actor_fade();
+#endif
+#if GBA_STUDIO_FEATURE_BACKGROUND_FADE
+    GraphicsManager::instance().cancel_background_fade();
+#endif
     requested_button_actions = 0;
     for(int i = 0; i < 10; ++i) { requested_button_paths[i] = 0; requested_button_sources[i] = nullptr; }
 #if GBA_STUDIO_FEATURE_MOTION
@@ -118,22 +178,23 @@ void ScriptCommand::resetIndex()
     ++cancellation_serial;
     InputManager::instance().clear_overrides();
     for(ButtonBinding& binding : button_bindings) binding = ButtonBinding();
-    for(ScriptInstance& instance : instances) instance = ScriptInstance();
+    for(ScriptInstance& instance : instances) reset_instance(instance);
 }
 
 void ScriptCommand::update_detached_scripts()
 {
     for(auto& instance : instances) if(instance.occupied && instance.detached) {
         if(!instance.completed) execute_instance(instance);
-        if(instance.completed) instance = ScriptInstance();
+        if(instance.completed) reset_instance(instance);
     }
 }
 
 void ScriptCommand::cancel_actor(const bn::string<64>& scene_id_param, const char* actor_id)
 {
+    const uint32_t owner = local_owner_key(scene_id_param.data(), actor_id);
     bool cancelled = false;
     for(ButtonBinding& binding : button_bindings) {
-        if(!binding.occupied || binding.scene_id != scene_id_param || binding.self_actor_id != actor_id) continue;
+        if(!binding.occupied || binding.scene_id != scene_id_param || binding.local_owner != owner || binding.self_actor_id != actor_id) continue;
         for(int index = 0; binding.buttons && index < binding.buttons_count; ++index) if(binding.buttons[index]) {
             InputManager::instance().clear_button_actions(binding.buttons[index]);
             InputManager::instance().set_override(binding.buttons[index], false);
@@ -142,11 +203,17 @@ void ScriptCommand::cancel_actor(const bn::string<64>& scene_id_param, const cha
         cancelled = true;
     }
     for(ScriptInstance& instance : instances) {
-        if(!instance.occupied || instance.scene_id != scene_id_param || instance.self_actor_id != actor_id) continue;
+        if(!instance.occupied || instance.scene_id != scene_id_param || instance.local_owner != owner || instance.self_actor_id != actor_id) continue;
 #if GBA_STUDIO_FEATURE_MOTION
         ActorMotionManager::instance().cancel(&instance.motion_state);
 #endif
-        instance = ScriptInstance();
+        #if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
+        GraphicsManager::instance().cancel_actor_fade(&instance.actor_fade_state);
+        #endif
+        #if GBA_STUDIO_FEATURE_BACKGROUND_FADE
+        GraphicsManager::instance().cancel_background_fade(&instance.background_fade_state);
+        #endif
+        reset_instance(instance);
         cancelled = true;
     }
     for(const ButtonBinding& binding : button_bindings)
@@ -176,7 +243,13 @@ void ScriptCommand::cancel_scene(const bn::string<64>& scene_id_param)
 #if GBA_STUDIO_FEATURE_MOTION
             ActorMotionManager::instance().cancel(&instance.motion_state);
 #endif
-            instance = ScriptInstance();
+            #if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
+            GraphicsManager::instance().cancel_actor_fade(&instance.actor_fade_state);
+            #endif
+            #if GBA_STUDIO_FEATURE_BACKGROUND_FADE
+            GraphicsManager::instance().cancel_background_fade(&instance.background_fade_state);
+            #endif
+            reset_instance(instance);
         }
     }
 }
@@ -250,7 +323,13 @@ void ScriptCommand::attach_button(const bn::string<64>& scene_id_param,
 #if GBA_STUDIO_FEATURE_MOTION
             ActorMotionManager::instance().cancel(&binding.running_instance->motion_state);
 #endif
-            *binding.running_instance = ScriptInstance();
+            #if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
+            GraphicsManager::instance().cancel_actor_fade(&binding.running_instance->actor_fade_state);
+            #endif
+            #if GBA_STUDIO_FEATURE_BACKGROUND_FADE
+            GraphicsManager::instance().cancel_background_fade(&binding.running_instance->background_fade_state);
+            #endif
+            reset_instance(*binding.running_instance);
             binding.running_instance = nullptr;
         }
 
@@ -416,6 +495,9 @@ void ScriptCommand::update_button_bindings(const bn::string<64>& scene_id_param,
                 held_buttons |= uint16_t(1 << action_index);
         }
         binding.held_latched_buttons &= held_buttons;
+        // A press during an active branch may confirm its dialogue or menu.
+        // Require a release before that press can activate the branch again.
+        if(binding.running_instance || !allow_new_bindings) binding.held_latched_buttons |= held_buttons;
         if(binding.override_button && binding.buttons)
             for(int index = 0; index < binding.buttons_count; ++index)
             {
@@ -464,7 +546,13 @@ void ScriptCommand::update_button_bindings(const bn::string<64>& scene_id_param,
             {
                 if(!instance.occupied)
                 {
-                    instance = ScriptInstance();
+                    #if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
+                    GraphicsManager::instance().cancel_actor_fade(&instance.actor_fade_state);
+                    #endif
+                    #if GBA_STUDIO_FEATURE_BACKGROUND_FADE
+                    GraphicsManager::instance().cancel_background_fade(&instance.background_fade_state);
+                    #endif
+                    reset_instance(instance);
                     instance.occupied = true;
                     instance.scene_id = scene_id_param;
                     instance.self_actor_id = binding.self_actor_id;
@@ -529,6 +617,11 @@ bool ScriptCommand::execute(bn::string<64> scene_id_param,
                             const ScriptCommandData* data, int count, const char* self_actor_id, const char* trigger_owner_id)
 {
     if(!data || count <= 0) return true;
+    const auto paused = [self_actor_id, trigger_owner_id]() {
+        return trigger_owner_id ? ExecutionPause::paused.triggers
+            : self_actor_id && ExecutionPause::paused.actors;
+    };
+    if(paused()) return false;
     ScriptInstance* instance = find_or_create(scene_id_param, data, self_actor_id, trigger_owner_id);
     if(!instance) return false;
     if(instance->completed) return true;
@@ -546,6 +639,7 @@ bool ScriptCommand::execute(bn::string<64> scene_id_param,
         const int previous_index = instance->current_index;
         execute_instance(*instance);
         if(execution_serial != cancellation_serial) return true;
+        if(paused()) break;
         if(instance->active_data == previous_data && instance->current_index == previous_index)
         {
             break;
@@ -565,7 +659,22 @@ void ScriptCommand::restart(bn::string<64> scene_id_param, const ScriptCommandDa
 #if GBA_STUDIO_FEATURE_MOTION
             ActorMotionManager::instance().cancel(&instance.motion_state);
 #endif
-            instance = ScriptInstance();
+            if(instance.completed && instance.continuations.empty() && !instance.detached &&
+               !instance.button_source && !instance.button_action_path && !instance.stop_data && instance.stop_index < 0
+#if GBA_STUDIO_FEATURE_SCRIPT_INPUTS
+               && instance.parameter_scope.used == 0
+#endif
+            ) {
+                instance.occupied = false;
+                return;
+            }
+            #if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
+            GraphicsManager::instance().cancel_actor_fade(&instance.actor_fade_state);
+            #endif
+            #if GBA_STUDIO_FEATURE_BACKGROUND_FADE
+            GraphicsManager::instance().cancel_background_fade(&instance.background_fade_state);
+            #endif
+            reset_instance(instance);
             return;
         }
     }
@@ -766,6 +875,16 @@ void ScriptCommand::execute_instance(ScriptInstance& instance)
         return;
     }
 
+    if(command == "EVENT_PAUSE_EXECUTION" || command == "EVENT_RESUME_EXECUTION")
+    {
+        if(command == "EVENT_RESUME_EXECUTION") ExecutionPause::resume();
+        else if(args) ExecutionPause::pause(*static_cast<const ExecutionPauseEventData*>(args));
+        else BN_LOG("ScriptScheduler: Pause Execution has no payload");
+        instance.current_index = current.nextIndex >= 0 && current.nextIndex < instance.active_count
+            ? current.nextIndex : instance.active_count;
+        return;
+    }
+
     if(command == "EVENT_REMOVE_BUTTON_SCRIPT")
     {
         const ButtonScriptRemoveEventData* remove_button = static_cast<const ButtonScriptRemoveEventData*>(args);
@@ -789,7 +908,16 @@ void ScriptCommand::execute_instance(ScriptInstance& instance)
             ? EventStatus::completed : EventStatus::failed;
     }
 #endif
-    else if(command == "EVENT_FADE_IN" || command == "EVENT_FADE_OUT") status = FadeEventHandler::execute_status(command, args, instance.fade_state);
+    else if(command == "EVENT_FADE_IN" || command == "EVENT_FADE_OUT") {
+        // A scene transition owns the shared blending alpha until it loads
+        // the destination and cancels the source scene's scripts. Keep a
+        // pending script fade suspended, without advancing its continuation
+        // or fighting the transition's Fade Out from the current alpha.
+#if GBA_STUDIO_FEATURE_SCENE_CHANGE
+        if(!changeScene.active)
+#endif
+            status = FadeEventHandler::execute_status(command, args, instance.fade_state);
+    }
     else if(command == "EVENT_FADE_OPTIONS") finished = FadeOptionsEventHandler::execute(args);
 #if GBA_STUDIO_FEATURE_WAIT
     else if(command == "EVENT_WAIT")
@@ -823,7 +951,15 @@ void ScriptCommand::execute_instance(ScriptInstance& instance)
         const ShowEmoteEventData* emote = static_cast<const ShowEmoteEventData*>(args);
         const char* actor_id = emote ? emote->actor_id : nullptr;
         if(actor_id && runtime_name_equal(actor_id, "__SELF__")) actor_id = instance.self_actor_id.data();
-        status = emote && actor_id && actor_id[0] && GraphicsManager::instance().show_emote(actor_id, emote->emote_id, emote->distance)
+        status = emote && actor_id && actor_id[0] && GraphicsManager::instance().show_emote(actor_id, *emote)
+            ? EventStatus::completed : EventStatus::failed;
+    }
+    else if(command == "EVENT_EMOTE_ANIMATION")
+    {
+        const auto* animation = static_cast<const UiImageAnimationEventData*>(args);
+        const char* actor_id = animation ? animation->actor_id : nullptr;
+        if(runtime_name_equal(actor_id, "__SELF__")) actor_id = instance.self_actor_id.data();
+        status = animation && GraphicsManager::instance().animate_emote(actor_id, *animation)
             ? EventStatus::completed : EventStatus::failed;
     }
 #if GBA_STUDIO_FEATURE_WAIT_SIGNAL
@@ -862,11 +998,23 @@ void ScriptCommand::execute_instance(ScriptInstance& instance)
     else if(command == "EVENT_BACKGROUND_SET_PARALLAX") finished = run_background_parallax(args, instance.scene_id);
 #endif
 #if GBA_STUDIO_FEATURE_ACTORS
-    else if(command == "EVENT_MOVE_ACTOR" || command == "EVENT_ACTOR_MOVE_TO" || command == "EVENT_ACTOR_SET_POSITION") status = ActorEventHandler::move_status(args, instance.motion_state, instance.self_actor_id.data());
+    else if(command == "EVENT_ACTOR_SET_POSITION") {
+        const auto data = actor_event_args<ActorMoveEventData>(args, instance.self_actor_id.data());
+        status = args && GraphicsManager::instance().set_actor_position(data.actor_id, data.x, data.y) ? EventStatus::completed : EventStatus::failed;
+    }
+    else if(command == "EVENT_MOVE_ACTOR" || command == "EVENT_ACTOR_MOVE_TO") status = ActorEventHandler::move_status(args, instance.motion_state, instance.self_actor_id.data());
     else if(command == "EVENT_ACTOR_SET_DIRECTION") {
         const auto data = actor_event_args<ActorDirectionEventData>(args, instance.self_actor_id.data());
         status = args && GraphicsManager::instance().write_numeric_actor_property(data.actor_id, 2, data.direction)
             ? EventStatus::completed : EventStatus::failed;
+    }
+    else if(command == "EVENT_ACTOR_CHANGE_PALETTE") {
+        const auto data = actor_event_args<ActorChangePaletteEventData>(args, instance.self_actor_id.data());
+        status = args && GraphicsManager::instance().change_actor_palette(data.actor_id, data.palette_id) ? EventStatus::completed : EventStatus::failed;
+    }
+    else if(command == "EVENT_ACTOR_CHANGE_SPRITE") {
+        const auto data = actor_event_args<ActorChangeSpriteEventData>(args, instance.self_actor_id.data());
+        status = args && GraphicsManager::instance().change_actor_sprite(data.actor_id, data.sprite_id) ? EventStatus::completed : EventStatus::failed;
     }
     else if(command == "EVENT_ACTOR_SET_STATE") {
         const auto data = actor_event_args<ActorStateEventData>(args, instance.self_actor_id.data());
@@ -984,17 +1132,69 @@ void ScriptCommand::execute_instance(ScriptInstance& instance)
     }
 #endif
 #if GBA_STUDIO_FEATURE_HBE
-    else if(command == "EVENT_HBE_EFFECT_ENABLE" || command == "EVENT_HBE_EFFECT_DISABLE") finished = HbeEventHandler::execute(args);
+    else if(command == "EVENT_HBE_EFFECT_ENABLE" || command == "EVENT_HBE_EFFECT_DISABLE") {
+        if(args) {
+            const auto data = actor_event_args<HbeEffectEventData>(args, instance.self_actor_id.data());
+            if(data.preset && runtime_name_equal(data.preset, "position_wave"))
+                status = HbeEventHandler::execute(data) ? EventStatus::completed : EventStatus::failed;
+            else finished = HbeEventHandler::execute(data);
+        }
+    }
+    else if(command == "EVENT_WINDOW_EFFECT_ENABLE" || command == "EVENT_WINDOW_EFFECT_DISABLE") {
+        if(args) {
+            const auto data = actor_event_args<HbeEffectEventData>(args, instance.self_actor_id.data());
+            finished = HbeEventHandler::execute_window(&data);
+        }
+    }
 #endif
-    else if(command == "EVENT_BLEND_ALPHA") finished = BlendEventHandler::set_alpha(args);
+    else if(command == "EVENT_BLEND_ALPHA") status = BlendEventHandler::set_alpha(args) ? EventStatus::completed : EventStatus::failed;
+    else if(command == "EVENT_ACTOR_SET_BLEND") {
+        const auto data = actor_event_args<ActorBlendEventData>(args, instance.self_actor_id.data());
+        status = args && GraphicsManager::instance().set_actor_blend(data) ? EventStatus::completed : EventStatus::failed;
+    }
+    else if(command == "EVENT_ACTOR_SET_FLIP") {
+        const auto data = actor_event_args<ActorFlipEventData>(args, instance.self_actor_id.data());
+        status = args && GraphicsManager::instance().set_actor_flip(data) ? EventStatus::completed : EventStatus::failed;
+    }
+    else if(command == "EVENT_ACTOR_COPY_PROPERTIES") {
+        auto data = actor_event_args<ActorCopyPropertiesEventData>(args, instance.self_actor_id.data());
+        if(data.source_actor_id && runtime_name_equal(data.source_actor_id, "__SELF__")) data.source_actor_id = instance.self_actor_id.data();
+        status = args && GraphicsManager::instance().copy_actor_properties(data) ? EventStatus::completed : EventStatus::failed;
+    }
+#if GBA_STUDIO_FEATURE_BACKGROUND_FADE
+    else if(command == "EVENT_BACKGROUND_FADE_IN" || command == "EVENT_BACKGROUND_FADE_OUT") {
+        status = args ? GraphicsManager::instance().fade_background(*static_cast<const BackgroundFadeEventData*>(args),
+            command == "EVENT_BACKGROUND_FADE_IN", instance.background_fade_state) : EventStatus::failed;
+    }
+#endif
+    else if(command == "EVENT_BACKGROUND_SET_BLEND") status = args && GraphicsManager::instance().set_background_blend(*static_cast<const BackgroundBlendEventData*>(args)) ? EventStatus::completed : EventStatus::failed;
+    else if(command == "EVENT_SET_BACKGROUND_COLOR") status = BackgroundColorEventHandler::execute(args) ? EventStatus::completed : EventStatus::failed;
 #if GBA_STUDIO_FEATURE_SHOOTER
     else if(command == "EVENT_SHOOTER_SET_PLAYER_ENABLED") finished = ShooterEventHandler::set_player_enabled(args);
 #endif
 #if GBA_STUDIO_FEATURE_DIALOGUE
-    else if(command == "EVENT_DIALOGUE_SHOW") finished = DialogueEventHandler::show(args);
-    else if(command == "EVENT_DISPLAY_DIALOGUE" || command == "EVENT_TEXT_SCROLL") finished = DialogueEventHandler::display(args);
+    else if(command == "EVENT_DISPLAY_DIALOGUE")
+    {
+        const auto* dialogue = static_cast<const DialogueEventData*>(args);
+        if(dialogue && !dialogue->wait_action)
+        {
+            if(instance.dialogue_revealing)
+            {
+                finished = DialogueEventHandler::reveal_finished();
+                if(finished) instance.dialogue_revealing = false;
+            }
+            else if(!dialogue->text || !dialogue->text[0]) finished = true;
+            else instance.dialogue_revealing = DialogueEventHandler::display(*dialogue, instance.self_actor_id.data());
+        }
+        else finished = DialogueEventHandler::display(args, instance.self_actor_id.data());
+    }
+    else if(command == "EVENT_DIALOGUE_SET_UI_IMAGES") finished = DialogueEventHandler::set_ui_images(args);
     else if(command == "EVENT_DISPLAY_VARIABLE_TEXT") finished = VariableTextEventHandler::display(args);
 #if GBA_STUDIO_FEATURE_UI
+#if GBA_STUDIO_FEATURE_UI_IMAGE
+    else if(command == "EVENT_UI_SET_IMAGE") status = UiEventHandler::set_image(args) ? EventStatus::completed : EventStatus::failed;
+    else if(command == "EVENT_UI_IMAGE_ANIMATION") status = UiEventHandler::animate_image(args) ? EventStatus::completed : EventStatus::failed;
+#endif
     else if(command == "EVENT_UI_SET_TEXT") finished = UiEventHandler::set_text(args);
     else if(command == "EVENT_UI_SET_VALUE") finished = UiEventHandler::set_value(args);
 #if GBA_STUDIO_FEATURE_UI_ANIMATION
@@ -1015,6 +1215,10 @@ void ScriptCommand::execute_instance(ScriptInstance& instance)
 #endif
 #endif
 #if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
+    else if(command == "EVENT_ACTOR_FADE_IN" || command == "EVENT_ACTOR_FADE_OUT") {
+        const auto fade = actor_event_args<ActorFadeEventData>(args, instance.self_actor_id.data());
+        status = args ? GraphicsManager::instance().fade_actor(fade, command == "EVENT_ACTOR_FADE_IN", instance.actor_fade_state) : EventStatus::failed;
+    }
     else if(command == "EVENT_ACTOR_SET_TINT" || command == "EVENT_ACTOR_SET_SATURATION" || command == "EVENT_ACTOR_SET_BRIGHTNESS" || command == "EVENT_ACTOR_SET_OPACITY") {
         const auto effect = actor_event_args<ActorVisualEventData>(args, instance.self_actor_id.data());
         status = args && (command == "EVENT_ACTOR_SET_TINT"
@@ -1023,11 +1227,27 @@ void ScriptCommand::execute_instance(ScriptInstance& instance)
             command == "EVENT_ACTOR_SET_TINT" ? 0 : command == "EVENT_ACTOR_SET_SATURATION" ? 1 : command == "EVENT_ACTOR_SET_BRIGHTNESS" ? 2 : 3,
             effect.value, effect.color)) ? EventStatus::completed : EventStatus::failed;
     }
-    else if(command == "EVENT_ACTOR_SET_ROTATION" || command == "EVENT_ACTOR_SET_SCALE") {
+    else if(command == "EVENT_ACTOR_SET_ROTATION") {
         const auto effect = actor_event_args<ActorTransformEventData>(args, instance.self_actor_id.data());
         status = args && GraphicsManager::instance().set_actor_transform(effect.actor_id,
-            command == "EVENT_ACTOR_SET_ROTATION" ? 0 : 1, effect.value, effect.duration_frames)
+            0, effect.value, effect.duration_frames)
             ? EventStatus::completed : EventStatus::failed;
+    }
+    else if(command == "EVENT_ACTOR_SET_SCALE") {
+        auto& remaining = instance.actor_scale_frames_remaining;
+        if(remaining) {
+            status = --remaining == 0 ? EventStatus::completed : EventStatus::running;
+        } else {
+            const auto effect = actor_event_args<ActorTransformEventData>(args, instance.self_actor_id.data());
+            if(!args || !GraphicsManager::instance().set_actor_transform(effect.actor_id, 1, effect.value, effect.duration_frames) ||
+               !GraphicsManager::instance().set_actor_transform(effect.actor_id, 3, effect.value_y ? effect.value_y : effect.value, effect.duration_frames)) {
+                status = EventStatus::failed;
+            } else if(effect.duration_frames == 1) {
+                status = EventStatus::completed;
+            } else {
+                remaining = uint16_t(effect.duration_frames);
+            }
+        }
     }
     else if(command == "EVENT_SPRITE_EFFECT") {
         const auto effect = actor_event_args<SpriteEffectEventData>(args, instance.self_actor_id.data());
@@ -1035,9 +1255,12 @@ void ScriptCommand::execute_instance(ScriptInstance& instance)
     }
 #endif
 #if GBA_STUDIO_FEATURE_DIALOGUE
+    else if(command == "EVENT_AVATAR_ANIMATION")
+        status = args && DialogueManager::instance().animate_portrait(*static_cast<const UiImageAnimationEventData*>(args))
+            ? EventStatus::completed : EventStatus::failed;
     else if(command == "EVENT_HIDE_DIALOGUE" || command == "EVENT_DIALOGUE_CLOSE") finished = DialogueEventHandler::hide(args);
 #if GBA_STUDIO_FEATURE_CHOICES
-    else if(command == "EVENT_DIALOGUE_CHOICE" || command == "EVENT_MENU_OPEN") finished = DialogueEventHandler::choice(args);
+    else if(command == "EVENT_DIALOGUE_CHOICE" || command == "EVENT_MENU_OPEN") finished = DialogueEventHandler::choice(args, &instance, instance.self_actor_id.data());
 #endif
 #endif
 #if GBA_STUDIO_FEATURE_VARIABLES
@@ -1048,15 +1271,7 @@ void ScriptCommand::execute_instance(ScriptInstance& instance)
     {
         const auto* call = static_cast<const CallScriptEventData*>(args);
         const char* called_script_id = call ? call->script_id : nullptr;
-        const ScriptDefinition* called_script = nullptr;
-        for(int index = 0; called_script_id && index < SCRIPT_DEFINITIONS_COUNT; ++index)
-        {
-            if(runtime_name_equal(SCRIPT_DEFINITIONS[index].id, called_script_id))
-            {
-                called_script = &SCRIPT_DEFINITIONS[index];
-                break;
-            }
-        }
+        const ScriptDefinition* called_script = get_script_by_id(called_script_id);
         if(called_script && called_script->commands_count > 0 && instance.continuations.size() < instance.continuations.max_size())
         {
             const int next_index = current.nextIndex >= 0 && current.nextIndex < instance.active_count ? current.nextIndex : instance.active_count;
@@ -1107,6 +1322,12 @@ void ScriptCommand::execute_instance(ScriptInstance& instance)
     if(status == EventStatus::failed)
     {
         BN_LOG("ScriptScheduler: event failed");
+#if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
+        GraphicsManager::instance().cancel_actor_fade(&instance.actor_fade_state);
+#endif
+#if GBA_STUDIO_FEATURE_BACKGROUND_FADE
+        GraphicsManager::instance().cancel_background_fade(&instance.background_fade_state);
+#endif
         handled = false;
     }
     else if(status == EventStatus::completed)

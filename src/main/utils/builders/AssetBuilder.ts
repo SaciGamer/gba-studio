@@ -1,78 +1,150 @@
+import { BuildCancellation, managedExecFile } from '../../services/BuildCancellation';
+import { readProjectIdentity } from '../../services/projectIdentity';
 import { DEFAULT_PALETTES } from '../../../shared/defaultPalettes';
+import { EXTENDED_FONT_GLYPH_COUNT, LEGACY_FONT_GLYPH_COUNT, mappedFontFallbackRows, PORTUGUESE_FONT_GLYPH_COUNT } from '../../../shared/mappedFontGlyphs';
 /**
  * Asset Builder - manages project assets (graphics, audio, etc.)
  * Copies and organizes assets into the build directory structure
  */
 
 import fs from 'fs';
+import { retireBuildGraphic } from './RetireBuildGraphic';
 import path from 'path';
 import crypto from 'node:crypto';
 import { execFile } from "child_process";
 import { promisify } from "util";
 import { materializeSpriteCanvas } from './SpriteCanvasBuilder';
 import { fitRegularBgBmp, regularBgDimensions } from './regularBgDimensions';
-import { indexedTransparency, encodeSpriteBmp } from './spriteCanvasPixels';
+import { indexedTransparency, indexedPixelIndices, indexedPalette, encodeSpriteBmp } from './spriteCanvasPixels';
 import { JsonResourceDefault, ResourceFile } from '../types/BuildTypes';
 import { runBuildJobs } from './runBuildJobs';
 import { flattenItInstrumentModeForBuild } from '../../../shared/trackerItBuildCompatibility';
-import { readTrackerProjectForBuild, musicAssetSymbol } from './TrackerProjectPackage';
+import { readTrackerProjectDescriptor, readTrackerProjectForBuild, musicAssetSymbol } from './TrackerProjectPackage';
+import { animatedImageSource, type RomAssetUsage } from './RomAssetUsage';
 import { exportMusicComposition } from '../../../renderer/frontend/src/utils/trackerCompositionExport';
 import { isMusicCompositionDocument } from '../../../renderer/frontend/src/utils/trackerComposition';
 import { materializeBackgroundAnimations } from './BackgroundAnimationAssets';
 import { finalizeTileAnimationAssets, type TileAnimationAssetPlan } from './TileAnimationAssets';
 import { encodeSlotPalettePixels } from './SlotPalettePixels';
+import { IMAGE_PALETTE_FOLDERS, normalizeImagePaletteTreatment, type ImagePaletteTreatment } from '../../../shared/imagePaletteTreatment';
+import { imageAssetSymbol, type ImageAssetIdentity } from '../../../shared/imageAssetIdentity';
+import { prepareTreatedImage } from './treatedImagePalette';
+import { writeBuildFileIfChanged } from './WriteBuildFile';
+import { DiskAssetCache, assetConverterSignature } from './DiskAssetCache';
+import { isTrackerMusic, readAudioAssets } from '../../services/audioAssetCatalog';
 
-const execFileAsync = promisify(execFile);
 
-// AssetBuilder is also used by build verification outside Electron.  Its tool
-// lookup needs the same answer as electron-is-dev without requiring Electron
-// merely to load this file.
-const isDev = process.env.ELECTRON_IS_DEV !== undefined
-  ? Number.parseInt(process.env.ELECTRON_IS_DEV, 10) === 1
-  : process.defaultApp === true;
+
+import { bundledImageMagick } from '../bundledImageMagick';
 
 export interface AssetCopyOptions {
   onProgress?: (message: string, key: string, name: string) => void;
   overwrite?: boolean;
   preserveStructure?: boolean;
   verbose?: boolean;
+  usage?: RomAssetUsage;
 }
 
 export class AssetBuilder {
+  private readonly execFileAsync: ReturnType<typeof managedExecFile>;
+  private sourceAssetDir: string | undefined;
   private buildDir: string;
   private __dirname: string;
   private readonly magickPath?: string;
+  private readonly paletteSourceIndices = new Map<string, { width: number; indices: Uint8Array }>();
   private readonly tilesetSourcePaths = new Map<string, string>();
   private readonly backgroundSourcePaths = new Map<string, string>();
   private readonly preparedGraphics = new Set<string>();
+  public readonly musicSymbols = new Map<string, string>();
+  public readonly soundSymbols = new Map<string, string>();
   private tileAnimationPlans: TileAnimationAssetPlan[] = [];
-  public finalizeTileAnimations(resources: ResourceFile[], buildDir: string): void {
-    finalizeTileAnimationAssets(this.tileAnimationPlans, resources, buildDir);
+  public getTileAnimationPlans(): TileAnimationAssetPlan[] { return this.tileAnimationPlans; }
+  public finalizeTileAnimations(resources: ResourceFile[], buildDir: string, handled = new Set<string>()): void {
+    finalizeTileAnimationAssets(this.tileAnimationPlans.filter(plan => !handled.has(plan.graphic)), resources, buildDir);
   }
   public hasPreparedGraphic(name: string): boolean { return this.preparedGraphics.has(name); }
   public async materializeBackgroundAnimations(resources: ResourceFile[], assetsDir: string): Promise<JsonResourceDefault[]> {
-    const frames = await materializeBackgroundAnimations(resources, assetsDir, this.getGraphicsDir(), this.getMagickPath());
+    const frames = await materializeBackgroundAnimations(resources, assetsDir, this.getGraphicsDir(), this.getMagickPath(), this.cancellation);
     for (const frame of frames) this.preparedGraphics.add(path.parse(String(frame.filename)).name);
     return frames;
   }
 
-  constructor(dirname: string, buildDir: string, magickPath?: string) {
+  constructor(dirname: string, buildDir: string, magickPath?: string, private cancellation?: BuildCancellation) {
+    this.execFileAsync = managedExecFile(cancellation);
     this.__dirname = dirname;
     this.buildDir = buildDir;
     this.magickPath = magickPath;
   }
 
-  /** Resolve missing UI defaults into the build, without modifying saved assets. */
-  public async prepareUiDefaults(projectAssetDir: string, defaultDirs: string[]): Promise<void> {
+  /** Prepare reserved common defaults without shadowing project UI assets. */
+  public async prepareUiDefaults(defaultDirs: string[], settings?: Pick<JsonResourceDefault, 'uiCursorImage' | 'uiFrameImage'>): Promise<void> {
     for (const filename of ['cursor.png', 'frame.png']) {
-      if (fs.existsSync(path.join(projectAssetDir, 'ui', filename))) continue;
+      const bmp = this.toBmpFilename(`common_${filename}`);
+      const selected = (filename === 'frame.png' ? settings?.uiFrameImage : settings?.uiCursorImage) || `common_${filename}`;
+      if (this.toBmpFilename(selected) !== bmp) {
+        // Retire generated defaults left by an earlier build in the same directory.
+        for (const name of [bmp, bmp.replace(/\.bmp$/, '.json')]) {
+          const target = path.join(this.getGraphicsDir(), name);
+          if (fs.existsSync(target)) fs.unlinkSync(target);
+        }
+        this.preparedGraphics.delete(path.parse(bmp).name);
+        retireBuildGraphic(this.buildDir, path.parse(bmp).name);
+        continue;
+      }
       const source = defaultDirs.map(directory => path.join(directory, filename)).find(candidate => fs.existsSync(candidate));
       if (!source) throw new Error(`Default UI asset not found: ${filename}`);
-      const destination = path.join(this.getGraphicsDir(), filename);
-      fs.mkdirSync(path.dirname(destination), { recursive: true });
-      fs.copyFileSync(source, destination);
-      await this.processAssets(source, destination, 'ui');
+      const image = await this.readGraphicRgba(source, true);
+      const frame = filename === 'frame.png';
+      const width = frame ? 32 : image.width;
+      const height = frame ? 32 : image.height;
+      // The common frame is a 24x24 nine-slice. Repeat the middle cells to
+      // make a legal 32x32 GBA sprite without stretching its 8px borders.
+      const rgba = new Uint8Array(width * height * 4);
+      const coordinate = (value: number, size: number) => value < 8 ? value : value >= 24 ? size - 8 + value - 24 : 8 + (value - 8) % (size - 16);
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        const sourceX = frame ? coordinate(x, image.width) : x;
+        const sourceY = frame ? coordinate(y, image.height) : y;
+        const offset = (sourceY * image.width + sourceX) * 4;
+        rgba.set(image.rgba.subarray(offset, offset + 4), (y * width + x) * 4);
+      }
+      fs.mkdirSync(this.getGraphicsDir(), { recursive: true });
+      fs.writeFileSync(path.join(this.getGraphicsDir(), bmp), encodeSpriteBmp(rgba, width, height, indexedPalette(fs.readFileSync(source))));
+      fs.writeFileSync(path.join(this.getGraphicsDir(), bmp.replace(/\.bmp$/, '.json')), JSON.stringify({ type: 'sprite', width, height }, null, 2));
+      this.preparedGraphics.add(path.parse(bmp).name);
     }
+  }
+
+  public async materializeOriginalUiCursor(defaultDirs: string[]): Promise<void> {
+    const source = defaultDirs.map(directory => path.join(directory, 'cursor.png')).find(candidate => fs.existsSync(candidate));
+    if (!source) throw new Error('Default UI asset not found: cursor.png');
+    const image = await this.readGraphicRgba(source, true);
+    const graphicsDir = this.getGraphicsDir();
+    fs.mkdirSync(graphicsDir, { recursive: true });
+    fs.writeFileSync(path.join(graphicsDir, 'common_cursor_original.bmp'), encodeSpriteBmp(image.rgba, image.width, image.height, indexedPalette(fs.readFileSync(source))));
+    fs.writeFileSync(path.join(graphicsDir, 'common_cursor_original.json'), JSON.stringify({ type: 'sprite', width: image.width, height: image.height }, null, 2));
+    this.preparedGraphics.add('common_cursor_original');
+  }
+
+  public materializeDialoguePauseIndicator(enabled = true): void {
+    const name = 'common_dialogue_pause';
+    const graphics = this.getGraphicsDir();
+    if (!enabled) {
+      for (const extension of ['.bmp', '.json']) fs.rmSync(path.join(graphics, name + extension), { force: true });
+      retireBuildGraphic(this.buildDir, name);
+      this.preparedGraphics.delete(name);
+      return;
+    }
+    const rgba = new Uint8Array(16 * 16 * 4);
+    const arrow = ['   ####   ', '   #oo#   ', '####oo####', '#oooooooo#', ' #oooooo# ', '  #oooo#  ', '   #oo#   ', '    ##    '];
+    arrow.forEach((row, y) => Array.from(row).forEach((pixel, x) => {
+      if (pixel === ' ') return;
+      const color = pixel === '#' ? 24 : 255;
+      rgba.set([color, color, color, 255], ((y + 4) * 16 + x + 3) * 4);
+    }));
+    fs.mkdirSync(graphics, { recursive: true });
+    writeBuildFileIfChanged(path.join(graphics, name + '.bmp'), encodeSpriteBmp(rgba, 16, 16));
+    writeBuildFileIfChanged(path.join(graphics, name + '.json'), '{"type":"sprite","width":16,"height":16}');
+    this.preparedGraphics.add(name);
   }
 
   /**
@@ -83,10 +155,15 @@ export class AssetBuilder {
     resourceFiles: ResourceFile[],
     options: AssetCopyOptions = {}
   ): Promise<{ copiedCount: number; skippedCount: number }> {
-    const { overwrite = true, preserveStructure = true, verbose = false } = options;
+    const { overwrite = true, preserveStructure = true, verbose = false, usage } = options;
     this.preparedGraphics.clear();
+    this.musicSymbols.clear();
+    this.soundSymbols.clear();
+    this.sourceAssetDir = sourceAssetDir;
     this.tilesetSourcePaths.clear();
-    if (!fs.existsSync(sourceAssetDir)) {
+    this.backgroundSourcePaths.clear();
+    const hasSourceAssets = fs.existsSync(sourceAssetDir);
+    if (!hasSourceAssets && !usage) {
       console.warn('..: Asset directory not found:', sourceAssetDir);
       return { copiedCount: 0, skippedCount: 0 };
     }
@@ -95,12 +172,42 @@ export class AssetBuilder {
     // tileset graphics left by older builds so Butano cannot compile them.
     this.removeLegacyTilesetGraphics();
 
+    // Remove old spellings before copying. On Windows, writing "theme.wav"
+    // over "Theme.WAV" keeps the old directory entry that Butano rejects.
+    const audioDir = this.getAudioDir();
+    const retireLegacyAudio = (directory: string) => {
+      if (!fs.existsSync(directory)) return;
+      for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+        const filename = path.join(directory, entry.name);
+        if (entry.isDirectory()) retireLegacyAudio(filename);
+        else if (entry.isFile() && /\.(wav|mp3|ogg|mod|xm|s3m|it|json)$/i.test(entry.name)) {
+          const { name, ext } = path.parse(entry.name);
+          if (entry.name !== musicAssetSymbol(name) + ext.toLowerCase()) fs.unlinkSync(filename);
+        }
+      }
+    };
+    retireLegacyAudio(audioDir);
+    const audioSources = new Map<string, string>();
+    const audioIds = new Map((['musics', 'sounds'] as const).flatMap(folder =>
+      readAudioAssets(path.dirname(sourceAssetDir), folder).map(asset => [asset.path, asset.id] as const)));
+    const musicNames = new Set([...usage?.music ?? []].map(musicAssetSymbol));
+    const soundNames = new Set([...usage?.sounds ?? []].map(musicAssetSymbol));
+
     let copiedCount = 0;
     let skippedCount = 0;
-    const assetCachePath = path.join(this.buildDir, '.asset-copy-cache.json');
-    let assetCache: Record<string, string> = {};
-    try { assetCache = JSON.parse(fs.readFileSync(assetCachePath, 'utf8')); } catch { /* no build cache yet */ }
-    const spriteSources: Array<{ filename: string; path: string }> = [];
+    const toolSignature = assetConverterSignature('asset-conversion-v2', this.getMagickPath());
+    const projectScope = readProjectIdentity(path.dirname(sourceAssetDir)) || path.resolve(sourceAssetDir);
+    const assetCache = new DiskAssetCache(this.buildDir, '.asset-copy-cache.json', projectScope, toolSignature);
+    const spriteCache = new DiskAssetCache(this.buildDir, '.generated-graphics-cache.json', projectScope, toolSignature + ':sprite-canvas-v3');
+    const spriteSources: Array<{ folder: string; filename: string; path: string }> = [];
+    const animatedImages = new Set(resourceFiles.map(file => animatedImageSource(file.jsonContent))
+      .filter(asset => asset !== undefined).map(asset => `${asset.folder}/${asset.symbol}`));
+    const staticDialogueFrames = new Set([...usage?.dialogueFrames ?? []].map(imageAssetSymbol));
+    for (const { jsonContent } of resourceFiles) {
+      if (jsonContent?._resourceType === 'settings' && jsonContent.uiFrameImage) {
+        staticDialogueFrames.add(imageAssetSymbol(jsonContent.uiFrameImage));
+      }
+    }
     // Source sheets are editor inputs, like tilesets. Clear legacy copied
     // sheets before rebuilding other categories that may share a basename.
     const spriteDir = path.join(sourceAssetDir, 'sprites');
@@ -126,68 +233,144 @@ export class AssetBuilder {
       if ([...staleNames].some(stem => entry.name === `bn_sprite_items_${stem}.h` || entry.name.startsWith(`${stem}_bn_gfx.`))) fs.unlinkSync(path.join(generatedDir, entry.name));
     }
 
+    const imageTreatments = new Map<string, ImagePaletteTreatment>(resourceFiles.flatMap(file => {
+      if (file.jsonContent?._resourceType !== 'image-asset') return [];
+      const asset = file.jsonContent as unknown as ImageAssetIdentity;
+      if (!asset.paletteTreatment) return [];
+      return [[`${asset.folder}/${asset.sourceFilename ?? asset.filename}`, normalizeImagePaletteTreatment(asset.paletteTreatment)] as const];
+    }));
     const walk = async (dir: string, relativeBase: string, resourceFiles: ResourceFile[]) => {
       const entries = fs.readdirSync(dir, { withFileTypes: true });
 
       for (const entry of entries) {
+        await this.cancellation?.checkpoint();
         const sourcePath = path.join(dir, entry.name);
         const relativePath = path.join(relativeBase, entry.name);
 
         if (entry.isDirectory()) {
-          // Cartridge cover images are used only by the editor/launcher. They
-          // are not game graphics and must not be converted or sent to Butano.
-          if (!relativeBase && entry.name.toLowerCase() === 'cartridge') {
+          // The launcher uses cartridge covers. The transition compiler reads
+          // only masks referenced by emitted events.
+          if (!relativeBase && ['cartridge', 'transitions'].includes(entry.name.toLowerCase())) {
             continue;
           }
           // Recursively process subdirectories
           await walk(sourcePath, relativePath, resourceFiles);
         } else if (entry.isFile()) {
-          // Sanitize filename for graphics to satisfy Butano tools (must start with lowercase and allowed chars)
+          if (entry.name.startsWith('.') && entry.name.endsWith('.music-id')) continue;
+          const assetCategory = relativeBase.toLowerCase().replace(/\\/g, '/').split('/')[0];
           const ext = path.extname(sourcePath).toLowerCase();
+          // WAV music sources belong to the XM converter, not the Maxmod sound bank.
+          if ((ext === '.wav' && assetCategory !== 'sounds') || (ext === '.mp3' && assetCategory === 'musics')) {
+            skippedCount++;
+            continue;
+          }
+
+          // Sanitize filename for graphics to satisfy Butano tools (must start with lowercase and allowed chars)
           let filename = entry.name;
           if (['.png', '.bmp', '.gif', '.jpg', '.jpeg'].includes(ext)) {
             filename = this.sanitizeFilename(entry.name);
           }
 
-          // Determine destination based on asset type
-          let trackerBuildBytes: Uint8Array | null = null;
-          if (['.mod', '.xm', '.s3m', '.it'].includes(ext)) {
-            this.validateTrackerModule(sourcePath, ext);
+          const isTrackerModule = isTrackerMusic(entry.name);
+          if (isTrackerModule || ['.wav', '.mp3', '.ogg'].includes(ext)) {
+            const symbol = musicAssetSymbol(path.parse(entry.name).name);
+            const id = audioIds.get(`assets/${relativePath.replace(/\\/g, '/')}`);
+            if (usage) {
+              const references = isTrackerModule ? usage.music : usage.sounds;
+              const names = isTrackerModule ? musicNames : soundNames;
+              if ((!isTrackerModule && ext !== '.wav') || (!references.has(id ?? '') && !names.has(symbol))) continue;
+            }
+            if (id) {
+              if (isTrackerModule) this.musicSymbols.set(id, symbol);
+              else if (ext === '.wav') this.soundSymbols.set(id, symbol);
+            }
+            const directory = preserveStructure ? path.join(audioDir, relativeBase) : audioDir;
+            const destination = path.join(directory, symbol + ext);
+            const collisionKey = path.join(directory, isTrackerModule ? 'music' : ext, symbol);
+            const firstSource = audioSources.get(collisionKey);
+            if (firstSource) {
+              throw new Error(`Audio assets "${firstSource}" and "${relativePath}" generate the same Butano name: ${symbol}`);
+            }
+            audioSources.set(collisionKey, relativePath);
+            if (isTrackerModule) this.validateTrackerModule(sourcePath, ext);
+            const sourceBytes = fs.readFileSync(sourcePath);
+            const cacheKey = path.relative(sourceAssetDir, sourcePath).replace(/\\/g, '/');
+            const fingerprint = crypto.createHash('sha256').update(sourceBytes)
+              .update(JSON.stringify(['butano-audio-v1', path.relative(this.buildDir, destination)]))
+              .digest('hex');
+            if (assetCache.restore(cacheKey, fingerprint) || (!overwrite && fs.existsSync(destination))) {
+              skippedCount++;
+              continue;
+            }
+
+            let buildBytes: Uint8Array = sourceBytes;
             if (ext === '.it') {
-              const sourceBytes = fs.readFileSync(sourcePath);
               const sourceBuffer = sourceBytes.buffer.slice(sourceBytes.byteOffset, sourceBytes.byteOffset + sourceBytes.byteLength) as ArrayBuffer;
               const compatible = flattenItInstrumentModeForBuild(sourceBuffer);
               if (!compatible) throw new Error(`IT module ${entry.name} has an instrument map that cannot be prepared for the GBA audio build.`);
-              if (compatible !== sourceBuffer) trackerBuildBytes = new Uint8Array(compatible);
+              buildBytes = new Uint8Array(compatible);
             }
+            fs.mkdirSync(directory, { recursive: true });
+            writeBuildFileIfChanged(destination, buildBytes);
+            assetCache.store(cacheKey, fingerprint, [destination], {});
+            options.onProgress?.(`Preparando asset: ${relativePath}`, 'asset', relativePath);
+            if (verbose) console.log('..: Copied:', relativePath);
+            copiedCount++;
+            continue;
           }
-          const assetCategory = relativeBase.toLowerCase().replace(/\\/g, '/').split('/')[0];
-          const isImage = ['.png', '.bmp', '.gif', '.jpg', '.jpeg'].includes(ext);
+          const treatment = imageTreatments.get(`${assetCategory}/${entry.name}`);
+          const treat = (treatment?.equalize || treatment?.limit) && IMAGE_PALETTE_FOLDERS.some(folder => folder === assetCategory);
+          const isImage = ['.png', '.bmp', '.gif', '.jpg', '.jpeg'].includes(ext) || (Boolean(treat) && ext === '.webp');
+          if (isImage && (assetCategory === 'emotes' || assetCategory === 'avatars' || assetCategory === 'ui')) {
+            spriteSources.push({ folder: assetCategory, filename: entry.name, path: sourcePath });
+            const symbol = imageAssetSymbol(entry.name);
+            if (animatedImages.has(`${assetCategory}/${symbol}`)
+                && (assetCategory !== 'ui'
+                    || usage?.menuCursors.has(symbol) && !staticDialogueFrames.has(symbol)
+                    || usage?.dialoguePauseOnly && imageAssetSymbol(usage.dialoguePauseImage ?? '') === symbol)) continue;
+          }
+          if (usage && (!isImage || !['sprites', 'tilesets', 'auto-tiles'].includes(assetCategory)
+            && !usage.images.get(assetCategory)?.has(imageAssetSymbol(entry.name)))) continue;
+          let preparedSource = sourcePath;
+          if (isImage && treat && treatment) {
+            const key = crypto.createHash('sha256').update(relativePath).digest('hex').slice(0, 24);
+            preparedSource = path.join(this.buildDir, '.treated-images', `${key}.bmp`);
+            fs.mkdirSync(path.dirname(preparedSource), { recursive: true });
+            writeBuildFileIfChanged(preparedSource, await prepareTreatedImage(sourcePath, this.getMagickPath(), treatment, this.cancellation));
+          }
           if (isImage && assetCategory === 'avatars') await this.validateAvatarDimensions(sourcePath);
+          if (isImage && assetCategory === 'ui' && usage?.paginateDialogue && usage.dialoguePauseImage
+              && imageAssetSymbol(usage.dialoguePauseImage) === imageAssetSymbol(entry.name)
+              && !animatedImages.has(`ui/${imageAssetSymbol(entry.name)}`)) {
+            const { stdout } = await this.execFileAsync(this.getMagickPath(), [sourcePath + '[0]', '-format', '%w %h', 'info:']);
+            if (stdout.trim() !== '16 16') throw new Error(`Dialogue pause indicator "${entry.name}" must be 16×16 pixels.`);
+          }
           if (isImage && assetCategory === 'sprites') {
-            spriteSources.push({ filename: path.relative(spriteDir, sourcePath).replace(/\\/g, '/'), path: sourcePath });
+            spriteSources.push({ folder: assetCategory, filename: path.relative(spriteDir, sourcePath).replace(/\\/g, '/'), path: sourcePath });
             continue;
           }
           if (isImage && (assetCategory === 'tilesets' || assetCategory === 'auto-tiles')) {
             const tilesetKey = this.sanitizeFilename(filename).replace(/\.[^/.]+$/, '');
-            this.tilesetSourcePaths.set(assetCategory === 'auto-tiles' ? `auto-tile:${tilesetKey}` : tilesetKey, sourcePath);
+            this.tilesetSourcePaths.set(assetCategory === 'auto-tiles' ? `auto-tile:${tilesetKey}` : tilesetKey, preparedSource);
             continue;
           }
           // Palette graphics are editor sources. Build-time palette remapping
           // uses the colors stored in palette resources and generated swatches.
           if (isImage && assetCategory === 'palettes') continue;
+          const outputFilename = preparedSource !== sourcePath ? this.sanitizeFilename(path.parse(filename).name + '.bmp') : filename;
           const relForDest = assetCategory === 'avatars'
-            ? `avatar_${filename}`
-            : preserveStructure ? path.join(path.dirname(relativePath), filename) : filename;
-          const destPath = this.getAssetDestination(sourcePath, relForDest, relativeBase);
+            ? `avatar_${outputFilename}`
+            : preserveStructure ? path.join(path.dirname(relativePath), outputFilename) : outputFilename;
+          const destPath = this.getAssetDestination(preparedSource, relForDest, relativeBase);
 
           if (!fs.existsSync(path.dirname(destPath))) {
             fs.mkdirSync(path.dirname(destPath), { recursive: true });
           }
 
-          const resourceFile = resourceFiles.find(r => r.jsonContent?._resourceType !== 'sprite' && (r.jsonContent?._resourceType !== 'background' || Boolean((r.jsonContent as any).hd) === (assetCategory === 'backgrounds-hd')) && r.jsonContent?.filename && this.sanitizeFilename(r.jsonContent.filename) === filename);
+          const matchingResources = resourceFiles.filter(r => r.jsonContent?._resourceType !== 'sprite' && (r.jsonContent?._resourceType !== 'image-asset' || (r.jsonContent as any).folder === assetCategory) && (r.jsonContent?._resourceType !== 'background' || Boolean((r.jsonContent as any).hd) === (assetCategory === 'backgrounds-hd')) && r.jsonContent?.filename && this.sanitizeFilename(r.jsonContent.filename) === filename);
+          const resourceFile = matchingResources.find(r => r.jsonContent?._resourceType === 'background') ?? matchingResources[0];
           if (resourceFile?.jsonContent?._resourceType === 'background' && resourceFile.jsonContent.id) {
-            this.backgroundSourcePaths.set(resourceFile.jsonContent.id, sourcePath);
+            this.backgroundSourcePaths.set(resourceFile.jsonContent.id, preparedSource);
           }
           if ((resourceFile?.jsonContent as any)?.__backgroundAnimationSheetOnly) {
             const stem = path.parse(destPath).name;
@@ -200,36 +383,40 @@ export class AssetBuilder {
             skippedCount++;
             continue;
           }
-          const cacheKey = path.relative(this.buildDir, destPath).replace(/\\/g, '/');
-          const resourceFingerprint = resourceFile?.jsonContent ? { ...resourceFile.jsonContent } : null;
-          // Background dimensions are populated from the converted graphic by
-          // processAssets; they are output metadata, not an input to conversion.
-          if (resourceFingerprint?._resourceType === 'background') {
-            delete resourceFingerprint.imageWidth;
-            delete resourceFingerprint.imageHeight;
-          }
+          const cacheKey = path.relative(sourceAssetDir, sourcePath).replace(/\\/g, '/');
+          const resource: any = resourceFile?.jsonContent;
+          const resourceFingerprint = { playerFrameHeight: resource?.playerFrameHeight, autoColor: resource?.autoColor, tileColors: resource?.tileColors };
           const fingerprint = crypto.createHash('sha256')
             .update(fs.readFileSync(sourcePath))
-            .update(ext === '.it' ? 'it-build-compat-v1' : '')
+            .update(assetCategory === 'backgrounds' ? 'background-indexed-conversion-v2' : '')
+            .update(assetCategory === 'emotes' ? 'emote-square-sprite-v1' : '')
+            .update(treat ? JSON.stringify(treatment) + ':image-palette-v1' : '')
             .update(JSON.stringify(resourceFingerprint))
             .update(relativeBase)
             .digest('hex');
-          const descriptorPath = path.join(path.dirname(destPath), `${path.parse(destPath).name}.json`);
-          if (fs.existsSync(destPath) && fs.existsSync(descriptorPath) && assetCache[cacheKey] === fingerprint) {
-            // Cached files are valid outputs for this run too. This set gates
-            // resource emission later in transcodeProject, so cache hits must
-            // register the prepared graphic just like a fresh conversion.
-            this.preparedGraphics.add(path.parse(destPath).name);
+          const metadata = assetCache.restore(cacheKey, fingerprint, result => typeof result.graphicsName === 'string'
+            && (!isImage || (Number.isSafeInteger(result.imageWidth) && result.imageWidth > 0 && Number.isSafeInteger(result.imageHeight) && result.imageHeight > 0)));
+          if (metadata) {
+            if (resourceFile?.jsonContent?._resourceType === 'background') {
+              resourceFile.jsonContent.imageWidth = metadata.imageWidth;
+              resourceFile.jsonContent.imageHeight = metadata.imageHeight;
+            }
+            this.preparedGraphics.add(metadata.graphicsName);
             skippedCount++;
             continue;
           }
-          if (!fs.existsSync(destPath) || overwrite) {
-            if (trackerBuildBytes) fs.writeFileSync(destPath, trackerBuildBytes);
-            else fs.copyFileSync(sourcePath, destPath);
+          if (!fs.existsSync(destPath) || overwrite || isImage) {
+            fs.copyFileSync(preparedSource, destPath);
 
             options.onProgress?.(`Preparando asset: ${relativePath}`, 'asset', relativePath);
-            await this.processAssets(sourcePath, destPath, relativeBase, resourceFile);
-            assetCache[cacheKey] = fingerprint;
+            const prepared = await this.processAssets(sourcePath, destPath, relativeBase, resourceFile);
+            const descriptor = path.join(path.dirname(prepared), path.parse(prepared).name + '.json');
+            const bytes = isImage ? fs.readFileSync(prepared) : null;
+            assetCache.store(cacheKey, fingerprint, [prepared, descriptor], {
+              graphicsName: path.parse(prepared).name,
+              ...(bytes && bytes.length >= 26 && bytes.toString('ascii', 0, 2) === 'BM'
+                ? { imageWidth: bytes.readInt32LE(18), imageHeight: Math.abs(bytes.readInt32LE(22)) } : {}),
+            });
             
             if (verbose) {
               console.log('..: Copied asset:', relativePath);
@@ -245,26 +432,58 @@ export class AssetBuilder {
       }
     };
 
-    await walk(sourceAssetDir, '', resourceFiles);
+    if (hasSourceAssets) await walk(sourceAssetDir, '', resourceFiles);
     const activeSpriteGraphics = new Set<string>();
+    const paletteDefinitions = new Map<string, string[]>(DEFAULT_PALETTES.map(palette => [palette.id, palette.colors]));
+    for (const { jsonContent } of resourceFiles) {
+      if (jsonContent?._resourceType === 'palette' && !jsonContent._deleted && Array.isArray(jsonContent.colors)) {
+        paletteDefinitions.set(String(jsonContent.id), jsonContent.colors);
+      }
+    }
+    const spritePaletteIds = resourceFiles.find(file => file.jsonContent?._resourceType === 'settings')?.jsonContent?.colorPaletteIds ?? [];
+    const spritePaletteSlots = Array.from({ length: 16 }, (_, slot) => paletteDefinitions.get(spritePaletteIds[slot] ?? ''));
     for (const file of resourceFiles) {
       const resource = file.jsonContent;
       if (resource?._resourceType !== 'sprite' || resource._deleted) continue;
       const filename = String(resource.filename ?? '').replace(/\\/g, '/');
       const normalizeSpriteFilename = (value: string) => value.replace(/\\/g, '/').toLowerCase().replace(/ /g, '_').replace(/-/g, '_');
       const normalizedFilename = normalizeSpriteFilename(filename);
-      const exactCandidates = spriteSources.filter(source => normalizeSpriteFilename(source.filename) === normalizedFilename);
+      const folderSources = spriteSources.filter(source => source.folder === (resource.sourceFolder ?? 'sprites'));
+      const exactCandidates = folderSources.filter(source => normalizeSpriteFilename(source.filename) === normalizedFilename);
       const candidates = exactCandidates.length > 0
         ? exactCandidates
-        : spriteSources.filter(source => path.posix.basename(normalizeSpriteFilename(source.filename)) === path.posix.basename(normalizedFilename));
+        : folderSources.filter(source => path.posix.basename(normalizeSpriteFilename(source.filename)) === path.posix.basename(normalizedFilename));
       if (candidates.length !== 1) throw new Error(`Sprite ${resource.name ?? resource.id}: source image not found or ambiguous (${filename})`);
-      options.onProgress?.(`Gerando imagem do sprite: ${resource.name ?? filename}`, 'sprite', String(resource.name ?? filename));
+      const usedPaletteSlots = new Set<number>();
+      for (const state of resource.playerAnimationStates ?? []) {
+        for (const animation of state.animations ?? []) {
+          for (const frame of animation.canvasFrames ?? []) {
+            for (const piece of frame.pieces ?? []) {
+              if (piece.paletteSlot !== undefined) usedPaletteSlots.add(piece.paletteSlot);
+            }
+          }
+        }
+      }
       const spriteFingerprint = crypto.createHash('sha256')
         .update(fs.readFileSync(candidates[0].path))
-        .update(JSON.stringify({ ...resource, __spriteCanvas: undefined }))
+        .update(JSON.stringify({ id: resource.id, sourceFolder: resource.sourceFolder, playerAnimations: resource.playerAnimations, playerAnimationStates: resource.playerAnimationStates,
+          playerAnimationStripOrientation: resource.playerAnimationStripOrientation, playerFrameHeight: resource.playerFrameHeight,
+          playerFrameWidth: resource.playerFrameWidth, playerIdleFrame: resource.playerIdleFrame }))
+        .update(JSON.stringify([...usedPaletteSlots].map(slot => [slot, spritePaletteSlots[slot]])))
         .digest('hex');
-      await materializeSpriteCanvas(resource, candidates[0].path, graphicsDir, this.getMagickPath(), spriteFingerprint);
+      const converted = await materializeSpriteCanvas(resource, candidates[0].path, graphicsDir, this.getMagickPath(), spriteFingerprint, spriteCache, this.cancellation, spritePaletteSlots);
+      if (converted) options.onProgress?.(`Gerando imagem do sprite: ${resource.name ?? filename}`, 'sprite', String(resource.name ?? filename));
       if (resource.__spriteCanvas) {
+        const prepared = resource.__spriteCanvas;
+        if (resource.sourceFolder === 'ui' && usage?.paginateDialogue && usage.dialoguePauseImage
+            && imageAssetSymbol(usage.dialoguePauseImage) === imageAssetSymbol(filename)
+            && (prepared.canvasWidth !== 16 || prepared.canvasHeight !== 16 || prepared.partsColumns !== 1 || prepared.partsRows !== 1)) {
+          throw new Error(`Dialogue pause indicator "${filename}" needs a 16×16 canvas.`);
+        }
+        if (resource.sourceFolder === 'ui' && usage?.menuCursors.has(imageAssetSymbol(filename))
+            && (prepared.partsColumns !== 1 || prepared.partsRows !== 1)) {
+          throw new Error(`Animated menu cursor "${filename}" needs a canvas that fits one GBA sprite.`);
+        }
         this.preparedGraphics.add(resource.__spriteCanvas.graphicsName);
         activeSpriteGraphics.add(resource.__spriteCanvas.graphicsName);
       }
@@ -283,13 +502,14 @@ export class AssetBuilder {
       const graphicsName = spriteHeader ?? generatedSprite;
       if (graphicsName && !activeSpriteGraphics.has(graphicsName)) fs.rmSync(path.join(generatedDir, entry.name), { force: true });
     }
-    fs.writeFileSync(assetCachePath, JSON.stringify(assetCache, null, 2));
+    assetCache.finish();
+    spriteCache.finish();
     return { copiedCount, skippedCount };
   }
 
-  /** Materialize each saved .gbatracker target as a Butano audio module. */
-  public materializeTrackerProjects(projectMusicDir: string): number {
-    if (!fs.existsSync(projectMusicDir)) return 0;
+  /** Materialize referenced .gbatracker targets as Butano audio modules. */
+  public materializeTrackerProjects(projectMusicDir: string, musicIds?: ReadonlySet<string>): number {
+    if (musicIds?.size === 0 || !fs.existsSync(projectMusicDir)) return 0;
     const files: string[] = [];
     const visit = (directory: string) => {
       for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -308,8 +528,16 @@ export class AssetBuilder {
       }
     }
     const seen = new Set<string>();
+    const musicNames = new Set([...musicIds ?? []].map(musicAssetSymbol));
     for (const source of files.sort()) {
-      const project = readTrackerProjectForBuild(fs.readFileSync(source), path.relative(projectMusicDir, source));
+      const filename = path.relative(projectMusicDir, source);
+      const bytes = fs.readFileSync(source);
+      if (musicIds) {
+        let descriptor;
+        try { descriptor = readTrackerProjectDescriptor(bytes, filename); } catch { continue; }
+        if (!musicIds.has(descriptor.id) && !musicNames.has(musicAssetSymbol(descriptor.id))) continue;
+      }
+      const project = readTrackerProjectForBuild(bytes, filename);
       const composition = project.composition;
       if (!isMusicCompositionDocument(composition)) {
         throw new Error(`GBA Tracker project ${path.basename(source)} contains an invalid canonical composition.`);
@@ -332,11 +560,34 @@ export class AssetBuilder {
       }
       const destination = path.join(this.getAudioDir(), `${musicAssetSymbol(project.id)}.${extension}`);
       fs.mkdirSync(path.dirname(destination), { recursive: true });
-      fs.writeFileSync(destination, moduleBytes);
+      writeBuildFileIfChanged(destination, moduleBytes);
       try { this.validateTrackerModule(destination, `.${extension}`); }
       catch (error) { fs.rmSync(destination, { force: true }); throw error; }
     }
-    return files.length;
+    return seen.size;
+  }
+
+  public retireUnusedRomAudio(usage: RomAssetUsage): void {
+    const directory = this.getAudioDir();
+    if (!fs.existsSync(directory)) return;
+    const music = new Set([...usage.music].map(id => this.musicSymbols.get(id) ?? musicAssetSymbol(id)));
+    const sounds = new Set([...usage.sounds].map(id => this.soundSymbols.get(id) ?? musicAssetSymbol(id)));
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const { name, ext } = path.parse(entry.name);
+      if (name === 'gba_startup' || /^gba_(?:event_sfx|sfx)_[a-f0-9]{16}$/.test(name)) continue;
+      const retained = isTrackerMusic(entry.name) ? music.has(name) : ext === '.wav' && sounds.has(name);
+      if (!retained) fs.rmSync(path.join(directory, entry.name), { force: true });
+    }
+  }
+
+  public retireUnusedDialogueFrames(prefixes: ReadonlySet<string>): void {
+    for (const file of fs.readdirSync(this.getGraphicsDir())) {
+      const match = /^(dialogue_frame_[0-9a-f]{8})(?:_side_[12])?_sprite\.(bmp|json)$/.exec(file);
+      if (!match || prefixes.has(match[1])) continue;
+      fs.rmSync(path.join(this.getGraphicsDir(), file), { force: true });
+      retireBuildGraphic(this.buildDir, path.parse(file).name);
+    }
   }
 
   /**
@@ -346,24 +597,25 @@ export class AssetBuilder {
    */
   public async applyFontOverrides(projectAssetsDir: string, settings: any): Promise<void> {
     const overrides = [
-      ['font8x8Image', 'common_fixed_8x8_font.bmp', 8],
-      ['font8x16Image', 'common_fixed_8x16_font.bmp', 16],
-      ['font8x8VariablesImage', 'common_variable_8x8_font.bmp', 8],
-      ['font8x16VariablesImage', 'common_variable_8x16_font.bmp', 16],
-      ['font16x16VariablesImage', 'common_variable_16x16_font.bmp', 16],
+      ['font8x8Image', 'common_fixed_8x8_font.bmp', 8, 8],
+      ['font8x16Image', 'common_fixed_8x16_font.bmp', 8, 16],
+      ['font8x8VariablesImage', 'common_variable_8x8_font.bmp', 8, 8],
+      ['font8x16VariablesImage', 'common_variable_8x16_font.bmp', 8, 16],
+      ['font16x16VariablesImage', 'common_variable_16x16_font.bmp', 16, 16],
     ] as const;
     const fontsDir = path.join(projectAssetsDir, 'fonts');
     const commonGraphicsDir = path.join(this.buildDir, 'common', 'graphics');
     if (!fs.existsSync(fontsDir)) return;
     fs.mkdirSync(commonGraphicsDir, { recursive: true });
 
-    for (const [settingKey, targetFilename, height] of overrides) {
+    for (const [settingKey, targetFilename, width, height] of overrides) {
       const selected = typeof settings?.[settingKey] === 'string' ? settings[settingKey] : '';
-      if (!selected || path.basename(selected) !== selected) continue;
+      if (!selected || path.basename(selected) !== selected || !/\.(png|bmp|gif|jpe?g|webp)$/i.test(selected)) continue;
       const sourcePath = path.join(fontsDir, selected);
       if (!fs.existsSync(sourcePath) || !fs.statSync(sourcePath).isFile()) continue;
       const targetPath = path.join(commonGraphicsDir, targetFilename);
       await this.convertFontWithMagick(sourcePath, targetPath);
+      this.expandMappedFont(targetPath, sourcePath, width, height);
       // Butano discovers graphics through the descriptor beside the bitmap.
       // Keep the same metadata used by the bundled common fonts, regardless
       // of whether the selected source was PNG, BMP, or another supported image.
@@ -374,11 +626,40 @@ export class AssetBuilder {
     }
   }
 
+  private expandMappedFont(filename: string, source: string, glyphWidth: number, glyphHeight: number): void {
+    const bitmap = fs.readFileSync(filename);
+    const width = bitmap.readInt32LE(18);
+    const signedHeight = bitmap.readInt32LE(22);
+    const glyphCount = Math.abs(signedHeight) / glyphHeight;
+    const fallbackRows = mappedFontFallbackRows(glyphCount);
+    if (width !== glyphWidth || !Number.isInteger(glyphCount) ||
+        (!fallbackRows.length && glyphCount < EXTENDED_FONT_GLYPH_COUNT)) {
+      throw new Error(`Invalid mapped font ${source}: expected a ${glyphWidth}-pixel-wide strip of ${glyphHeight}-pixel glyphs with ${LEGACY_FONT_GLYPH_COUNT}, ${PORTUGUESE_FONT_GLYPH_COUNT}, or at least ${EXTENDED_FONT_GLYPH_COUNT} glyphs`);
+    }
+    if (!fallbackRows.length) return;
+
+    // Copy complete indexed BMP rows so both the palette and transparency survive.
+    const offset = bitmap.readUInt32LE(10);
+    const rowBytes = Math.ceil(width * bitmap.readUInt16LE(28) / 32) * 4;
+    const glyphBytes = rowBytes * glyphHeight;
+    const pixels = bitmap.subarray(offset, offset + glyphCount * glyphBytes);
+    const topDown = signedHeight < 0;
+    const extraGlyphs = (topDown ? fallbackRows : [...fallbackRows].reverse()).map(index => {
+      const start = (topDown ? index : glyphCount - 1 - index) * glyphBytes;
+      return pixels.subarray(start, start + glyphBytes);
+    });
+    const expanded = Buffer.concat([bitmap.subarray(0, offset), ...(topDown ? [pixels, ...extraGlyphs] : [...extraGlyphs, pixels])]);
+    expanded.writeUInt32LE(expanded.length, 2);
+    expanded.writeInt32LE(EXTENDED_FONT_GLYPH_COUNT * glyphHeight * (topDown ? -1 : 1), 22);
+    expanded.writeUInt32LE(expanded.length - offset, 34);
+    fs.writeFileSync(filename, expanded);
+  }
+
   private async convertFontWithMagick(sourcePath: string, destinationPath: string): Promise<void> {
     const indexedTransparency = path.extname(sourcePath).toLowerCase() === '.bmp'
       ? this.readIndexedBmpTransparentPixels(sourcePath)
       : null;
-    await execFileAsync(this.getMagickPath(), [
+    await this.execFileAsync(this.getMagickPath(), [
       sourcePath,
       '-background', 'none',
       '-alpha', 'on',
@@ -522,17 +803,130 @@ export class AssetBuilder {
    * as a new in-memory resource by the caller.
    */
   public async materializeTileLayerEdits(resourceFiles: ResourceFile[], parallel = 1): Promise<JsonResourceDefault[]> {
-    const graphicsDir = this.getGraphicsDir();
-    if (fs.existsSync(graphicsDir)) {
-      // Older failed transcodes could leave transparent source BMPs behind.
-      // They are temporary composition inputs, not Butano graphics, and can
-      // otherwise make a later run request a nonexistent `_base.json`.
-      for (const entry of fs.readdirSync(graphicsDir, { withFileTypes: true })) {
-        if (entry.isFile() && /^derived_[a-z0-9_]+_layer_[a-z0-9_]+_base\.(?:bmp|json)$/i.test(entry.name)) {
-          fs.rmSync(path.join(graphicsDir, entry.name), { force: true });
-        }
+    const graphics = this.getGraphicsDir();
+    const cache = new DiskAssetCache(this.buildDir, '.tile-layer-cache.json', path.resolve(this.buildDir),
+      assetConverterSignature('tile-layer-indexed-palettes-v3', this.getMagickPath()));
+    const resources: JsonResourceDefault[] = [];
+    const plans: TileAnimationAssetPlan[] = [];
+    const nonScenes = resourceFiles.filter(file => file.jsonContent?._resourceType !== 'scene');
+    const backgrounds = nonScenes.map(file => file.jsonContent).filter(value => value?._resourceType === 'background');
+    const settings = nonScenes.find(file => file.jsonContent?._resourceType === 'settings')?.jsonContent as any;
+    const palettes = [
+      ...DEFAULT_PALETTES,
+      ...nonScenes.filter(file => file.jsonContent?._resourceType === 'palette').map(file => file.jsonContent),
+      ...((nonScenes.find(file => file.jsonContent?._resourceType === 'palettes')?.jsonContent as any)?.palettes ?? []),
+    ];
+    this.tileAnimationPlans = [];
+    const jobs: Array<() => Promise<{ scene: any; layer: any; key: string; fingerprint: string;
+      metadata: { resources: JsonResourceDefault[]; plans: TileAnimationAssetPlan[]; layer: any; animations: any[] }; miss: boolean }>> = [];
+    // Retire legacy temporary bases once, before any worker creates its inputs.
+    if (fs.existsSync(graphics)) for (const entry of fs.readdirSync(graphics, { withFileTypes: true })) {
+      if (entry.isFile() && /^derived_[a-z0-9_]+_layer_[a-z0-9_]+_base\.(?:bmp|json)$/i.test(entry.name)) {
+        fs.rmSync(path.join(graphics, entry.name), { force: true });
       }
     }
+    for (const sceneFile of resourceFiles.filter(file => file.jsonContent?._resourceType === 'scene')) {
+      await this.cancellation?.checkpoint();
+      const scene = sceneFile.jsonContent as any;
+      for (const layer of scene.backgrounds ?? []) {
+        const animations = (scene.tileAnimations ?? []).filter((animation: any) => Number(animation.layerId) === Number(layer.layerId));
+        const ids = new Set<string>();
+        if (layer.backgroundId) ids.add(layer.backgroundId);
+        for (const [y, row] of (layer.tileMap ?? []).entries()) for (const [x, tile] of row.entries()) {
+          if (Number(tile) >= 0) ids.add(layer.tileMapTilesetIds?.[y]?.[x] ?? layer.selectedTilesetId);
+        }
+        for (const animation of animations) {
+          const target = animation.targetTilesetId || layer.selectedTilesetId || layer.backgroundId || scene.selectedTilesetId;
+          ids.add(target);
+          for (const [index] of animation.frameTileIndices.entries()) ids.add(animation.frameTilesetIds?.[index] || target);
+        }
+        const hash = crypto.createHash('sha256');
+        const slots = Array.from({ length: 16 }, (_, index) => settings?.colorPaletteIds?.[index] ?? null);
+        const paletteIds = new Set<string>(slots.filter((id): id is string => typeof id === 'string'));
+        for (const row of layer.tilePaletteIds ?? []) for (const id of row ?? []) {
+          if (typeof id === 'string' && id !== '__original__') paletteIds.add(id);
+        }
+        hash.update(JSON.stringify({ width: scene.width, height: scene.height, grid: scene.gridSize,
+          selectedTilesetId: scene.selectedTilesetId,
+          layer: { layerId: layer.layerId, backgroundId: layer.backgroundId, selectedTilesetId: layer.selectedTilesetId,
+            tileMap: layer.tileMap, tileMapTilesetIds: layer.tileMapTilesetIds, tilePaletteIds: layer.tilePaletteIds,
+            tileMapCellOverrides: layer.tileMapCellOverrides }, animations, slots,
+          palettes: palettes.filter((palette: any) => paletteIds.has(palette.id)) }));
+        for (const id of [...ids].sort()) {
+          const key = typeof id === 'string' ? (id.startsWith('auto-tile:')
+            ? `auto-tile:${this.sanitizeFilename(id.slice(10)).replace(/\.[^/.]+$/, '')}`
+            : this.sanitizeFilename(id).replace(/\.[^/.]+$/, '')) : '';
+          const background = backgrounds.find(value => value?.id === id);
+          hash.update(JSON.stringify([id, background]));
+          // Include both the original dynamic animation input and the converted
+          // composition input. A path alone never proves source equivalence.
+          const filenames = new Set([
+            this.backgroundSourcePaths.get(id), this.tilesetSourcePaths.get(key),
+            background?.filename ? path.join(graphics, this.toBmpFilename(background.filename)) : undefined,
+          ]);
+          for (const filename of filenames) {
+            if (filename) { hash.update(filename.startsWith(this.buildDir + path.sep) ? 'build:/' + path.relative(this.buildDir, filename).replace(/\\/g, '/') : this.sourceAssetDir && filename.startsWith(this.sourceAssetDir + path.sep) ? 'assets:/' + path.relative(this.sourceAssetDir, filename).replace(/\\/g, '/') : filename); hash.update(fs.existsSync(filename) ? fs.readFileSync(filename) : '<missing>'); }
+          }
+        }
+        const fingerprint = hash.digest('hex');
+        const key = `${scene.id}:${layer.layerId}`;
+        const cached = cache.restore(key, fingerprint, metadata => Array.isArray(metadata.resources)
+          && metadata.resources.length > 0 && metadata.resources.every((resource: any) => resource?._resourceType === 'background'
+            && typeof resource.id === 'string' && resource.filename === `${resource.id}.bmp`
+            && Number(resource.imageWidth) > 0 && Number(resource.imageHeight) > 0)
+          && Array.isArray(metadata.plans) && metadata.plans.every((plan: any) => plan?.sceneId === scene.id
+            && plan.layerId === Number(layer.layerId) && Array.isArray(plan.entries))
+          && metadata.layer && typeof metadata.layer.backgroundId === 'string' && Array.isArray(metadata.animations));
+        if (cached) {
+          jobs.push(async () => ({ scene, layer, key, fingerprint, metadata: structuredClone(cached) as any, miss: false }));
+          continue;
+        }
+        jobs.push(async () => {
+          // Each worker owns its mutable plan state, layer recipe and palette
+          // scratch directory. Source maps are read-only copies of preparation.
+          const worker = new AssetBuilder(this.__dirname, this.buildDir, this.magickPath, this.cancellation);
+          worker.sourceAssetDir = this.sourceAssetDir;
+          for (const [id, filename] of this.tilesetSourcePaths) worker.tilesetSourcePaths.set(id, filename);
+          for (const [id, filename] of this.backgroundSourcePaths) worker.backgroundSourcePaths.set(id, filename);
+          const isolatedLayer = structuredClone(layer);
+          const isolatedScene = { ...scene, backgrounds: [isolatedLayer], tileAnimations: structuredClone(animations) };
+          const scratchKey = crypto.createHash('sha256').update(key).digest('hex');
+          const generated = await worker.materializeTileLayerEditsUncached([
+            ...nonScenes, { ...sceneFile, jsonContent: isolatedScene },
+          ], 1, scratchKey);
+          return { scene, layer, key, fingerprint, miss: true, metadata: {
+            resources: generated, plans: worker.tileAnimationPlans,
+            layer: { ...(isolatedLayer.backgroundId !== undefined ? { backgroundId: isolatedLayer.backgroundId } : {}),
+              ...(isolatedLayer.tileMapCellOverrides !== undefined ? { tileMapCellOverrides: isolatedLayer.tileMapCellOverrides } : {}) },
+            animations: isolatedScene.tileAnimations,
+          } };
+        });
+      }
+    }
+    // runBuildJobs retains recipe order even when workers complete out of order.
+    // Only the parent merges plans, layer mutations and final manifest ownership.
+    for (const { scene, layer, key, fingerprint, metadata, miss } of await runBuildJobs(jobs, parallel, this.cancellation)) {
+      Object.assign(layer, metadata.layer);
+      resources.push(...metadata.resources);
+      plans.push(...metadata.plans);
+      if (Array.isArray(scene.tileAnimations) && !metadata.animations.length) scene.tileAnimations = scene.tileAnimations.filter((animation: any) =>
+        Number(animation.layerId) !== Number(layer.layerId));
+      for (const resource of metadata.resources) this.preparedGraphics.add(path.parse(String(resource.filename)).name);
+      if (miss && metadata.resources.length) cache.store(key, fingerprint, metadata.resources.flatMap(resource => [
+        path.join(graphics, String(resource.filename)),
+        path.join(graphics, `${path.parse(String(resource.filename)).name}.json`),
+      ]), metadata);
+    }
+    this.tileAnimationPlans = plans;
+    cache.finish();
+    for (const name of this.preparedGraphics) {
+      if (/^(derived|animated)_/.test(name) && !fs.existsSync(path.join(graphics, `${name}.bmp`))) this.preparedGraphics.delete(name);
+    }
+    return resources;
+  }
+
+  private async materializeTileLayerEditsUncached(resourceFiles: ResourceFile[], parallel = 1, scratchKey = 'single'): Promise<JsonResourceDefault[]> {
+    const graphicsDir = this.getGraphicsDir();
     const jobs: Array<() => Promise<JsonResourceDefault | undefined>> = [];
     const scenes = resourceFiles.filter(file => file.jsonContent?._resourceType === 'scene');
     this.tileAnimationPlans = [];
@@ -544,11 +938,8 @@ export class AssetBuilder {
     const paletteResources = resourceFiles.filter(file => file.jsonContent?._resourceType === 'palette');
     const paletteSettings = resourceFiles.find(file => file.jsonContent?._resourceType === 'palettes')?.jsonContent as any;
     const settings = resourceFiles.find(file => file.jsonContent?._resourceType === 'settings')?.jsonContent as any;
-    const paletteDirectory = path.join(this.buildDir, '.tile-palettes');
+    const paletteDirectory = path.join(this.buildDir, `.tile-palettes-${scratchKey}`);
     const palettePaths = new Map<string, string>();
-    const tileCachePath = path.join(this.buildDir, '.tile-layer-cache.json');
-    let tileCache: Record<string, string> = {};
-    try { tileCache = JSON.parse(fs.readFileSync(tileCachePath, 'utf8')); } catch { /* no generated layer cache yet */ }
     if (fs.existsSync(paletteDirectory)) fs.rmSync(paletteDirectory, { recursive: true, force: true });
     const defaultSlots: Array<string | null> = Array.from({ length: 16 }, (_, index) => settings?.colorPaletteIds?.[index] ?? null);
     const paletteDefinitions = [
@@ -589,6 +980,13 @@ export class AssetBuilder {
 
       for (const layer of scene.backgrounds) {
         jobs.push(async () => {
+        if (Array.isArray(layer.tileMap)) {
+          const columns = Math.ceil((Number(scene.width) || 240) / (Number(scene.gridSize) === 16 ? 16 : 8));
+          // The editor ignores empty cells. Old erase operations could leave
+          // flip metadata there; never reinterpret it as a runtime map edit.
+          layer.tileMapCellOverrides = (layer.tileMapCellOverrides ?? []).filter((cell: any) =>
+            Number(layer.tileMap[Math.floor(cell.index / columns)]?.[cell.index % columns] ?? -1) >= 0);
+        }
         const hasTileMap = Array.isArray(layer.tileMap) && layer.tileMap.some((row: unknown) => Array.isArray(row) && row.some(tile => Number(tile) >= 0));
         const hasColorize = Array.isArray(layer.tilePaletteIds) && layer.tilePaletteIds.some((row: unknown) => Array.isArray(row) && row.some(paletteId => typeof paletteId === 'string' && paletteId !== '__original__'));
         if (!hasTileMap && !hasColorize) return;
@@ -631,7 +1029,7 @@ export class AssetBuilder {
         if (!source) {
           const width = logicalWidth;
           const height = logicalHeight;
-          await execFileAsync(this.getMagickPath(), ['-size', `${width}x${height}`, 'xc:none', '-compress', 'None', '-type', 'Palette', `BMP3:${sourceBmp}`]);
+          await this.execFileAsync(this.getMagickPath(), ['-size', `${width}x${height}`, 'xc:none', '-compress', 'None', '-type', 'Palette', `BMP3:${sourceBmp}`]);
         }
         const availableTilesetBmps = new Map<string, string>();
         if (hasTileMap) {
@@ -656,40 +1054,24 @@ export class AssetBuilder {
         }
 
         const grid = Number(scene.gridSize) === 16 ? 16 : 8;
-        const fingerprintHash = crypto.createHash('sha256');
-        fingerprintHash.update(JSON.stringify({ sceneId: scene.id, layerId: layer.layerId, logicalWidth, logicalHeight, grid, tileMap: layer.tileMap, tileMapTilesetIds: layer.tileMapTilesetIds, tilesetId, tilePaletteIds: layer.tilePaletteIds, paletteApplication: 2, paletteColors: paletteDefinitions.filter((palette: any) => referencedPaletteIds.has(palette.id)).map((palette: any) => [palette.id, palette.colors]) }));
-        fingerprintHash.update(fs.readFileSync(sourceBmp));
-        for (const [id, filename] of [...availableTilesetBmps].sort(([left], [right]) => left.localeCompare(right))) {
-          fingerprintHash.update(id);
-          fingerprintHash.update(fs.readFileSync(filename));
-        }
-        const fingerprint = fingerprintHash.digest('hex');
-        const cachedDescriptor = path.join(graphicsDir, `${derivedId}.json`);
-        if (!defaultSlots.some(Boolean) && tileCache[derivedId] === fingerprint && fs.existsSync(destination) && fs.existsSync(cachedDescriptor)) {
-          const padded = fitRegularBgBmp(fs.readFileSync(destination), logicalWidth, logicalHeight);
-          // Empty edited layers need a temporary transparent source for a
-          // cache fingerprint. It is only needed when composing a cache miss.
-          if (!source && fs.existsSync(sourceBmp)) fs.rmSync(sourceBmp, { force: true });
-          this.preparedGraphics.add(derivedId);
-          layer.backgroundId = derivedId;
-          return {
-            ...(source ?? { _resourceType: 'background', autoColor: true, tileColors: '', imageWidth: Number(scene.width) || 240, imageHeight: Number(scene.height) || 160 }),
-            imageWidth: padded.width,
-            imageHeight: padded.height,
-            id: derivedId,
-            name: derivedId,
-            filename: derivedFilename,
-          };
-        }
+        const mapColumns = Math.ceil(logicalWidth / grid);
+        const paintedOverrides = (layer.tileMapCellOverrides ?? []).filter((cell: any) => Number(layer.tileMap?.[Math.floor(cell.index / mapColumns)]?.[cell.index % mapColumns] ?? -1) >= 0);
+        const retainRuntimeOverrides = () => {
+          // Painted cells are baked before Butano deduplicates and reorders tiles.
+          // Their editor source indices cannot be used as runtime tile indices.
+          layer.tileMapCellOverrides = (layer.tileMapCellOverrides ?? []).filter((cell: any) => !paintedOverrides.includes(cell));
+        };
         const sizedBase = path.join(graphicsDir, `${derivedId}_sized_base.bmp`);
         fs.writeFileSync(sizedBase, fitRegularBgBmp(fs.readFileSync(sourceBmp), logicalWidth, logicalHeight).data);
         const colorizedBase = path.join(graphicsDir, `${derivedId}_colorized_base.bmp`);
         const compositionBase = hasColorize ? colorizedBase : sizedBase;
         if (hasColorize) await this.composeColorizedBackground(sizedBase, colorizedBase, layer.tilePaletteIds, grid, palettePaths);
         if (hasTileMap) {
-          await this.composeTileLayer(compositionBase, availableTilesetBmps, destination, layer.tileMap, grid, layer.tileMapTilesetIds, tilesetId, layer.tilePaletteIds, palettePaths);
+          await this.composeTileLayer(compositionBase, availableTilesetBmps, destination, layer.tileMap, grid, layer.tileMapTilesetIds, tilesetId, layer.tilePaletteIds, palettePaths, paintedOverrides, mapColumns);
         } else {
           fs.copyFileSync(compositionBase, destination);
+          const indices = this.paletteSourceIndices.get(compositionBase);
+          if (indices) this.paletteSourceIndices.set(destination, indices);
         }
         if (fs.existsSync(sizedBase)) fs.rmSync(sizedBase);
         if (hasColorize && fs.existsSync(colorizedBase)) fs.rmSync(colorizedBase);
@@ -697,9 +1079,9 @@ export class AssetBuilder {
         const padded = fitRegularBgBmp(fs.readFileSync(destination), logicalWidth, logicalHeight);
         fs.writeFileSync(destination, padded.data);
         fs.writeFileSync(path.join(graphicsDir, `${derivedId}.json`), JSON.stringify({ type: 'regular_bg' }, null, 2));
-        tileCache[derivedId] = fingerprint;
 
         layer.backgroundId = derivedId;
+        retainRuntimeOverrides();
         return {
           ...(source ?? { _resourceType: 'background', autoColor: true, tileColors: '', imageWidth: Number(scene.width) || 240, imageHeight: Number(scene.height) || 160 }),
           imageWidth: padded.width,
@@ -716,7 +1098,7 @@ export class AssetBuilder {
     // Change Background. A resource does not need to be assigned to a scene
     // layer in order to be selected later by an event.
     try {
-      const results = await runBuildJobs(jobs, parallel);
+      const results = await runBuildJobs(jobs, parallel, this.cancellation);
       const derived = results.filter((resource): resource is JsonResourceDefault => resource !== undefined);
       derived.push(...await this.materializeTileAnimationLayers(resourceFiles, derived, originalBackgrounds, palettePaths));
       if (defaultSlots.some(Boolean)) {
@@ -739,6 +1121,9 @@ export class AssetBuilder {
             if (frames && y >= Number(resource.imageHeight)) return frames[Math.floor(y / 8)]?.[Math.floor(x / 8)];
             const row = Math.floor(y / grid), col = Math.floor(x / grid);
             return layer.tilePaletteIds?.[row]?.[col];
+          }, (x, y) => {
+            const source = this.paletteSourceIndices.get(filename);
+            return source && x < source.width ? source.indices[y * source.width + x] : undefined;
           });
           if (encoded.bindings.length) {
             fs.writeFileSync(filename, encodeSpriteBmp(encoded.rgba, image.width, image.height));
@@ -747,10 +1132,10 @@ export class AssetBuilder {
           delete (resource as any).__paletteFrames;
         }
       }
-      fs.writeFileSync(tileCachePath, JSON.stringify(tileCache, null, 2));
       for (const resource of derived) if (resource?.filename) this.preparedGraphics.add(path.parse(resource.filename).name);
       return derived;
     } finally {
+      this.paletteSourceIndices.clear();
       if (fs.existsSync(paletteDirectory)) fs.rmSync(paletteDirectory, { recursive: true, force: true });
     }
   }
@@ -769,7 +1154,7 @@ export class AssetBuilder {
         if (!source?.filename) throw new Error(`Tile animation background missing in scene ${scene.name || scene.id}, layer ${layer.layerId}`);
         const graphic = `animated_${String(scene.id).replace(/[^a-zA-Z0-9_]/g, '_')}_layer_${layer.layerId}`;
         const basePath = path.join(graphics, this.toBmpFilename(source.filename));
-        const base = await this.readGraphicRgba(basePath, true);
+        const base = await this.readPaletteIndexedGraphic(basePath);
         const columns = base.width / 8, area = columns * (base.height / 8);
         const originalBackground = originalBackgrounds.get(`${scene.id}:${layer.layerId}`);
         const sources = new Map<string, string>();
@@ -780,7 +1165,7 @@ export class AssetBuilder {
           const background = backgrounds.find(item => item.id === id);
           const filename = this.backgroundSourcePaths.get(id) ?? this.tilesetSourcePaths.get(key) ?? (background?.filename ? path.join(graphics, this.toBmpFilename(background.filename)) : undefined);
           if (!filename || !fs.existsSync(filename)) throw new Error(`Tile animation source '${id}' missing in scene ${scene.name || scene.id}, layer ${layer.layerId}`);
-          const { stdout } = await execFileAsync(this.getMagickPath(), ['identify', '-format', '%w %h', filename], { windowsHide: true });
+          const { stdout } = await this.execFileAsync(this.getMagickPath(), ['identify', '-format', '%w %h', filename], { windowsHide: true });
           const [width, height] = stdout.trim().split(/\s+/).map(Number);
           sources.set(id, filename); dimensions.set(id, { width, height });
           return { width, height };
@@ -845,9 +1230,15 @@ export class AssetBuilder {
         rgba.set(base.rgba);
         const temporary = path.join(graphics, `.${graphic}.base.bmp`), destination = path.join(graphics, `${graphic}.bmp`);
         fs.writeFileSync(temporary, encodeSpriteBmp(rgba, base.width, height));
+        const baseIndices = new Uint8Array(base.width * height);
+        baseIndices.set(base.indices);
+        this.paletteSourceIndices.set(temporary, { width: base.width, indices: baseIndices });
         try {
           await this.composeTileLayer(temporary, sources, destination, frameTiles, 8, frameSources, undefined, framePalettes, palettePaths);
-        } finally { fs.rmSync(temporary, { force: true }); }
+        } finally {
+          this.paletteSourceIndices.delete(temporary);
+          fs.rmSync(temporary, { force: true });
+        }
         // Extra maps are replacement sheets in ROM; runtime uses only map 0.
         const descriptor = { type: 'regular_bg', height: base.height, bpp_mode: 'bpp_8', flipped_tiles_reduction: false, tiles_compression: 'none', map_compression: 'none', palette_compression: 'none' };
         fs.writeFileSync(path.join(graphics, `${graphic}.json`), JSON.stringify(descriptor, null, 2));
@@ -865,12 +1256,13 @@ export class AssetBuilder {
    * 32x32 sprite.  Scaling the sprite also scales its 8px border, which is
    * why the frame looked distorted in the game.
    */
-  public async materializeDialogueFrame(sourceFilename = 'frame.png'): Promise<void> {
+  public async materializeDialogueFrame(sourceFilename = 'common_frame.png', outputPrefix = 'dialogue_frame'): Promise<void> {
     const graphicsDir = this.getGraphicsDir();
     // Full-screen menus are frameless. Remove artifacts from older builds too.
     for (const extension of ['bmp', 'json']) {
       fs.rmSync(path.join(graphicsDir, `menu_frame_fullscreen_sprite.${extension}`), { force: true });
     }
+    retireBuildGraphic(this.buildDir, 'menu_frame_fullscreen_sprite');
     const sourceBase = this.sanitizeFilename(path.basename(sourceFilename)).replace(/\.[^/.]+$/, '');
     const sourcePath = [
       path.join(graphicsDir, `${sourceBase}.bmp`),
@@ -880,88 +1272,29 @@ export class AssetBuilder {
       throw new Error(`Dialogue frame source not found: ${sourceFilename}`);
     }
 
-    const workDir = path.join(this.buildDir, '.dialogue-frame');
-    fs.mkdirSync(workDir, { recursive: true });
-    const magick = this.getMagickPath();
-    const pieces = [
-      ['top_left', 0, 0, 0, 0], ['top', 8, 0, 8, 0], ['top_right', 24, 0, 16, 0],
-      ['left', 0, 8, 0, 8], ['center', 8, 8, 8, 8], ['right', 24, 8, 16, 8],
-      ['bottom_left', 0, 24, 0, 16], ['bottom', 8, 24, 8, 16], ['bottom_right', 24, 24, 16, 16],
-    ] as const;
-
-    try {
-      const indexZeroColor = this.readBmpPaletteIndexZero(sourcePath) || '#000000';
-      const piecePaths: string[] = [];
-      for (const [name, x, y] of pieces) {
-        const piece = path.join(workDir, `${name}.png`);
-        await execFileAsync(magick, [sourcePath, '-crop', '8x8+' + x + '+' + y, '+repage', `PNG32:${piece}`]);
-        piecePaths.push(piece);
+    const image = await this.readGraphicRgba(sourcePath, true);
+    const palette = indexedPalette(fs.readFileSync(sourcePath));
+    // Compose pixels directly: an RGB conversion must never choose which
+    // palette entry becomes transparent or reorder the frame's source colors.
+    const frames = [
+      { name: `${outputPrefix}_sprite`, width: 240, height: 64, left: 8, sheetWidth: 256, sheetHeight: 64 },
+      { name: `${outputPrefix}_side_1_sprite`, width: 60, height: 160, left: 0, sheetWidth: 64, sheetHeight: 192 },
+      { name: `${outputPrefix}_side_2_sprite`, width: 120, height: 160, left: 0, sheetWidth: 128, sheetHeight: 192 },
+    ];
+    const coordinate = (value: number, size: number, sourceSize: number) =>
+      value < 8 ? value : value >= size - 8 ? sourceSize - 8 + value - (size - 8) : 8 + (value - 8) % 8;
+    for (const frame of frames) {
+      const rgba = new Uint8Array(frame.sheetWidth * frame.sheetHeight * 4);
+      for (let y = 0; y < frame.height; y++) for (let x = 0; x < frame.width; x++) {
+        const sourceX = coordinate(x, frame.width, image.width);
+        const sourceY = coordinate(y, frame.height, image.height);
+        const sourceOffset = (sourceY * image.width + sourceX) * 4;
+        rgba.set(image.rgba.subarray(sourceOffset, sourceOffset + 4), (y * frame.sheetWidth + frame.left + x) * 4);
       }
-
-      const [topLeft, top, topRight, left, center, right, bottomLeft, bottom, bottomRight] = piecePaths;
-      // Four 64x64 sprites cover the 240x64 frame without consuming a
-      // regular BG layer.
-      const spriteOutput = path.join(graphicsDir, 'dialogue_frame_sprite.bmp');
-      const spriteArgs = [
-        '-size', '256x64', `xc:${indexZeroColor}`,
-        topLeft, '-geometry', '+8+0', '-composite',
-        '-size', '224x8', `tile:${top}`, '-geometry', '+16+0', '-composite',
-        topRight, '-geometry', '+240+0', '-composite',
-        '-size', '8x48', `tile:${left}`, '-geometry', '+8+8', '-composite',
-        '-size', '224x48', `tile:${center}`, '-geometry', '+16+8', '-composite',
-        '-size', '8x48', `tile:${right}`, '-geometry', '+240+8', '-composite',
-        bottomLeft, '-geometry', '+8+56', '-composite',
-        '-size', '224x8', `tile:${bottom}`, '-geometry', '+16+56', '-composite',
-        bottomRight, '-geometry', '+240+56', '-composite',
-        '-compress', 'None', '-type', 'Palette', `BMP3:${spriteOutput}`,
-      ];
-      await execFileAsync(magick, spriteArgs);
-      fs.writeFileSync(path.join(graphicsDir, 'dialogue_frame_sprite.json'), JSON.stringify({ type: 'sprite', width: 64, height: 64 }, null, 2));
-
-      const panelFrames = [
-        ['menu_frame_side_1_sprite', 60, 160],
-        ['menu_frame_side_2_sprite', 120, 160],
-      ] as const;
-      for (const [name, width, height] of panelFrames) {
-        const sheetWidth = Math.ceil(width / 64) * 64;
-        const sheetHeight = Math.ceil(height / 64) * 64;
-        const output = path.join(graphicsDir, `${name}.bmp`);
-        const panelArgs = [
-          '-size', `${width}x${height}`, `xc:${indexZeroColor}`,
-          topLeft, '-geometry', '+0+0', '-composite',
-          '-size', `${width - 16}x8`, `tile:${top}`, '-geometry', '+8+0', '-composite',
-          topRight, '-geometry', `+${width - 8}+0`, '-composite',
-          '-size', `8x${height - 16}`, `tile:${left}`, '-geometry', '+0+8', '-composite',
-          '-size', `${width - 16}x${height - 16}`, `tile:${center}`, '-geometry', '+8+8', '-composite',
-          '-size', `8x${height - 16}`, `tile:${right}`, '-geometry', `+${width - 8}+8`, '-composite',
-          bottomLeft, '-geometry', `+0+${height - 8}`, '-composite',
-          '-size', `${width - 16}x8`, `tile:${bottom}`, '-geometry', `+8+${height - 8}`, '-composite',
-          bottomRight, '-geometry', `+${width - 8}+${height - 8}`, '-composite',
-          '-background', indexZeroColor, '-gravity', 'northwest', '-extent', `${sheetWidth}x${sheetHeight}`,
-          '-compress', 'None', '-type', 'Palette', `BMP3:${output}`,
-        ];
-        await execFileAsync(magick, panelArgs);
-        fs.writeFileSync(path.join(graphicsDir, `${name}.json`), JSON.stringify({ type: 'sprite', width: 64, height: 64 }, null, 2));
-      }
-    } finally {
-      fs.rmSync(workDir, { recursive: true, force: true });
+      fs.writeFileSync(path.join(graphicsDir, frame.name + '.bmp'), encodeSpriteBmp(rgba, frame.sheetWidth, frame.sheetHeight, palette));
+      fs.writeFileSync(path.join(graphicsDir, frame.name + '.json'), JSON.stringify({ type: 'sprite', width: 64, height: 64 }, null, 2));
+      this.preparedGraphics.add(frame.name);
     }
-  }
-
-  private readBmpPaletteIndexZero(filename: string): string | null {
-    if (path.extname(filename).toLowerCase() !== '.bmp') return null;
-    const data = fs.readFileSync(filename);
-    if (data.length < 58 || data.toString('ascii', 0, 2) !== 'BM') return null;
-    const dibOffset = 14;
-    const dibSize = data.readUInt32LE(dibOffset);
-    const bitDepth = data.readUInt16LE(28);
-    if (bitDepth > 8) return null;
-    const paletteOffset = dibOffset + dibSize;
-    if (paletteOffset + 4 > data.length) return null;
-    const blue = data[paletteOffset];
-    const green = data[paletteOffset + 1];
-    const red = data[paletteOffset + 2];
-    return `#${[red, green, blue].map(value => value.toString(16).padStart(2, '0')).join('')}`;
   }
 
   private toBmpFilename(filename: string): string {
@@ -970,17 +1303,14 @@ export class AssetBuilder {
 
   private getMagickPath(): string {
     if (this.magickPath) return this.magickPath;
-    const executable = process.platform === 'win32' ? 'magick.exe' : 'magick';
-    const localCandidates = [
-      path.resolve(this.__dirname, 'bin', 'image-magick', executable),
-      path.resolve(this.__dirname, '..', 'bin', 'image-magick', executable),
-      path.resolve(this.__dirname, '..', '..', '..', '..', 'bin', 'image-magick', executable),
-    ];
-    const localPath = localCandidates.find(candidate => fs.existsSync(candidate));
-    if (localPath) return localPath;
-    return isDev
-      ? path.join(this.__dirname, '..', 'bin', 'image-magick', executable)
-      : path.join(process.resourcesPath ?? '', 'bin', 'image-magick', executable);
+    const executable = bundledImageMagick(
+      process.resourcesPath,
+      this.__dirname,
+      path.resolve(this.__dirname, '..'),
+      path.resolve(this.__dirname, '../../../..'),
+    );
+    if (!executable) throw new Error('Bundled ImageMagick executable was not found');
+    return executable;
   }
 
   private async createPaletteImage(destination: string, colors: unknown[]): Promise<void> {
@@ -988,125 +1318,90 @@ export class AssetBuilder {
     while (normalized.length < 16) normalized.push('#000000');
     const args = normalized.flatMap(color => ['-size', '1x1', `xc:${color}`]);
     args.push('+append', `PNG32:${destination}`);
-    await execFileAsync(this.getMagickPath(), args);
+    await this.execFileAsync(this.getMagickPath(), args);
   }
 
-  private async readGraphicRgba(filename: string, indexed = false) {
-    const { stdout: dimensions } = await execFileAsync(this.getMagickPath(), ['identify', '-format', '%w %h', filename]);
+  public async readTransitionPixels(filename: string) {
+    return this.readGraphicRgba(filename, false, false);
+  }
+
+  private async readGraphicRgba(filename: string, indexed = false, opaqueNonzero = true) {
+    const { stdout: dimensions } = await this.execFileAsync(this.getMagickPath(), ['identify', '-format', '%w %h', filename]);
     const [width, height] = dimensions.trim().split(/\s+/).map(Number);
-    const { stdout } = await execFileAsync(this.getMagickPath(), [filename, '-alpha', 'on', '-depth', '8', 'RGBA:-'], { encoding: 'buffer', maxBuffer: width * height * 4 + 1024, windowsHide: true });
+    const { stdout } = await this.execFileAsync(this.getMagickPath(), [filename, '-alpha', 'on', '-depth', '8', 'RGBA:-'], { encoding: 'buffer', maxBuffer: width * height * 4 + 1024, windowsHide: true });
     const rgba = new Uint8Array(stdout);
     const mask = indexed ? indexedTransparency(fs.readFileSync(filename)) : null;
     if (mask) for (let pixel = 0; pixel < mask.length; ++pixel) if (mask[pixel]) rgba[pixel * 4 + 3] = 0;
+    if (opaqueNonzero) for (let offset = 3; offset < rgba.length; offset += 4) if (rgba[offset]) rgba[offset] = 255;
     return { width, height, rgba };
   }
 
-  private async indexedGraphicToPng(filename: string, destination: string): Promise<void> {
-    const { width, height, rgba } = await this.readGraphicRgba(filename, true);
-    const raw = destination + '.rgba';
-    fs.writeFileSync(raw, rgba);
-    try {
-      await execFileAsync(this.getMagickPath(), ['-size', `${width}x${height}`, '-depth', '8', `RGBA:${raw}`, `PNG32:${destination}`]);
-    } finally { fs.rmSync(raw, { force: true }); }
+  private async readPaletteIndexedGraphic(filename: string) {
+    const image = await this.readGraphicRgba(filename, true);
+    const cached = this.paletteSourceIndices.get(filename);
+    if (cached) return { ...image, indices: cached.indices };
+    let indices = indexedPixelIndices(fs.readFileSync(filename));
+    if (!indices) {
+      indices = new Uint8Array(image.width * image.height);
+      const colors = new Map<string, number>();
+      for (let pixel = 0; pixel < indices.length; ++pixel) {
+        const at = pixel * 4;
+        if (!image.rgba[at + 3]) continue;
+        const key = `${image.rgba[at]},${image.rgba[at + 1]},${image.rgba[at + 2]}`;
+        if (!colors.has(key)) colors.set(key, colors.size);
+        indices[pixel] = Math.min(255, colors.get(key)!);
+      }
+    }
+    return { ...image, indices };
   }
 
-  private async composeTileLayer(sourceBmp: string, tilesetBmps: Map<string, string>, destination: string, tileMap: number[][], grid: number, tileMapTilesetIds?: Array<Array<string | null>>, fallbackTilesetId?: string, tilePaletteIds?: Array<Array<string | null>>, palettePaths: Map<string, string> = new Map()): Promise<void> {
-    const magickPath = this.getMagickPath();
-    const normalizedInputs: string[] = [];
-    const originalSource = sourceBmp;
-    sourceBmp = destination + '.compose-base.png';
-    normalizedInputs.push(sourceBmp);
-    await this.indexedGraphicToPng(originalSource, sourceBmp);
-    const normalizedTiles = new Map<string, string>();
-    for (const [id, filename] of tilesetBmps) {
-      const png = destination + `.compose-tiles-${normalizedTiles.size}.png`;
-      normalizedInputs.push(png);
-      await this.indexedGraphicToPng(filename, png);
-      normalizedTiles.set(id, png);
-    }
-    tilesetBmps = normalizedTiles;
-    const tilesPerRowById = new Map<string, number>();
-    await Promise.all([...tilesetBmps.entries()].map(async ([id, filename]) => {
-      const { stdout } = await execFileAsync(magickPath, ['identify', '-format', '%w', filename]);
-      tilesPerRowById.set(id, Math.max(1, Math.floor(Number.parseInt(stdout, 10) / grid)));
-    }));
-    const compositeOperations: string[][] = [];
-    for (let row = 0; row < tileMap.length; row++) {
-      for (let col = 0; col < tileMap[row].length; col++) {
-        const tile = Number(tileMap[row][col]);
-        if (!Number.isInteger(tile) || tile < 0) continue;
-        const tilesetId = tileMapTilesetIds?.[row]?.[col] ?? fallbackTilesetId;
-        const tilesetBmp = tilesetId ? tilesetBmps.get(tilesetId) : undefined;
-        const tilesPerRow = tilesetId ? tilesPerRowById.get(tilesetId) : undefined;
-        if (!tilesetBmp || !tilesPerRow) continue;
-        const sourceX = (tile % tilesPerRow) * grid;
-        const sourceY = Math.floor(tile / tilesPerRow) * grid;
-        const paletteId = tilePaletteIds?.[row]?.[col];
-        const palettePath = paletteId ? palettePaths.get(paletteId) : undefined;
-        const operation = ['(', tilesetBmp, '-crop', `${grid}x${grid}+${sourceX}+${sourceY}`, '+repage'];
-        if (palettePath) operation.push('-remap', palettePath);
-        operation.push(')', '-geometry', `+${col * grid}+${row * grid}`, '-composite');
-        compositeOperations.push(operation);
+  private async composeTileLayer(sourceBmp: string, tilesetBmps: Map<string, string>, destination: string, tileMap: number[][], grid: number, tileMapTilesetIds?: Array<Array<string | null>>, fallbackTilesetId?: string, tilePaletteIds?: Array<Array<string | null>>, palettePaths: Map<string, string> = new Map(), overrides: Array<{ index: number; horizontalFlip?: boolean; verticalFlip?: boolean }> = [], mapColumns = tileMap[0]?.length ?? 0): Promise<void> {
+    const base = await this.readPaletteIndexedGraphic(sourceBmp);
+    const output = new Uint8Array(base.rgba), indices = new Uint8Array(base.indices);
+    const sources = new Map<string, Awaited<ReturnType<AssetBuilder['readPaletteIndexedGraphic']>>>();
+    const palettes = new Map<string, Uint8Array>();
+    for (const [id, filename] of tilesetBmps) sources.set(id, await this.readPaletteIndexedGraphic(filename));
+    for (const [id, filename] of palettePaths) palettes.set(id, (await this.readGraphicRgba(filename)).rgba);
+    for (let row = 0; row < tileMap.length; ++row) for (let col = 0; col < tileMap[row].length; ++col) {
+      const tile = Number(tileMap[row][col]);
+      if (!Number.isInteger(tile) || tile < 0) continue;
+      const id = tileMapTilesetIds?.[row]?.[col] ?? fallbackTilesetId;
+      const source = id ? sources.get(id) : undefined;
+      if (!source) continue;
+      const columns = Math.max(1, Math.floor(source.width / grid));
+      const override = overrides.find(cell => cell.index === row * mapColumns + col);
+      const palette = palettes.get(tilePaletteIds?.[row]?.[col] ?? '');
+      for (let y = 0; y < grid; ++y) for (let x = 0; x < grid; ++x) {
+        const dx = col * grid + x, dy = row * grid + y;
+        if (dx >= base.width || dy >= base.height) continue;
+        const sx = tile % columns * grid + (override?.horizontalFlip ? grid - 1 - x : x);
+        const sy = Math.floor(tile / columns) * grid + (override?.verticalFlip ? grid - 1 - y : y);
+        if (sx >= source.width || sy >= source.height) continue;
+        const from = sy * source.width + sx, to = dy * base.width + dx;
+        if (!source.rgba[from * 4 + 3]) continue;
+        const index = source.indices[from];
+        indices[to] = index;
+        const replacement = palette && index < 16 ? palette.subarray(index * 4, index * 4 + 3) : source.rgba.subarray(from * 4, from * 4 + 3);
+        output.set(replacement, to * 4); output[to * 4 + 3] = 255;
       }
     }
-
-    // Windows limits the total command-line length. Bound each Magick call and
-    // apply batches to successive PNGs so alpha survives and arguments stay bounded.
-    const maxCommandLength = 12000;
-    const operationBatches: string[][][] = [];
-    let batch: string[][] = [];
-    let batchLength = sourceBmp.length + 128;
-    for (const operation of compositeOperations) {
-      const operationLength = operation.reduce((length, argument) => length + argument.length + 4, 0);
-      if (batch.length && batchLength + operationLength > maxCommandLength) {
-        operationBatches.push(batch);
-        batch = [];
-        batchLength = 128;
-      }
-      batch.push(operation);
-      batchLength += operationLength;
-    }
-    if (batch.length || !operationBatches.length) operationBatches.push(batch);
-
-    const temporaryOutputs: string[] = [...normalizedInputs];
-    let input = sourceBmp;
-    try {
-      for (let index = 0; index < operationBatches.length; index += 1) {
-        const output = destination + `.compose-${index}.png`;
-        temporaryOutputs.push(output);
-        const args = [input, ...operationBatches[index].flat(), `PNG32:${output}`];
-        await execFileAsync(magickPath, args);
-        if (input !== sourceBmp && fs.existsSync(input)) fs.rmSync(input, { force: true });
-        input = output;
-      }
-      const image = await this.readGraphicRgba(input);
-      fs.writeFileSync(destination, encodeSpriteBmp(image.rgba, image.width, image.height));
-    } finally {
-      for (const temporaryOutput of temporaryOutputs) {
-        if (fs.existsSync(temporaryOutput)) fs.rmSync(temporaryOutput, { force: true });
-      }
-    }
+    fs.writeFileSync(destination, encodeSpriteBmp(output, base.width, base.height));
+    this.paletteSourceIndices.set(destination, { width: base.width, indices });
   }
 
-  /**
-   * Produces a build-only copy of a source background with its Colorize cells
-   * remapped. This deliberately crops from the original source for every
-   * cell, so the project asset is never changed.
-   */
   private async composeColorizedBackground(sourceBmp: string, destination: string, tilePaletteIds: Array<Array<string | null>> | undefined, grid: number, palettePaths: Map<string, string>): Promise<void> {
-    const args = [sourceBmp];
-    tilePaletteIds?.forEach((row, rowIndex) => row.forEach((paletteId, colIndex) => {
-      if (!paletteId || paletteId === '__original__') return;
-      const palettePath = palettePaths.get(paletteId);
-      if (!palettePath) return;
-      args.push(
-        '(', sourceBmp, '-crop', `${grid}x${grid}+${colIndex * grid}+${rowIndex * grid}`, '+repage',
-        '-remap', palettePath, ')',
-        '-geometry', `+${colIndex * grid}+${rowIndex * grid}`, '-composite',
-      );
-    }));
-    args.push('-compress', 'None', '-type', 'Palette', `BMP3:${destination}`);
-    await execFileAsync(this.getMagickPath(), args);
+    const image = await this.readPaletteIndexedGraphic(sourceBmp);
+    const output = new Uint8Array(image.rgba);
+    const palettes = new Map<string, Uint8Array>();
+    for (const [id, filename] of palettePaths) palettes.set(id, (await this.readGraphicRgba(filename)).rgba);
+    for (let y = 0; y < image.height; ++y) for (let x = 0; x < image.width; ++x) {
+      const pixel = y * image.width + x, index = image.indices[pixel];
+      if (!output[pixel * 4 + 3] || index >= 16) continue;
+      const palette = palettes.get(tilePaletteIds?.[Math.floor(y / grid)]?.[Math.floor(x / grid)] ?? '');
+      if (palette) output.set(palette.subarray(index * 4, index * 4 + 3), pixel * 4);
+    }
+    fs.writeFileSync(destination, encodeSpriteBmp(output, image.width, image.height));
+    this.paletteSourceIndices.set(destination, { width: image.width, indices: image.indices });
   }
 
   private async processAssets(sourcePath: string, actualPath: string, relativeBase: string, resourceFile?: ResourceFile) {
@@ -1126,6 +1421,7 @@ export class AssetBuilder {
     }
     await this.createGraphicsJson(path.dirname(sourcePath), bmpPath, relativeBase, resourceFile);
     this.preparedGraphics.add(path.parse(bmpPath).name);
+    return bmpPath;
   }
 
   /**
@@ -1143,9 +1439,6 @@ export class AssetBuilder {
     if (['.png', '.bmp', '.gif', '.jpg', '.jpeg'].includes(ext)) {
       // Graphics/images
       return path.join(baseDir, 'graphics', relativePath);
-    } else if (['.wav', '.mp3', '.ogg', '.mod', '.xm', '.s3m', '.it'].includes(ext)) {
-      // Audio files
-      return path.join(baseDir, 'audio', relativePath);
     } else if (['.dat', '.bin'].includes(ext)) {
       // Binary data
       return path.join(baseDir, 'data', relativePath);
@@ -1294,6 +1587,7 @@ export class AssetBuilder {
       const entries = fs.readdirSync(src, { withFileTypes: true });
 
       for (const entry of entries) {
+        this.cancellation?.check();
         const srcPath = path.join(src, entry.name);
         const dstPath = path.join(dst, entry.name);
 
@@ -1380,14 +1674,20 @@ export class AssetBuilder {
       type = "sprite";
     }
 
-    let avatarHeight = 16;
-    if (rel === 'avatars') {
+    let spriteHeight = resourceFile?.jsonContent?.playerFrameHeight ?? 16;
+    if (rel === 'avatars' || rel === 'emotes') {
       const bmp = fs.readFileSync(destDir);
-      if (bmp.length >= 26 && bmp.toString('ascii', 0, 2) === 'BM') avatarHeight = Math.abs(bmp.readInt32LE(22));
+      if (bmp.length >= 26 && bmp.toString('ascii', 0, 2) === 'BM') {
+        spriteHeight = Math.abs(bmp.readInt32LE(22));
+        const width = bmp.readInt32LE(18);
+        if (rel === 'emotes' && (width !== spriteHeight || ![8, 16, 32].includes(width))) {
+          throw new Error(`Emote ${path.basename(destDir)} must be exactly 8x8, 16x16 or 32x32 pixels (received ${width}x${spriteHeight})`);
+        }
+      }
     }
     const jsonContent = {
       type,
-      ...(type === 'sprite' ? { height: rel === 'avatars' ? avatarHeight : resourceFile?.jsonContent?.playerFrameHeight ?? 16 } : {}),
+      ...(type === 'sprite' ? { height: spriteHeight } : {}),
     };
 
     const jsonPath = path.join(
@@ -1398,7 +1698,7 @@ export class AssetBuilder {
   }
 
   private async validateAvatarDimensions(sourcePath: string): Promise<void> {
-    const { stdout } = await execFileAsync(this.getMagickPath(), [sourcePath + '[0]', '-format', '%w %h', 'info:']);
+    const { stdout } = await this.execFileAsync(this.getMagickPath(), [sourcePath + '[0]', '-format', '%w %h', 'info:']);
     const [width, height] = stdout.trim().split(/\s+/).map(Number);
     if (width !== height || (width !== 16 && width !== 32))
       throw new Error(`Avatar ${path.basename(sourcePath)} must be exactly 16x16 or 32x32 pixels (received ${width}x${height})`);
@@ -1418,14 +1718,19 @@ export class AssetBuilder {
       );
 
       // Chama o LibreSprite em modo batch
-      // await execFileAsync("libresprite", [
+      // await this.execFileAsync("libresprite", [
       //   "-b",
       //   sourcePath,
       //   "--save-as",
       //   destPath
       // ]);
 
-      await this.convertWithMagick(sourcePath, destPath, relativeBase, resourceFile);
+      if (relativeBase.toLowerCase().replace(/\\/g, '/').split('/')[0] === 'ui') {
+        const image = await this.readGraphicRgba(sourcePath, true);
+        fs.writeFileSync(destPath, encodeSpriteBmp(image.rgba, image.width, image.height, indexedPalette(fs.readFileSync(sourcePath))));
+      } else {
+        await this.convertWithMagick(sourcePath, destPath, relativeBase, resourceFile);
+      }
 
       // Se o nome mudou, apaga o original
       if (sourcePath !== destPath && fs.existsSync(sourcePath)) {
@@ -1440,8 +1745,6 @@ export class AssetBuilder {
 
 
   private async convertWithMagick(sourcePath: string, destPath: string, mode: string/*"title" | "backgrounds" | "sprites"*/, resourceFile?: ResourceFile, customizedPalettePath?: string) {
-    // Background (16 colors, 4bpp) remapeando para paleta customizada se 
-    // magick indexed.png -colors 16 -depth 4 BMP3:output_4bpp.bmp
     // magick indexed.png -remap sua_paleta.png -depth 4 BMP3:output_remapped_4bpp.bmp
 
     // Title (256 colors, 8bpp)
@@ -1466,11 +1769,12 @@ export class AssetBuilder {
         ];
         break;
       case "backgrounds":
+        // Keep the source colors available for the scene's 4/8 bpp planner.
         args = [
           sourcePath,
           "-background", "none",
-          "-colors", "16",
-          "-depth", "4",
+          "-colors", "256",
+          "-depth", "8",
           "-compress", "None",
           "-type", "Palette",
           `BMP3:${destPath}`
@@ -1502,7 +1806,7 @@ export class AssetBuilder {
         break;
     }
 
-    /*const { stdout, stderr } = */await execFileAsync(magickPath, args);
+    /*const { stdout, stderr } = */await this.execFileAsync(magickPath, args);
     // console.log("..: execFileAsync stdout:", stdout);
     // console.log("..: execFileAsync stderr:", stderr);
 

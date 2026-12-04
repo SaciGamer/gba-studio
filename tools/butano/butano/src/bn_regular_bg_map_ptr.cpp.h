@@ -322,6 +322,11 @@ void regular_bg_map_ptr::reload_cells_ref()
     bg_blocks_manager::reload(_handle);
 }
 
+void regular_bg_map_ptr::reload_cells_ref_partial(uint32_t columns_mask, uint32_t rows_mask)
+{
+    bg_blocks_manager::reload_regular_map_cells_partial(_handle, columns_mask, rows_mask);
+}
+
 const regular_bg_tiles_ptr& regular_bg_map_ptr::tiles() const
 {
     return bg_blocks_manager::regular_map_tiles(_handle);

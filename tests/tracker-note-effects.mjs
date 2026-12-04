@@ -9,8 +9,8 @@ const load = async filename => {
     bundle: true, write: false, platform: 'node', format: 'esm' });
   return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`);
 };
-const [fx, composition, exporter, tracker, packages] = await Promise.all([
-  'trackerNoteEffects.ts', 'trackerComposition.ts', 'trackerCompositionExport.ts', 'trackerModule.ts', 'trackerProjectPackage.ts',
+const [fx, composition, exporter, tracker, packages, importer] = await Promise.all([
+  'trackerNoteEffects.ts', 'trackerComposition.ts', 'trackerCompositionExport.ts', 'trackerModule.ts', 'trackerProjectPackage.ts', 'trackerCompositionImport.ts',
 ].map(load));
 const i18n = ts.createSourceFile('I18n.tsx', fs.readFileSync('src/renderer/frontend/src/i18n/I18n.tsx', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const catalogs = new Map();
@@ -62,8 +62,9 @@ tracker.parseTrackerPlaybackRows(bytes, 'XM', 65536, position => positions.push(
 assert.equal(positions.filter(position => position.row === 1).length, 3, 'E62 repeats the marked fragment twice after its initial playback');
 assert.equal(positions.filter(position => position.row === 17).length, 1, 'playback proceeds after the loop');
 
-const galgox = packages.parseTrackerProjectPackage(fs.readFileSync('templateEngineGame/sample_project_example/project/musics/galgox_snowheart_melody/galgox_snowheart_melody.gbatracker'));
-const pattern = galgox.composition.patterns.find(item => item.index === 0);
+const galgoxBytes = fs.readFileSync('templateEngineGame/sample_project_example/assets/musics/galgox_snowheart_melody.xm');
+const galgox = importer.importTrackerModuleComposition(galgoxBytes.buffer.slice(galgoxBytes.byteOffset, galgoxBytes.byteOffset + galgoxBytes.byteLength), 'galgox_snowheart_melody.xm');
+const pattern = galgox.patterns.find(item => item.index === 0);
 assert.equal(pattern.rows, 32);
 assert.ok(pattern.commands.some(command => command.row === 1 && command.command === 'XM:effect-e' && command.parameter === 0x60));
 assert.ok(pattern.commands.some(command => command.row === 16 && command.command === 'XM:effect-e' && command.parameter === 0x62));

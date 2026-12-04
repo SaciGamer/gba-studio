@@ -18,13 +18,15 @@ const physicsHandler = handlersSource.slice(handlerStart, handlersSource.indexOf
 const cpp = `
 ${fs.readFileSync("tools/butano/template/include/player_physics.h", "utf8")}
 #include <cassert>
+#include "animation_lookup.h"
 #include <algorithm>
 #include <optional>
+#include <array>
 #include <string>
 #include <set>
 #include <iostream>
 namespace bn { template<int N> using string=std::string; using std::min; using std::max; using std::clamp; }
-struct SpriteAnimationDefinition { const char* state_id; const char* animation_id; const char* animation_type; const int* frames; int frames_count; bool flip_right_to_create_left_frames; };
+struct SpriteAnimationDefinition { const char* state_id; const char* animation_id; const char* animation_type; const int* frames; int frames_count; bool flip_right_to_create_left_frames; const char* animation_key=nullptr; const char* key()const{return animation_key?animation_key:animation_id;} };
 struct Sprites { int frame_width=16,frame_height=16,canvas_origin_x=0,canvas_origin_y=0,collision_x=-4,collision_y=-4,collision_width=8,collision_height=8; const SpriteAnimationDefinition* animations=nullptr; int animations_count=0; };
 struct SceneCollision {int x,y,width,height; const char* side;};
 struct Scenes {const char* scene_type="Platformer"; const SceneCollision* collisions=nullptr; int collisions_count=0,scene_width=256,scene_height=256;};
@@ -35,6 +37,7 @@ struct Tiles {int graphics_count()const{return 8;}};
 struct Sprite {bool flipped=false;int frame=0;void set_tiles(Tiles,int value){frame=value;} void set_horizontal_flip(bool value){flipped=value;} void set_position(int,int){} };
 ${fs.readFileSync("tools/butano/template/include/actor_motion_physics.h", "utf8").replace('#include "resource_types.h"', '').replace('#include "player_physics.h"', '')}
 class GraphicsManager { public:
+ actor_animation::LookupCache<1> player_animation_lookup;
   static GraphicsManager& instance(){static GraphicsManager manager;return manager;}
   PlayerPhysics player_physics,actor_physics[16];
   actor_motion::State actor_physics_state[16];
@@ -47,7 +50,7 @@ class GraphicsManager { public:
   int player_diagonal_remainder_q16=0;
   bool player_grounded=false,player_climbing=false,player_drop_through_active=false;
   int player_ignored_platform_index=-1;
-  std::string player_direction="right";
+  const char* player_diagonal_direction=nullptr;std::string player_direction="right";
   const Scenes* currentScene=nullptr; const Sprites* sprite_resources[3]{};
   std::optional<Sprite> sprites[3]{Sprite{}}; std::optional<Tiles> sprite_tiles_items[3]{Tiles{}};
   const SpriteAnimationDefinition* sprite_animations[3]{}; int sprite_animation_frames[3]{},sprite_animation_updates[3]{};
@@ -59,7 +62,12 @@ class GraphicsManager { public:
   const char* actor_interaction_actor_id=nullptr;const void* actor_interaction_script=nullptr;int actor_interaction_count=0;
   const void* actor_definitions[16]{};int actor_initialization[16]{};
   struct EmoteAnimationState {bool occupied=false;std::string actor_id;std::optional<int> sprite;};EmoteAnimationState emote_animations[16];void remove_sprite(int){}
-  void update_default_palettes(){}void update_actor_residency(){}
+  void update_default_palettes(){}void update_actor_residency(){}void apply_scene_blend(){}
+  void set_sprite_group_animation_flip(int root,bool horizontal){sprites[root]->set_horizontal_flip(horizontal);}
+  struct TileStream {void update(int,int,int){}};
+  struct Backgrounds:std::array<std::optional<int>,4>{int size()const{return 4;}};
+  TileStream* tile_streams[4]{};Backgrounds current_bgs{};
+  int current_bgs_parallax_x[4]{},current_bgs_parallax_y[4]{},current_bgs_x[4]{},current_bgs_y[4]{};
   void update_sprite_effects(){} void update_tile_animations(){} void update_sprites();
   void update_emote_animations(){} int sprite_group_parts(int)const{return 1;}
   void set_sprite_group_position(int,int,int){}
@@ -210,7 +218,8 @@ int main(){
  manager.move_player_from_input();assert(manager.player_world_x==101 && manager.player_world_y==100);
  movement.reset=true;manager.configure_movement(movement);
  assert(manager.player_physics.config.gravity_q8==64 && manager.player_physics.config.jump_speed_q8==1280 && manager.player_physics.config.air_jumps==0);
- manager.move_player_from_input();assert(manager.player_world_x==102 && manager.player_world_y==101);
+ manager.move_player_from_input();assert(manager.player_world_x==102 && manager.player_world_y==100);
+ assert(!manager.player_physics.config.allow_diagonal);
  // Subpixel jumps keep ascending velocity while the anchor still touches the floor.
  scene.scene_type="Platformer";scene.collisions=nullptr;scene.collisions_count=0;
  movement={"__PLAYER__",false,true,0,64,1536,0};manager.configure_movement(movement);
@@ -321,7 +330,7 @@ int main(){
  MovementEventData reset_setting{"__PLAYER__",true,true,64,1280,1536,0};
  assert(PhysicsEventHandler::execute_status("EVENT_PHYSICS_RESET",&reset_setting)==EventStatus::completed);
  assert(singleton.player_physics.config.gravity_q8==64 && singleton.player_physics.config.air_jumps==0);
- assert(singleton.player_physics.config.allow_diagonal && singleton.player_physics.air_jumps_used==0);
+ assert(!singleton.player_physics.config.allow_diagonal && singleton.player_physics.air_jumps_used==0);
  singleton.actor_count=1;singleton.actor_ids[0]="c2d15146-f824-4401-8d4a-08e92e2ef6ab";singleton.actor_slots[0]=1;
  singleton.sprite_count=2;singleton.sprites[1]=Sprite{};singleton.sprite_resources[1]=&player;
  singleton.actor_physics_state[0].velocity_q8=-300;
@@ -343,6 +352,7 @@ int main(){
 `;
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'gba-ladder-'));
 try {
+fs.copyFileSync('tools/butano/template/include/animation_lookup.h',path.join(temp,'animation_lookup.h'));
  const file=path.join(temp,'test.cpp'),exe=path.join(temp,'test.exe');fs.writeFileSync(file,cpp);
  const build=spawnSync(process.env.CXX||'g++',['-std=c++17','-Wall','-Wextra','-Werror',file,'-o',exe],{encoding:'utf8',windowsHide:true});assert.equal(build.status,0,build.stdout+build.stderr);
  const run=spawnSync(exe,[],{encoding:'utf8',windowsHide:true,timeout:10000});assert.equal(run.status,0,run.stdout+run.stderr);process.stdout.write(run.stdout);

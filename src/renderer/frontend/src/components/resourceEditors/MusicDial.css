@@ -107,6 +107,15 @@
   background: linear-gradient(145deg, color-mix(in srgb, var(--music-surface-raised, #202a33) 96%, white 2%), color-mix(in srgb, var(--music-surface-raised, #202a33) 82%, transparent));
   box-shadow: inset 0 1px 0 color-mix(in srgb, white 5%, transparent), 0 2px 5px rgba(0, 0, 0, 0.16);
 }
+.gba-sfx-generator-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(240px, 1fr);
+  gap: 20px;
+  align-items: stretch;
+}
+@media (max-width: 767px) {
+  .gba-sfx-generator-controls { grid-template-columns: minmax(0, 1fr); }
+}
 .gba-sfx-knob-control > span { min-width: 0; }
 .gba-sfx-knob-control > small {
   color: var(--music-muted, #9baab5);

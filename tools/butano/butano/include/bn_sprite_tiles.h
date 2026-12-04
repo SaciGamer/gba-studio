@@ -46,6 +46,12 @@ namespace bn::sprite_tiles
     [[nodiscard]] int available_items_count();
 
     /**
+     * @brief Makes released tile ranges available before the next core update.
+     * Their old sprites may still be on screen. Defer overwriting reused VRAM to VBlank.
+     */
+    void reclaim_unused();
+
+    /**
      * @brief Logs the current status of the sprite tiles manager.
      */
     void log_status();

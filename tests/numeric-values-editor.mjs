@@ -8,11 +8,26 @@ const preview=path.join(os.tmpdir(),'gba-numeric-values-preview.png');
 try{const page=await browser.newPage({viewport:{width:850,height:700}}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(`http://127.0.0.1:${server.address().port}`);page.setDefaultTimeout(5000);const x=page.getByTestId('x'),y=page.getByTestId('y');
  const typeButton=scope=>scope.getByRole('button',{name:'Choose value type'});
  const menuStable=()=>page.waitForFunction(()=>Array.from(document.querySelectorAll('.ant-dropdown-menu-title-content')).filter(el=>el.textContent==='Math'&&el.getBoundingClientRect().width>0&&!el.closest('.ant-dropdown-hidden')).length===1);
+ const submenu=name=>page.getByText(name,{exact:true}).filter({visible:true}).last().locator('xpath=ancestor::*[@aria-expanded][1]');
+ const checkSubmenuHover=async()=>{
+  const math=submenu('Math'),boolean=submenu('Boolean');
+  await math.hover();
+  await page.getByText('Add',{exact:true}).filter({visible:true}).waitFor();
+  await boolean.hover();
+  assert.equal(await boolean.getAttribute('aria-expanded'),'true');
+  assert.equal(await math.getAttribute('aria-expanded'),'false','switching category closes the preceding submenu immediately');
+  assert.equal(await page.getByText('Add',{exact:true}).filter({visible:true}).count(),0,'the old popup is no longer visible');
+  await page.mouse.move(840,690);
+  assert.equal(await boolean.getAttribute('aria-expanded'),'true','leaving without opening another category keeps the close delay');
+  await page.waitForFunction(()=>Boolean(document.querySelector('.ant-dropdown-menu-submenu.ant-zoom-big-leave')));
+  await page.waitForFunction(()=>!Array.from(document.querySelectorAll('.ant-dropdown-menu-submenu-title')).some(title=>title.textContent==='Boolean'&&title.getAttribute('aria-expanded')==='true'));
+ };
  await typeButton(x).first().click();await page.getByRole('menu').waitFor();for(const name of ['Number','Variable','Constant','Property','Engine Field','Expression','Direction','Math','Boolean','Comparison','Bitwise','Copy Value'])assert.ok(await page.getByRole('menu').getByText(name,{exact:true}).count()>0,name);
  const menuLabels=await page.getByRole('menu').first().locator('.ant-dropdown-menu-item .ant-dropdown-menu-title-content').evaluateAll(items=>items.slice(0,7).map(item=>item.getBoundingClientRect().x));
  assert.equal(new Set(menuLabels.map(x=>Math.round(x))).size,1,'all source items reserve the same check column');
  assert.equal(await page.getByRole('menuitem',{name:'Property',exact:true}).count(),1,'prefix P is not part of the menu label');
  assert.equal(await page.getByRole('menuitem',{name:'Expression',exact:true}).count(),1,'prefix Sigma is not part of the menu label');
+ await checkSubmenuHover();
  await page.getByText('Math',{exact:true}).filter({visible:true}).last().hover();await page.getByText('Add',{exact:true}).click();await page.waitForFunction(()=>window.values.x.kind==='expression');
  await typeButton(x).first().click();await menuStable();await page.getByText('Math',{exact:true}).filter({visible:true}).last().hover();await page.getByText('Modulus',{exact:true}).filter({visible:true}).click();await page.waitForFunction(()=>window.values.x.left.operation==='modulo');
  await x.getByRole('spinbutton').nth(2).fill('15');await page.keyboard.press('Tab');await typeButton(y).first().click();await menuStable();await page.getByRole('menuitem',{name:'Variable',exact:true}).filter({visible:true}).last().click();
@@ -43,6 +58,7 @@ try{const page=await browser.newPage({viewport:{width:850,height:700}}),errors=[
  const beforeOperator=await page.evaluate(()=>structuredClone(window.values.x));
  await x.getByRole('button',{name:'Change or remove operator'}).last().click();await menuStable();
  for(const name of ['Number','Variable','Constant','Property','Engine Field','Expression','Direction'])assert.equal(await page.locator('.numeric-operator-menu:visible').last().getByRole('menuitem',{name,exact:true}).count(),0,'operator menu must start at Math');
+ await checkSubmenuHover();
  await page.getByText('Math',{exact:true}).filter({visible:true}).last().hover();await page.getByText('Multiply',{exact:true}).filter({visible:true}).last().click();await page.waitForFunction(()=>window.values.x.operation==='multiply');
  const replaced=await page.evaluate(()=>window.values.x);assert.deepEqual(replaced.left,beforeOperator.left);assert.deepEqual(replaced.right,beforeOperator.right);
  await x.getByRole('button',{name:'Change or remove operator'}).first().click();await menuStable();await page.getByRole('menuitem',{name:'Remove',exact:true}).filter({visible:true}).last().click();await page.waitForFunction(()=>window.values.x.left.kind==='number');
@@ -50,16 +66,21 @@ try{const page=await browser.newPage({viewport:{width:850,height:700}}),errors=[
  await x.getByRole('button',{name:'Change or remove operator'}).click();await menuStable();await page.getByRole('menuitem',{name:'Remove',exact:true}).filter({visible:true}).last().click();await page.waitForFunction(()=>window.values.x.kind==='number');assert.deepEqual(await page.evaluate(()=>window.values.x),{kind:'number',value:3});
  await typeButton(y).first().click();await menuStable();await page.getByRole('menuitem',{name:'Direction',exact:true}).filter({visible:true}).last().click();
  assert.equal(await y.getByRole('radio').count(),4);assert.equal(await y.getByRole('combobox').count(),0);
+ for(const [name,value] of [['Left',3],['Up',0],['Down',2],['Right',1]]) {
+  await y.getByRole('radio',{name,exact:true}).locator('xpath=ancestor::label').hover();
+  await page.getByRole('tooltip',{name:`${value}: ${name}`,exact:true}).waitFor();
+ }
  await y.evaluate(el=>el.parentElement.style.width='260px');
  const directionBounds=await y.evaluate(el=>{const field=el.getBoundingClientRect();return Array.from(el.querySelectorAll('label.ant-radio-button-wrapper')).map(button=>({right:button.getBoundingClientRect().right,limit:field.right}));});
  assert.ok(directionBounds.every(button=>button.right<=button.limit+1),'direction buttons stay inside a narrow coordinate field');
  await y.evaluate(el=>el.parentElement.style.width='540px');
- await y.locator('label.ant-radio-button-wrapper[title=Down]').click();assert.deepEqual(await page.evaluate(()=>window.values.y),{kind:'direction',direction:'down'});assert.equal(await y.getByRole('radio',{name:'Down',exact:true}).isChecked(),true);
+ await y.getByRole('radio',{name:'Down',exact:true}).locator('xpath=ancestor::label').click();assert.deepEqual(await page.evaluate(()=>window.values.y),{kind:'direction',direction:'down'});assert.equal(await y.getByRole('radio',{name:'Down',exact:true}).isChecked(),true);
  await typeButton(y).first().click();await menuStable();await page.getByText('Expression',{exact:true}).filter({visible:true}).last().click();
  const formulaInput=y.locator('input[aria-label="Expression"]');await formulaInput.fill('($LOCAL0 + 15) * 2');await page.waitForFunction(()=>window.values.y.kind==='formula'&&window.values.y.source==='($LOCAL0 + 15) * 2');
  assert.equal(await y.locator('input').count(),1);assert.equal(await y.getByRole('spinbutton').count(),0);assert.equal(await typeButton(y).textContent(),'\u2211');
  assert.equal((await page.evaluate(()=>window.values.y.variables)).LOCAL0,'local-0');
- await formulaInput.fill('(');assert.equal(await y.getByText('Invalid expression or unknown variable.',{exact:true}).count(),1);await formulaInput.fill('($LOCAL0 + 15) * 2');
+ await formulaInput.fill('');await formulaInput.pressSequentially('($LOCAL0 + 22) * 3',{delay:5});assert.equal(await formulaInput.inputValue(),'($LOCAL0 + 22) * 3');assert.equal(await page.evaluate(()=>window.values.y.source),'($LOCAL0 + 15) * 2','Typing must not publish scene state on each key');await formulaInput.blur();assert.equal(await page.evaluate(()=>window.values.y.source),'($LOCAL0 + 22) * 3','Blur commits the latest text');
+ await formulaInput.fill('(');await y.getByText('Invalid expression or unknown variable.',{exact:true}).waitFor();await formulaInput.fill('($LOCAL0 + 15) * 2');
  await formulaInput.fill('( + 15) * 2');await formulaInput.press('Home');await formulaInput.press('ArrowRight');await page.keyboard.insertText('$');
  await page.getByRole('option',{name:'Local 0',exact:true}).waitFor();await page.getByRole('option',{name:'Local 0',exact:true}).click();
  await page.waitForFunction(()=>window.values.y.source==='($LOCAL0 + 15) * 2');await page.waitForFunction(()=>document.activeElement?.selectionStart===8);

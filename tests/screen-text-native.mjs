@@ -28,7 +28,8 @@ try {
 template<class... T> void quiet_log(const T&...) {}
 #define BN_LOG(...) quiet_log(__VA_ARGS__)
 namespace bn {
-template<int N> struct string : std::string { using std::string::string; using std::string::operator=; int size() const { return int(std::string::size()); } };
+struct istring : std::string { using std::string::string; using std::string::operator=; int size() const { return int(std::string::size()); } virtual int available() const = 0; };
+template<int N> struct string : istring { using istring::istring; using istring::operator=; int available() const override { return N - size(); } };
 using string_view=std::string_view;
 template<class T> struct ivector:std::vector<T> { int size() const { return int(std::vector<T>::size()); } };
 using std::max; using std::clamp;
@@ -41,7 +42,7 @@ struct sprite_font {
 struct sprite_text_generator {
  const sprite_font& selected; std::string painted; int painted_x=0;
  explicit sprite_text_generator(const sprite_font& font):selected(font){}
- const sprite_font& font() const{return selected;} void set_bg_priority(int){} void set_z_order(int){}
+ const sprite_font& font() const{return selected;} void set_bg_priority(int){} void set_z_order(int){} void set_one_sprite_per_character(bool){}
  int width(std::string_view text) const { int result=0; for(unsigned char ch:text) if((ch&0xC0)!=0x80)result+=ch=='i'?3:8; return result; }
  bool generate_top_left_optional(int x,int,std::string_view text,ivector<sprite_ptr>& output) {
   painted=text;painted_x=x;
@@ -52,6 +53,7 @@ struct sprite_text_generator {
 }
 namespace common { const bn::sprite_font fixed_8x16_sprite_font{}, fixed_8x8_sprite_font{}, variable_16x16_sprite_font{}, variable_8x8_sprite_font{}, variable_8x16_sprite_font{}; }
 ${extract('    int utf8_sequence_size(', '    bool utf8_continuation(')}
+${extract('    bool generate_screen_text(', '    bool utf8_continuation(unsigned char value)\n')}
 constexpr int max_dialogue_bytes=255;
 enum class VariableType { number, boolean, string };
 struct VariableDefinition { VariableType type; };
@@ -76,10 +78,14 @@ struct DialogueManager {
  ${header.match(/struct UiElementState \{[\s\S]*?\n    \};/)[0]}
  std::array<UiElementState,16> ui_elements{};
  bn::ivector<bn::sprite_ptr> ui_rendered_sprites;
+ int ui_wave_offsets[128]{};
  const char* last_ui_id=nullptr;
  bool set_ui_text(const UiSetTextEventData&);bool set_ui_hidden(const UiTargetEventData&,bool);bool destroy_ui(const UiTargetEventData&);
  void release_ui_sprites(UiElementState&);void render_ui_text();
+ UiElementState* get_or_create_ui(const char*);
+ void apply_ui_animation_sprites() {}
 };
+${extract('DialogueManager::UiElementState* DialogueManager::get_or_create_ui(', '\n#if GBA_STUDIO_FEATURE_UI_IMAGE')}
 ${['set_ui_text','release_ui_sprites','set_ui_hidden','destroy_ui','render_ui_text'].map(method).join('\n')}
 int main(){
  bn::sprite_text_generator generator(common::fixed_8x16_sprite_font);bn::ivector<bn::sprite_ptr> output;
@@ -96,6 +102,10 @@ int main(){
  std::string long_template;for(int i=0;i<10;++i)long_template+="\u0024{3e089418-5bba-4e48-b24b-3e59e313a9d4}";
  assert(long_template.size()>255);assert(interpolate(long_template.c_str())=="42424242424242424242");
  long_template=std::string(253,'x')+"\u0024{3e089418-5bba-4e48-b24b-3e59e313a9d4}";assert(interpolate(long_template.c_str()).size()==255);
+ bn::string<2048> paged;
+ long_template=std::string(380,'x')+"\\r\\nText";
+ interpolate_into(paged,long_template.c_str(),true);
+ assert(paged.size()==385 && paged[380]=='\\n');
  DialogueManager manager;
  std::string long_ui_template;for(int i=0;i<10;++i)long_ui_template+="\u0024{3e089418-5bba-4e48-b24b-3e59e313a9d4}";
  assert(manager.set_ui_text({"long-template",long_ui_template.c_str(),0,0,"fixed8x16"}));manager.render_ui_text();assert(manager.ui_rendered_sprites.size()==20);

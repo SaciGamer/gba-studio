@@ -4,7 +4,7 @@ import { getWorldHudLayout } from './worldHudLayout';
 const unmeasured = { left: 12, top: 15, right: 12, bottom: 12, width: 0, height: 0, measured: false };
 
 /** Fixed HUDs must use the committed center viewport before the first paint. */
-export default function useWorldOverlayPosition(viewportRef: RefObject<HTMLElement>, loading: boolean, selectedScene = false) {
+export default function useWorldOverlayPosition(viewportRef: RefObject<HTMLElement>, loading: boolean, selectedScene = false, direction: 'ltr' | 'rtl' = 'ltr') {
   const [position, setPosition] = useState(unmeasured);
   const overlayRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -45,6 +45,6 @@ export default function useWorldOverlayPosition(viewportRef: RefObject<HTMLEleme
     while (ancestor) { observer.observe(ancestor); ancestor = ancestor.parentElement; }
     window.addEventListener('resize', update);
     return () => { observer.disconnect(); window.removeEventListener('resize', update); };
-  }, [viewportRef, loading, selectedScene]);
+  }, [viewportRef, loading, selectedScene, direction]);
   return { ...position, overlayRef };
 }

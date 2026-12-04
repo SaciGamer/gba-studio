@@ -1,3 +1,13 @@
+.gba-event-list.ant-collapse,
+.gba-event-list .ant-collapse,
+.gba-event-list .ant-collapse-item,
+.gba-event-list .ant-collapse-header,
+.gba-event-list .ant-collapse-content,
+.gba-event-list .ant-collapse-content-box {
+  /* Ant Design also rounds the last header/content independently of the item. */
+  border-radius: 0 !important;
+}
+
 .gba-event-list .ant-collapse-header {
   position: relative;
   overflow: visible;
@@ -44,4 +54,25 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Some event controls have explicit disabled/color props. The locked fieldset
+   still owns the final appearance and blocks native and custom input alike. */
+.gba-event-fields-disabled .ant-input,
+.gba-event-fields-disabled .ant-input-affix-wrapper,
+.gba-event-fields-disabled .ant-input-number,
+.gba-event-fields-disabled .ant-select-selector,
+.gba-event-fields-disabled .ant-picker,
+.gba-event-fields-disabled .ant-btn {
+  color: var(--gba-event-disabled-text) !important;
+  background: var(--gba-event-disabled-bg) !important;
+  border-color: var(--gba-event-disabled-border) !important;
+  box-shadow: none !important;
+  cursor: not-allowed;
+}
+
+.gba-event-fields-disabled .ant-input-number-input,
+.gba-event-fields-disabled .ant-select-selection-item {
+  color: var(--gba-event-disabled-text) !important;
+  cursor: not-allowed;
 }

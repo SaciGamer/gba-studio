@@ -7,6 +7,7 @@
 #include "save_manager.h"
 #endif
 #include "bn_string.h"
+#include "bn_bg_palettes.h"
 
 #if GBA_STUDIO_FEATURE_VARIABLES
 #include "config_variables.h"
@@ -115,6 +116,9 @@ bool FadeOptionsEventHandler::execute(const void* args)
 {
     const void* const* values = static_cast<const void* const*>(args);
     const char* color = values && values[0] ? static_cast<const char*>(values[0]) : "black";
+#if GBA_STUDIO_FEATURE_HBE
+    HbeManager::instance().set_scene_fade_white(bn::string<16>(color) == "white");
+#else
     if(bn::string<16>(color) == "white")
     {
         bn::blending::set_white_fade_color();
@@ -123,6 +127,7 @@ bool FadeOptionsEventHandler::execute(const void* args)
     {
         bn::blending::set_black_fade_color();
     }
+#endif
     return true;
 }
 
@@ -435,13 +440,25 @@ bool ShooterEventHandler::set_player_enabled(const void* args)
 
 #endif
 #if GBA_STUDIO_FEATURE_DIALOGUE
-bool DialogueEventHandler::display(const DialogueEventData& data)
+bool DialogueEventHandler::display(const DialogueEventData& data, const char* actor_id)
 {
-    return data.text && DialogueManager::instance().show(data.text, data.dialogue_font, data.show_frame, data.horizontal_align, data.vertical_align, data.animate, data.animation_speed, false, data.avatar_image, data.avatar_size, data.avatar_placement, data.avatar_anchor, data.avatar_x, data.avatar_y);
+    return data.text && DialogueManager::instance().show(data.text, data.dialogue_font, data.show_frame, data.rtl, data.horizontal_align, data.vertical_align, data.animate, data.animation_speed, !data.wait_action && !data.confirm_every_three_lines, data.avatar_image, data.avatar_size, data.avatar_placement, data.avatar_anchor, data.avatar_x, data.avatar_y, data.direction, actor_id, data.confirm_every_three_lines, data.initial_animation);
 }
-bool DialogueEventHandler::display(const void* args)
+bool DialogueEventHandler::display(const void* args, const char* actor_id)
 {
-    return args && display(*static_cast<const DialogueEventData*>(args));
+    return args && display(*static_cast<const DialogueEventData*>(args), actor_id);
+}
+bool DialogueEventHandler::reveal_finished()
+{
+    return DialogueManager::instance().manual_reveal_finished();
+}
+bool DialogueEventHandler::set_ui_images(const DialogueSkinEventData& data)
+{
+    return DialogueManager::instance().set_ui_images(data);
+}
+bool DialogueEventHandler::set_ui_images(const void* args)
+{
+    return args && set_ui_images(*static_cast<const DialogueSkinEventData*>(args));
 }
 bool DialogueEventHandler::hide(const void*)
 {
@@ -450,18 +467,25 @@ bool DialogueEventHandler::hide(const void*)
 }
 
 #if GBA_STUDIO_FEATURE_CHOICES
-bool DialogueEventHandler::choice(const DialogueChoiceEventData& data)
+bool DialogueEventHandler::choice(const void* args, const void* owner, const char* actor_id)
 {
-    return DialogueManager::instance().show_choice(data);
-}
-
-bool DialogueEventHandler::choice(const void* args)
-{
-    return args && choice(*static_cast<const DialogueChoiceEventData*>(args));
+    return args && DialogueManager::instance().show_choice(*static_cast<const DialogueChoiceEventData*>(args), owner, actor_id);
 }
 
 #endif
 #if GBA_STUDIO_FEATURE_UI
+#if GBA_STUDIO_FEATURE_UI_IMAGE
+bool UiEventHandler::set_image(const void* args)
+{
+    return args && DialogueManager::instance().set_ui_image(*static_cast<const UiSetImageEventData*>(args));
+}
+
+bool UiEventHandler::animate_image(const void* args)
+{
+    return args && DialogueManager::instance().animate_ui_image(*static_cast<const UiImageAnimationEventData*>(args));
+}
+#endif
+
 bool UiEventHandler::set_text(const UiSetTextEventData& data)
 {
     return DialogueManager::instance().set_ui_text(data);
@@ -555,13 +579,32 @@ bool HbeEventHandler::execute(const HbeEffectEventData& data)
     if(!data.enabled)
     {
         HbeManager::instance().disable();
+        HbeManager::instance().disable_legacy_spotlight();
         return true;
     }
+    if(data.preset && bn::string<32>(data.preset) == "position_wave")
+        return HbeManager::instance().enable_position_wave(data);
     if(data.preset && bn::string<32>(data.preset) == "palette_wave")
     {
         return HbeManager::instance().enable(data.preset, data.intensity, GraphicsManager::instance().get_layer_palette(data.layer_id));
     }
-    return HbeManager::instance().enable(data.preset, data.intensity);
+    if(data.preset && bn::string<32>(data.preset) == "spotlight")
+        return HbeManager::instance().spotlight(data.intensity, data.center_x, data.center_y, data.radius_x, data.radius_y, true);
+    return HbeManager::instance().enable(data.preset, data.intensity, data.color_start, data.color_end, data.start_line, data.end_line);
+}
+
+bool HbeEventHandler::execute_window(const void* args)
+{
+    if(!args) return false;
+    const auto& data = *static_cast<const HbeEffectEventData*>(args);
+    auto& manager = HbeManager::instance();
+    if(!data.enabled)
+    {
+        manager.disable_spotlight();
+        return true;
+    }
+    return manager.spotlight(data.intensity, data.center_x, data.center_y, data.radius_x, data.radius_y,
+                             false, data.edge_softness, data.actor_id, data.dead_zone_width, data.dead_zone_height);
 }
 
 bool HbeEventHandler::execute(const void* args)
@@ -572,17 +615,24 @@ bool HbeEventHandler::execute(const void* args)
 
 bool BlendEventHandler::set_alpha(const BlendAlphaEventData& data)
 {
-#if GBA_STUDIO_FEATURE_SPRITE_EFFECTS
-    GraphicsManager::instance().set_global_sprite_blending();
-#endif
-    if(data.alpha < 0 || data.alpha > 100) return false;
-    bn::blending::set_transparency_alpha(bn::fixed(data.alpha) / 100);
-    return true;
+    return GraphicsManager::instance().set_scene_blend(data.alpha, data.bottom_alpha);
 }
 
 bool BlendEventHandler::set_alpha(const void* args)
 {
     return args && set_alpha(*static_cast<const BlendAlphaEventData*>(args));
+}
+
+bool BackgroundColorEventHandler::execute(const BackgroundColorEventData& data)
+{
+    if(data.color < 0 || data.color > 32767) return false;
+    bn::bg_palettes::set_transparent_color(bn::color(data.color));
+    return true;
+}
+
+bool BackgroundColorEventHandler::execute(const void* args)
+{
+    return args && execute(*static_cast<const BackgroundColorEventData*>(args));
 }
 
 #if GBA_STUDIO_FEATURE_ACTORS
@@ -618,14 +668,6 @@ bool CameraEventHandler::execute(const CameraEventData& data)
     CameraManager::instance().set_position(data.x, data.y);
     return true;
 }
-#if GBA_STUDIO_FEATURE_DIALOGUE
-bool DialogueEventHandler::show(const void* args)
-{
-    if(!args) return false;
-    const auto& data = *static_cast<const DialogueEventData*>(args);
-    return data.text && DialogueManager::instance().show(data.text, data.dialogue_font, data.show_frame, data.horizontal_align, data.vertical_align, data.animate, data.animation_speed, true);
-}
-#endif
 #if GBA_STUDIO_FEATURE_ACTORS
 bool ActorEventHandler::state(const void* args) {
     if(!args) return false;

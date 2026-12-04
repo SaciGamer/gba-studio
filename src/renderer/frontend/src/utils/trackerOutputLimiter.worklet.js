@@ -18,6 +18,7 @@ class TrackerOutputLimiter extends AudioWorkletProcessor {
     this.mixPhase = sampleRate - this.mixRate;
     this.heldMixSamples = [0, 0];
     this.captureEnabled = options.processorOptions?.musicTestCapture === true;
+    this.captureReportInterval = Math.max(1, Math.trunc(options.processorOptions?.musicTestCaptureReportInterval) || 64);
     this.capturePreLimiter = options.processorOptions?.musicTestCapturePreLimiter === true;
     this.capturePreLimiterStats = options.processorOptions?.musicTestCapturePreLimiterStats === true;
     this.captureFrames = 0;
@@ -93,7 +94,7 @@ class TrackerOutputLimiter extends AudioWorkletProcessor {
       this.captureFrames += count;
     }
     this.blocksSinceReport += 1;
-    if (this.blocksSinceReport >= 64) {
+    if (this.blocksSinceReport >= this.captureReportInterval) {
       const report = { inputPeak: this.inputPeak, outputPeak: this.outputPeak };
       if (this.capturePreLimiterStats && this.preLimiterFrames > 0) {
         report.preLimiterStats = {

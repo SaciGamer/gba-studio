@@ -18,7 +18,7 @@ assert.deepEqual(pending('EVENT_VARIABLE', { variableId: 'v', value: { kind: 'ex
 assert.deepEqual(pending('EVENT_VARIABLE', { variableId: 'v', value: { kind: 'expression', operation: 'abs', left: { kind: 'number', value: 0 } } }), []);
 assert.deepEqual(pending('EVENT_VARIABLE', { variableId: 'v', value: { kind: 'formula', source: '' } }), ['value']);
 assert.deepEqual(pending('EVENT_SAVE_WRITE', { variableIds: ['v'] }), []);
-assert.deepEqual(pending('EVENT_SAVE_LOAD', { variableIds: [] }), ['variableId']);
+assert.deepEqual(pending('EVENT_SAVE_LOAD', { variableIds: [] }), [], 'save-load no longer requires a variable selection');
 assert.deepEqual(pending('EVENT_HIDE_ALL_SPRITES'), []);
 assert.deepEqual(pending('EVENT_PLAY_SOUND', { soundId: 's', group: '' }), []);
 assert.deepEqual(pending('EVENT_CHANGE_LAYER', { backgroundId: null }), []);

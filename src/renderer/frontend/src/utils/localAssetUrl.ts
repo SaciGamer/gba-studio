@@ -19,5 +19,9 @@ export function joinLocalAssetPath(
 ): string {
   if (!directoryPath || !filename) return '';
 
-  return toLocalAssetUrl(`${directoryPath.replace(/[\\/]+$/, '')}\\${filename}`);
+  const directory = directoryPath.replace(/[\\/]+$/, '');
+  if (/^(?:local:\/\/|https?:\/\/|\/assets\/)/.test(directoryPath)) {
+    return `${directory}/${filename.split(/[\\/]/).map(encodeURIComponent).join('/')}`;
+  }
+  return toLocalAssetUrl(`${directory}\\${filename}`);
 }

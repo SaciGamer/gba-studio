@@ -89,6 +89,8 @@ export interface TrackerSample {
   /** XM instrument header name, distinct from each sample's own name. */
   instrumentName?: string;
   sixteenBit: boolean;
+  /** PCM editor availability when canonical storage uses a different bit depth than its source module. */
+  pcmEditable?: boolean;
   stereo?: boolean;
   volume?: number;
   /** Maxmod MAS sample-global volume (0..64), separate from default note volume. */

@@ -1,18 +1,10 @@
 import { isModalOpen } from '@/utils/isModalOpen';
+import { previewBackgroundColor } from '../../../../../shared/backgroundColor';
 import useAppContexts from '@/providers/contexts/AppContexts';
 import { ISceneSettings, IScriptsElement } from '@/providers/contexts/interfaces/ISceneElement';
 import { useI18n } from '@/i18n/I18n';
-import {
-  AimOutlined,
-  AppstoreAddOutlined,
-  AuditOutlined,
-  BorderOutlined,
-  DeleteOutlined,
-  LinkOutlined,
-  PictureFilled,
-  PlusSquareFilled,
-  TableOutlined,
-} from '@ant-design/icons';
+import { PictureFilled } from '@/components/common/EditorIcons';
+import { BrickWall, Grid2X2, Image, Link, MousePointer2, Plus, Trash2, UserRound, Zap } from 'lucide-react';
 import {
   Background,
   BackgroundVariant,
@@ -71,6 +63,7 @@ interface SceneWorldGraphProps {
 
 function SceneNodeCard({ data, selected }: NodeProps<SceneFlowNode>) {
   const { token } = theme.useToken();
+  const { settings } = useAppContexts();
   const { scene, previewUrl, transitions, imageWidth, imageHeight, selectionRole } = data;
   const secondarySelected = selectionRole === 'secondary';
   const cardWidth = Math.max(270, Math.min(imageWidth + 32, 640));
@@ -93,7 +86,7 @@ function SceneNodeCard({ data, selected }: NodeProps<SceneFlowNode>) {
       }}
     >
       <Handle type="target" position={Position.Left} style={{ width: 10, height: 10 }} />
-      <div style={{ position: 'relative', height: previewHeight, overflow: 'hidden', background: token.colorFillQuaternary }}>
+      <div style={{ position: 'relative', height: previewHeight, overflow: 'hidden', background: previewBackgroundColor(settings) }}>
         {previewUrl ? (
           <img src={previewUrl} alt="" draggable={false} style={{ width: '100%', height: '100%', objectFit: 'contain', imageRendering: 'pixelated' }} />
         ) : (
@@ -270,7 +263,7 @@ function WorldGraphCanvas({ resetPanelSize, setShowFloatButton, showFloatButton,
   const addActor = useCallback(() => {
     if (!elementSelected) return;
     const actorId = uuidv4();
-    const actor = { id: actorId, actorId, name: `Actor ${(elementSelected.actors?.length ?? 0) + 1}`, x: 16, y: 16, width: 16, height: 16, direction: 'right' };
+    const actor = { id: actorId, actorId, name: `Actor ${(elementSelected.actors?.length ?? 0) + 1}`, x: 16, y: 16, width: 16, height: 16, direction: 'right', collideActors: true };
     const updated = { ...elementSelected, actors: [...(elementSelected.actors ?? []), actor], _saved: false };
     setScenes(previous => previous.map(scene => scene.id === updated.id ? updated : scene));
     setElementSelected(updated);
@@ -332,16 +325,16 @@ function WorldGraphCanvas({ resetPanelSize, setShowFloatButton, showFloatButton,
   }, [addActor, addTrigger, deleteSelected, elementSelected, setSettingUtils]);
 
   const actions: IActions[] = [
-    { key: 'select', icon: <AimOutlined />, tooltip: `${t('world.select')} (V)`, active: settingUtils.activeButton === 'select' },
-    { key: 'add', type: SubMenuType.DROPDOWN, icon: <AppstoreAddOutlined />, active: settingUtils.activeButton === 'add', subMenu: { items: [
-      { key: 'Scene', icon: <PictureFilled />, tooltip: `${t('world.addScene')} (S)`, active: settingUtils.activeSubButton === 'Scene', onClick: () => undefined },
-      { key: 'Actor', icon: <AuditOutlined />, tooltip: `${t('world.addActor')} (A)`, active: false, disabled: !elementSelected, onClick: addActor },
-      { key: 'Trigger', icon: <PlusSquareFilled />, tooltip: `${t('world.addTrigger')} (T)`, active: false, disabled: !elementSelected, onClick: addTrigger },
+    { key: 'select', icon: <MousePointer2 size="1em" aria-hidden />, tooltip: `${t('world.select')} (V)`, active: settingUtils.activeButton === 'select' },
+    { key: 'add', type: SubMenuType.DROPDOWN, icon: <Plus size="1em" aria-hidden />, active: settingUtils.activeButton === 'add', subMenu: { items: [
+      { key: 'Scene', icon: <Image size="1em" aria-hidden />, tooltip: `${t('world.addScene')} (S)`, active: settingUtils.activeSubButton === 'Scene', onClick: () => undefined },
+      { key: 'Actor', icon: <UserRound size="1em" aria-hidden />, tooltip: `${t('world.addActor')} (A)`, active: false, disabled: !elementSelected, onClick: addActor },
+      { key: 'Trigger', icon: <Zap size="1em" aria-hidden />, tooltip: `${t('world.addTrigger')} (T)`, active: false, disabled: !elementSelected, onClick: addTrigger },
     ] } },
-    { key: 'connections', icon: <LinkOutlined />, tooltip: t('world.connections'), active: showConnections, onClick: () => setShowConnections(value => !value) },
-    { key: 'grid', icon: <TableOutlined />, tooltip: t('world.grid'), active: snapToGrid, onClick: () => setSnapToGrid(value => !value) },
-    { key: 'collision', icon: <BorderOutlined />, tooltip: 'Collision', disabled: !elementSelected, onClick: () => { setSettingUtils(previous => ({ ...previous, activeButton: 'collision', activeSubButton: '' })); onOpenSceneEditor('collision'); } },
-    { key: 'delete', icon: <DeleteOutlined />, tooltip: t('common.delete'), disabled: !elementSelected, onClick: deleteSelected },
+    { key: 'connections', icon: <Link size="1em" aria-hidden />, tooltip: t('world.connections'), active: showConnections, onClick: () => setShowConnections(value => !value) },
+    { key: 'grid', icon: <Grid2X2 size="1em" aria-hidden />, tooltip: t('world.grid'), active: snapToGrid, onClick: () => setSnapToGrid(value => !value) },
+    { key: 'collision', icon: <BrickWall size="1em" aria-hidden />, tooltip: 'Collision', disabled: !elementSelected, onClick: () => { setSettingUtils(previous => ({ ...previous, activeButton: 'collision', activeSubButton: '' })); onOpenSceneEditor('collision'); } },
+    { key: 'delete', icon: <Trash2 size="1em" aria-hidden />, tooltip: t('common.delete'), disabled: !elementSelected, onClick: deleteSelected },
   ];
 
   const onPaneClick = useCallback((event: React.MouseEvent) => {
