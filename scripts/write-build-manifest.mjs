@@ -10,7 +10,7 @@ if (![platform, architecture, version, commit, outputDirectory].every(Boolean)) 
 
 const packageExtensions = new Set(['.appimage', '.deb', '.dmg', '.exe', '.snap', '.zip']);
 const requiredFormats = {
-  windows: ['.exe', '.zip'],
+  windows: ['-installer.exe', '-standalone.exe', '.zip'],
   linux: ['.appimage', '.deb', '.snap'],
   macos: ['.dmg', '.zip'],
 };
@@ -28,9 +28,10 @@ const packages = entries
   .map(entry => path.join(root, entry.name))
   .sort((left, right) => left.localeCompare(right));
 if (!packages.length) throw new Error(`No distributable packages found under ${root}`);
-const formats = new Set(packages.map(filePath => path.extname(filePath).toLowerCase()));
 for (const requiredFormat of requiredFormats[platform] ?? []) {
-  if (!formats.has(requiredFormat)) throw new Error(`Missing ${requiredFormat} package for ${platform}/${architecture}`);
+  if (!packages.some(filePath => path.basename(filePath).toLowerCase().endsWith(requiredFormat))) {
+    throw new Error(`Missing ${requiredFormat} package for ${platform}/${architecture}`);
+  }
 }
 if (!requiredFormats[platform]) throw new Error(`Unsupported package platform: ${platform}`);
 

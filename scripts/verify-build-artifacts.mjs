@@ -9,7 +9,7 @@ if (![artifactsDirectory, expectedVersion, expectedCommit].every(Boolean)) {
   throw new Error('Usage: node scripts/verify-build-artifacts.mjs <artifacts-directory> <version> <commit>');
 }
 
-const expectedTargets = new Set(['windows/x64', 'linux/x64', 'macos/x64']);
+const expectedTargets = new Set(['windows/x64', 'windows/x86', 'linux/x64', 'macos/x64']);
 const artifactRoot = path.resolve(artifactsDirectory);
 const artifactDirectories = (await readdir(artifactRoot, { withFileTypes: true }))
   .filter(entry => entry.isDirectory())

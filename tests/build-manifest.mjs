@@ -10,7 +10,8 @@ const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'gba-build-manifest-'));
 const version = '0.6.0-test';
 const commit = '1234567890abcdef1234567890abcdef12345678';
 const targets = [
-  { platform: 'windows', architecture: 'x64', packages: ['app.exe', 'app.zip'] },
+  { platform: 'windows', architecture: 'x64', packages: ['app-installer.exe', 'app-standalone.exe', 'app.zip'] },
+  { platform: 'windows', architecture: 'x86', packages: ['app-installer.exe', 'app-standalone.exe', 'app.zip'] },
   { platform: 'linux', architecture: 'x64', packages: ['app.AppImage', 'app.deb', 'app.snap'] },
   { platform: 'macos', architecture: 'x64', packages: ['app.dmg', 'app.zip'] },
 ];
@@ -39,7 +40,8 @@ try {
   const releaseAssets = path.join(temporary, 'release-assets');
   const collected = run('scripts/collect-release-assets.mjs', artifactsRoot, releaseAssets);
   assert.equal(collected.status, 0, collected.stderr || collected.stdout);
-  assert.equal(fs.readdirSync(releaseAssets).length, 13);
+  assert.equal(fs.readdirSync(releaseAssets).length, 19);
+  assert.ok(fs.existsSync(path.join(releaseAssets, 'windows-x86-app-standalone.exe')));
   assert.ok(fs.existsSync(path.join(releaseAssets, 'windows-x64-build-manifest.json')));
   assert.ok(fs.existsSync(path.join(releaseAssets, 'linux-x64-checksums-sha256.txt')));
 

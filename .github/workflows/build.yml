@@ -37,6 +37,11 @@ jobs:
             script: build:linux
             platform: linux
             architecture: x64
+          - name: windows-x86
+            runner: windows-2022
+            script: build:win32
+            platform: windows
+            architecture: x86
           - name: macos-x64
             runner: macos-15-intel
             script: build:mac
@@ -67,7 +72,7 @@ jobs:
         run: node -e "require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + require('./package.json').version + String.fromCharCode(10))"
 
       - name: Build distributable packages
-        run: yarn ${{ matrix.script }}
+        run: yarn ${{ matrix.script }} --publish never
 
       - name: Check that bundled ImageMagick runs on the target OS
         run: node --input-type=module -e "import { execFileSync } from 'node:child_process'; import { bundledImageMagick } from './dist/main/utils/bundledImageMagick.js'; const executable = bundledImageMagick(process.cwd()); if (!executable) throw new Error('Bundled ImageMagick executable is missing'); execFileSync(executable, ['-version'], { stdio:'inherit' })"
