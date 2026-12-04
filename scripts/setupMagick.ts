@@ -14,6 +14,24 @@ function cleanDir(dir: string) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
+function copyMacX11Dependencies(executable: string, libraryDir: string) {
+  const pending = [executable, ...fs.readdirSync(libraryDir)
+    .filter(name => name.endsWith(".dylib"))
+    .map(name => path.join(libraryDir, name))];
+  const copied = new Set<string>();
+  for (const binary of pending) {
+    const links = execFileSync("otool", ["-L", binary], { encoding: "utf8" });
+    for (const line of links.split("\n")) {
+      const source = line.trim().split(" (")[0];
+      if (!source.startsWith("/opt/X11/lib/") || !source.endsWith(".dylib") || copied.has(source)) continue;
+      copied.add(source);
+      const destination = path.join(libraryDir, path.basename(source));
+      fs.copyFileSync(source, destination);
+      pending.push(destination);
+    }
+  }
+}
+
 async function setupMagick() {
   const hostTarget = process.platform === "win32"
     ? (process.arch === "ia32" ? "win32" : "win64")
@@ -39,6 +57,7 @@ async function setupMagick() {
       console.log("Extracting ImageMagick for:", target);
       await decompress(path.join(__dirname, "..", "tools/image-magick/", "apple-magick.tar.gz"), dest);
       const executable = path.join(dest, "ImageMagick-7.0.10", "bin", "magick");
+      copyMacX11Dependencies(executable, path.join(path.dirname(executable), "..", "lib"));
       fs.renameSync(executable, executable + "-bin");
       fs.chmodSync(executable + "-bin", 0o755);
       fs.writeFileSync(executable, [
