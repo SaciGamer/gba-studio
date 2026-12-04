@@ -39,7 +39,6 @@ export function composeReleaseNotes({ tagName, releaseDate, packageVersion, chan
     ...sections.flatMap(section => [`## ${section.title}`, section.content]),
     '## Validation',
     '- Pull request quick checks passed.',
-    '- The full Electron regression passed.',
     '- Windows x64, Linux x64 and macOS x64 packages were built and their SHA-256 manifests verified.',
     '## What\'s Changed',
     generated.changes,

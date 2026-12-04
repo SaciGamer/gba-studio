@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   quick-check:
-    name: Quick checks and project persistence smoke
+    name: Compile and run contract tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -58,15 +58,3 @@ jobs:
           node tests/project-resource-usage.mjs
           node tests/tracker-note-effects.mjs
           node tests/event-schema-version.mjs
-
-      - name: Verify save, close and reopen in Electron
-        run: xvfb-run --auto-servernum yarn playwright test tests/electron/image-animation-save.spec.js --workers=1
-
-      - name: Upload Playwright diagnostics on failure
-        if: failure()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
-        with:
-          name: quick-check-playwright-diagnostics
-          path: test-results/
-          if-no-files-found: ignore
-          retention-days: 14

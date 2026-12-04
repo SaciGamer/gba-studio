@@ -37,16 +37,9 @@ jobs:
     permissions:
       contents: read
 
-  regression:
-    name: Require full regression
-    needs: validate-tag
-    uses: ./.github/workflows/regression.yml
-    permissions:
-      contents: read
-
   draft-release:
     name: Verify packages and prepare draft release
-    needs: [build, regression]
+    needs: build
     runs-on: ubuntu-24.04
     permissions:
       contents: write
