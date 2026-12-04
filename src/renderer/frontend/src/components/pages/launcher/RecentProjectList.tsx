@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { CloseOutlined, DeleteOutlined } from '@/components/common/EditorIcons';
 import { Button, message, Layout, List, Typography } from 'antd';
-import cartuchoGBA from '@/img/cartuchoGBA.png';
+import cartuchoGBA from '@/img/CartuchoGBA.png';
 import cartridgeShell from '@/img/CartuchoGBASemFundo.png';
 import { AntdToken } from '../../common/AntDToken';
 import { useI18n } from '@/i18n/I18n';
