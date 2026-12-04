@@ -71,6 +71,10 @@ jobs:
         id: metadata
         run: node -e "require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + require('./package.json').version + String.fromCharCode(10))"
 
+      - name: Install XQuartz libraries for the macOS bundle
+        if: matrix.platform == 'macos'
+        run: test -f /opt/X11/lib/libXt.6.dylib || brew install --cask xquartz
+
       - name: Build distributable packages
         run: yarn ${{ matrix.script }} --publish never
 
