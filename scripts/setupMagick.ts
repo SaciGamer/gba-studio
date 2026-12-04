@@ -1,6 +1,7 @@
 import decompress from "decompress";
 import path from "path";
 import fs from "fs";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "url";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -34,16 +35,37 @@ async function setupMagick() {
       console.log("Extracting ImageMagick for:", target);
       await decompress(path.join(__dirname, "..", "tools/image-magick/", "win-magick-x86.zip"), dest);
       break;
-    case "darwin":
+    case "darwin": {
       console.log("Extracting ImageMagick for:", target);
       await decompress(path.join(__dirname, "..", "tools/image-magick/", "apple-magick.tar.gz"), dest);
-      fs.chmodSync(path.join(dest, "ImageMagick-7.0.10", "bin", "magick"), 0o755);
+      const executable = path.join(dest, "ImageMagick-7.0.10", "bin", "magick");
+      fs.renameSync(executable, executable + "-bin");
+      fs.chmodSync(executable + "-bin", 0o755);
+      fs.writeFileSync(executable, [
+        '#!/bin/sh',
+        'bin_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1',
+        'export MAGICK_HOME="$bin_dir/.."',
+        'export DYLD_LIBRARY_PATH="$MAGICK_HOME/lib"',
+        'exec "$bin_dir/magick-bin" "$@"',
+        '',
+      ].join('\n'), { mode: 0o755 });
       break;
-    case "linux":
+    }
+    case "linux": {
       console.log("Extracting ImageMagick for:", target);
-      fs.copyFileSync(path.join(__dirname, "..", "tools/image-magick/", "magick"), path.join(dest, "magick"));
-      fs.chmodSync(path.join(dest, "magick"), 0o755);
+      const image = path.join(dest, "magick.AppImage");
+      fs.copyFileSync(path.join(__dirname, "..", "tools/image-magick/", "magick"), image);
+      fs.chmodSync(image, 0o755);
+      execFileSync(image, ["--appimage-extract"], { cwd: dest, stdio: ["ignore", "ignore", "inherit"] });
+      fs.unlinkSync(image);
+      fs.writeFileSync(path.join(dest, "magick"), [
+        '#!/bin/sh',
+        'tool_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1',
+        'exec "$tool_dir/squashfs-root/AppRun" "$@"',
+        '',
+      ].join('\n'), { mode: 0o755 });
       break;
+    }
     default:
       console.error("Plataforma não suportada:", target);
       process.exit(1);
