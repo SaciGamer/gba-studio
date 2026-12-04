@@ -1,6 +1,7 @@
 {
     "name":  "gba-studio",
     "author":  "GBA Studio",
+    "homepage":  "https://github.com/SaciGamer/gba-studio",
     "productName":  "GBA Studio",
     "description":  "Project for creating and compiling GBA",
     "version":  "0.6.0",
@@ -101,6 +102,7 @@
                               "signAndEditExecutable":  true
                           },
                   "linux":  {
+                                "maintainer":  "GBA Studio <163857803+SaciGamer@users.noreply.github.com>",
                                 "icon":  "icon/defaultImgIcon.png",
                                 "artifactName":  "gba-studio-linux-${arch}-installer.${ext}",
                                 "target":  [
