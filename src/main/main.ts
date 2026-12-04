@@ -5,6 +5,7 @@ import { SFX_LIMITS, LEGACY_SFX_MAX_FREQUENCY, generateSfx, isSfxWaveform, isSfx
 import { deleteImageAsset, ensureImageAssetCatalog, readImageAssetCatalog, renameImageAssetIdentity, updateImageAssetRecord, updateRenamedImageReferences } from './services/imageAssetCatalog';
 import { IMAGE_PALETTE_FOLDERS, normalizeImagePaletteTreatment } from '../shared/imagePaletteTreatment';
 import { prepareTreatedImage } from './utils/builders/treatedImagePalette';
+import { bundledImageMagick } from './utils/bundledImageMagick';
 import { IMAGE_ASSET_FOLDERS, findImageAsset, imageAssetFilename } from '../shared/imageAssetIdentity';
 import { app, BrowserWindow, Menu, ipcMain, dialog, shell, protocol, clipboard } from 'electron';
 import path from 'path';
@@ -1219,11 +1220,7 @@ ipcMain.handle('export-executable', () => runExclusiveExport(async () => {
         const findBundledAsset = (filename: string) => cartridgeAssets.map(directory => path.join(directory, filename)).find(candidate => fs.existsSync(candidate));
         const baseCartridge = findBundledAsset('CartuchoGBA.png');
         const cartridgeShell = findBundledAsset('CartuchoGBASemFundo.png');
-        const magickCandidates = [
-          path.join(appRoot, 'bin', 'image-magick', 'magick.exe'),
-          path.join(process.resourcesPath ?? '', 'bin', 'image-magick', 'magick.exe'),
-        ];
-        const magick = magickCandidates.find(candidate => fs.existsSync(candidate));
+        const magick = bundledImageMagick(process.resourcesPath, appRoot, path.resolve(__dirname, '../..'));
         if (baseCartridge && cartridgeShell && magick) {
           const output = path.join(destinationDir, `${name}-cartridge-cover.png`);
           await execFileAsync(magick, [
@@ -1727,11 +1724,7 @@ ipcMain.handle('get-treated-image', async (_event, source: unknown) => {
   const record = projectImagePaletteRecord(source);
   const options = normalizeImagePaletteTreatment(record?.asset.paletteTreatment);
   if (!record || (!options.equalize && !options.limit)) return null;
-  const magick = [
-    path.join(app.getAppPath(), 'bin', 'image-magick', 'magick.exe'),
-    path.resolve(__dirname, '../../bin/image-magick/magick.exe'),
-    path.join(process.resourcesPath ?? '', 'bin', 'image-magick', 'magick.exe'),
-  ].find(filename => fs.existsSync(filename));
+  const magick = bundledImageMagick(process.resourcesPath, app.getAppPath(), path.resolve(__dirname, '../..'));
   if (!magick) throw new Error('ImageMagick is unavailable');
   const bitmap = await prepareTreatedImage(record.filename, magick, options);
   return `data:image/bmp;base64,${bitmap.toString('base64')}`;

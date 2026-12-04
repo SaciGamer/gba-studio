@@ -35,12 +35,7 @@ import { isTrackerMusic, readAudioAssets } from '../../services/audioAssetCatalo
 
 
 
-// AssetBuilder is also used by build verification outside Electron.  Its tool
-// lookup needs the same answer as electron-is-dev without requiring Electron
-// merely to load this file.
-const isDev = process.env.ELECTRON_IS_DEV !== undefined
-  ? Number.parseInt(process.env.ELECTRON_IS_DEV, 10) === 1
-  : process.defaultApp === true;
+import { bundledImageMagick } from '../bundledImageMagick';
 
 export interface AssetCopyOptions {
   onProgress?: (message: string, key: string, name: string) => void;
@@ -1308,17 +1303,14 @@ export class AssetBuilder {
 
   private getMagickPath(): string {
     if (this.magickPath) return this.magickPath;
-    const executable = process.platform === 'win32' ? 'magick.exe' : 'magick';
-    const localCandidates = [
-      path.resolve(this.__dirname, 'bin', 'image-magick', executable),
-      path.resolve(this.__dirname, '..', 'bin', 'image-magick', executable),
-      path.resolve(this.__dirname, '..', '..', '..', '..', 'bin', 'image-magick', executable),
-    ];
-    const localPath = localCandidates.find(candidate => fs.existsSync(candidate));
-    if (localPath) return localPath;
-    return isDev
-      ? path.join(this.__dirname, '..', 'bin', 'image-magick', executable)
-      : path.join(process.resourcesPath ?? '', 'bin', 'image-magick', executable);
+    const executable = bundledImageMagick(
+      process.resourcesPath,
+      this.__dirname,
+      path.resolve(this.__dirname, '..'),
+      path.resolve(this.__dirname, '../../../..'),
+    );
+    if (!executable) throw new Error('Bundled ImageMagick executable was not found');
+    return executable;
   }
 
   private async createPaletteImage(destination: string, colors: unknown[]): Promise<void> {

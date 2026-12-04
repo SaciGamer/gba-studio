@@ -467,7 +467,7 @@ async function generateButanoAssetHeaders(buildDir: string, outputBuildDir: stri
 
   const gritExecutable = resolveToolExecutable('grit');
   const audioToolExecutable = resolveToolExecutable('mmutil');
-  const pythonExecutable = process.env.PYTHON || 'python';
+  const pythonExecutable = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 
   const args = [
     '-u', '-B', assetToolPath,

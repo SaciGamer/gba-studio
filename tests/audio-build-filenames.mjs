@@ -12,6 +12,7 @@ import { DiskAssetCache } from '../dist/main/utils/builders/DiskAssetCache.js';
 import { parseTrackerModule, parseXmSamples } from '../dist/renderer/frontend/src/utils/trackerModule.js';
 
 const root = path.resolve(import.meta.dirname, '..');
+const imageMagick = path.join(root, 'bin/image-magick', process.platform === 'win32' ? 'magick.exe' : 'magick');
 const template = path.join(root, 'tools/butano/template');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'gba-audio-names-'));
 try {
@@ -39,7 +40,7 @@ try {
   previousAudioCache.finish();
   fs.writeFileSync(path.join(assets, 'musics', 'Theme.wav'), 'preview-only WAV with a matching sound name');
   fs.copyFileSync(path.join(assets, 'sounds/Theme.WAV'), path.join(output, 'audio/Theme.WAV'));
-  const copy = () => new AssetBuilder(root, output, path.join(root, 'bin/image-magick/magick.exe'))
+  const copy = () => new AssetBuilder(root, output, imageMagick)
     .copyAssets(assets, [], { preserveStructure: false });
   assert.equal((await copy()).copiedCount, entries.length);
   assert.deepEqual(fs.readdirSync(path.join(output, 'audio')).sort(), entries.map(([, name]) => name).sort());
@@ -64,7 +65,7 @@ try {
   assert.ok(devkit, 'DEVKITPRO must point to the installation containing mmutil');
   const mmutil = path.resolve(devkit, 'tools/bin', process.platform === 'win32' ? 'mmutil.exe' : 'mmutil');
   const butanoTools = path.join(root, 'tools/butano/butano/tools');
-  const buildAudio = () => execFileSync(process.env.PYTHON || 'python', ['-B', '-c',
+  const buildAudio = () => execFileSync(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), ['-B', '-c',
     'import sys; sys.path.insert(0, sys.argv[1]); from butano_audio_tool import process_audio; process_audio("maxmod", sys.argv[2], "audio", "build")',
     butanoTools, mmutil], { cwd: output, windowsHide: true });
   buildAudio();
@@ -112,7 +113,7 @@ try {
   assert.equal(soundResource.id, sound.id);
   assert.equal(soundResource.path, 'assets/sounds/Effect.wav');
   assert.equal(toRuntimeResource(soundResource), null);
-  const renamedAssets = new AssetBuilder(root, output, path.join(root, 'bin/image-magick/magick.exe'));
+  const renamedAssets = new AssetBuilder(root, output, imageMagick);
   await renamedAssets.copyAssets(assets, [], { preserveStructure: false });
   assert.equal(renamedAssets.musicSymbols.get(id), 'renamed_stage');
   assert.equal(renamedAssets.soundSymbols.get(sound.id), 'effect');
