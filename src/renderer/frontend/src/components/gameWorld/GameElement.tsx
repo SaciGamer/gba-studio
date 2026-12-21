@@ -16,7 +16,7 @@ import { useGameElementContexts } from '@/providers/contexts/AppContexts';
 import { useI18n } from '@/i18n/I18n';
 import { publishSceneColorBudget } from '@/utils/sceneColorBudgets';
 import { usesIndexedBackgroundColorBudget } from '@/utils/sceneColorBudgetEligibility';
-import { ETypeScene, IBackgroundElement, ISceneActor, ISceneSettings } from '@/providers/contexts/interfaces/ISceneElement';
+import { ETypeScene, IBackgroundElement, ISceneActor, ISceneSettings, ISceneTrigger } from '@/providers/contexts/interfaces/ISceneElement';
 import { EditOutlined, EyeInvisibleOutlined, PlaySquareTwoTone, WarningOutlined } from '@/components/common/EditorIcons';
 import { Badge, Button, Tooltip, message } from 'antd';
 import { Content } from 'antd/es/layout/layout';
@@ -1703,7 +1703,8 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
       } else {
         const template = prefab.trigger ?? {};
         const width = Math.max(8, Number(template.width) || 32), height = Math.max(8, Number(template.height) || 32);
-        const trigger = { ...template, id, sceneId: sceneElement.id, prefabId: prefab.id, name: prefab.name, x: Math.min(x, Math.max(0, sceneElement.width - width)), y: Math.min(y, Math.max(0, sceneElement.height - height)), width, height,
+        const trigger: ISceneTrigger = { ...template, activation: template.activation ?? 'enter', enabled: template.enabled ?? true,
+          once: template.once ?? false, cooldownFrames: template.cooldownFrames ?? 0, id, sceneId: sceneElement.id, prefabId: prefab.id, name: prefab.name, x: Math.min(x, Math.max(0, sceneElement.width - width)), y: Math.min(y, Math.max(0, sceneElement.height - height)), width, height,
           onEnterScript: clonePrefabEvents(template.onEnterScript) ?? [], onLeaveScript: clonePrefabEvents(template.onLeaveScript) ?? [], onInteractScript: clonePrefabEvents(template.onInteractScript) ?? [], onInitScript: clonePrefabEvents(template.onInitScript) ?? [], onUpdateScript: clonePrefabEvents(template.onUpdateScript) ?? [] };
         const updated = { ...sceneElement, triggers: [...(sceneElement.triggers ?? []), trigger], _saved: false };
         setElementSelected(updated);
