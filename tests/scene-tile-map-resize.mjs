@@ -43,7 +43,7 @@ const js = (await transform(handler, { loader: 'ts' })).code;
 let saved = [scene], selected = scene;
 const resizeFromPanel = new Function('resizeSceneTileMaps', 'scenes', 'elementSelected', 'TILE_SIZE', 'setMapWidth', 'setMapHeight', 'setElementSelected', 'setScenes', js + '; return handleMapSizeChange;')(
   resizeSceneTileMaps, saved, selected, 8, () => {}, () => {}, value => { selected = value; }, update => { saved = update(saved); });
-resizeFromPanel('width', 320, scene.id);
+resizeFromPanel('width', 40, scene.id); // 40 tiles = 320 pixels
 assert.deepEqual(saved[0].backgrounds[0].tileMapCellOverrides.map(cell => cell.index), [45, 85]);
 assert.deepEqual(selected, saved[0], 'Selected scene and saved scene must use the same remapped attributes');
 assert.equal(saved[0]._saved, false);

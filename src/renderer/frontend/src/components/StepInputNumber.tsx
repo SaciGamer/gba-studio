@@ -1,11 +1,9 @@
-import { InputNumber as AntInputNumber } from 'antd';
+import { InputNumber as AntInputNumber, type InputNumberProps } from 'antd';
 import { ConfigProvider, Space } from 'antd';
-import React, { useEffect, useState } from 'react';
-
-type StepInputNumberProps = React.ComponentProps<typeof AntInputNumber>;
+import { useEffect, useState } from 'react';
 
 /** InputNumber with a consistent fine/coarse increment across the editor. */
-const StepInputNumber: React.FC<StepInputNumberProps> = ({ step, addonBefore, className, style, ...props }) => {
+const StepInputNumber = <T extends number | string = number | string,>({ step, addonBefore, className, style, ...props }: InputNumberProps<NoInfer<T>>) => {
   const [ctrlPressed, setCtrlPressed] = useState(false);
   const requestedStep = typeof step === 'number' ? step : Number(step);
   // Preserve an explicit step for fields with domain-specific increments.
@@ -28,7 +26,7 @@ const StepInputNumber: React.FC<StepInputNumberProps> = ({ step, addonBefore, cl
     };
   }, []);
 
-  const input = <ConfigProvider direction="ltr"><AntInputNumber
+  const input = <ConfigProvider direction="ltr"><AntInputNumber<T>
     dir="ltr"
     {...props}
     className={className}

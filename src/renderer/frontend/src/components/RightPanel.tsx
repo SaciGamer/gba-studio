@@ -1188,7 +1188,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
     const cameraPosition = {
       x: Number(elementSelected.cameraPosition?.x) || 0,
       y: Number(elementSelected.cameraPosition?.y) || 0,
-      [axis]: Number(value) || 0,
+      [axis]: Math.round(value ?? 0),
     };
     const updatedElement = { ...elementSelected, cameraPosition };
     setElementSelected(updatedElement);
@@ -1207,7 +1207,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
     setScenes(previous => previous.map(item => item.id === scene.id ? { ...item, name, _saved: false } : item));
   };
 
-  const handleMapSizeChange = (dimension: 'width' | 'height', value: number, elementId: string) => {
+  const handleMapSizeChange = (dimension: 'width' | 'height', value: number | null, elementId: string) => {
     // World tile editing uses 8×8 GBA tiles. Persist those exact dimensions
     // so reopening a scene does not grow its map by treating them as 16×16.
     const minTiles = dimension === 'width' ? 30 : 20;
@@ -1215,7 +1215,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
     const tileSize = TILE_SIZE;
     
     // Ensure value is multiple of tile size and within bounds
-    const clampedValue = Math.max(minTiles, Math.min(maxTiles, Math.floor(value / tileSize)));
+    const clampedValue = Math.max(minTiles, Math.min(maxTiles, Math.floor(value ?? minTiles)));
     const pixelValue = clampedValue * tileSize;
     
     const latestScene = scenes.find(scene => scene.id === elementId) ?? elementSelected;
@@ -1904,23 +1904,25 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
                   <span><strong>{t("world.properties.mapSizeInTiles")}</strong></span>
                   <Space>
                     <div>
-                      <InputNumber
+                      <InputNumber<number>
+                        precision={0}
                         addonBefore="W"
                         min={30}
                         max={128}
                         value={mapWidth}
-                        onChange={(value) => handleMapSizeChange('width', (value || 30) * TILE_SIZE, elementSelected.id)}
+                        onChange={(value) => handleMapSizeChange('width', value, elementSelected.id)}
                         formatter={(value) => `${value} tiles`}
                         parser={(value) => parseInt(value?.replace(' tiles', '') || '30')}
                       />
                     </div>
                     <div>
-                      <InputNumber
+                      <InputNumber<number>
+                        precision={0}
                         addonBefore="H"
                         min={20}
                         max={128}
                         value={mapHeight}
-                        onChange={(value) => handleMapSizeChange('height', (value || 20) * TILE_SIZE, elementSelected.id)}
+                        onChange={(value) => handleMapSizeChange('height', value, elementSelected.id)}
                         formatter={(value) => `${value} tiles`}
                         parser={(value) => parseInt(value?.replace(' tiles', '') || '20')}
                       />
@@ -2162,14 +2164,16 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
                 {t("world.properties.showCameraOnView")}
               </Checkbox>
               <Flex gap={8} style={{ width: '100%' }}>
-                <InputNumber
+                <InputNumber<number>
+                  precision={0}
                   addonBefore="X"
                   step={1}
                   value={elementSelected.cameraPosition?.x ?? 0}
                   onChange={value => handleChangeCameraPosition('x', value)}
                   style={{ flex: 1, minWidth: 0 }}
                 />
-                <InputNumber
+                <InputNumber<number>
+                  precision={0}
                   addonBefore="Y"
                   step={1}
                   value={elementSelected.cameraPosition?.y ?? 0}
