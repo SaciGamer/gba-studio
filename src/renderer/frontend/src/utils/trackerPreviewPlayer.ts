@@ -21,6 +21,13 @@ import { trackerItEventTriggersNote, trackerItInstrumentMemoryAfterEvent } from 
 import { trackerPreviewPanCompensationGain, trackerPreviewPanPosition } from './trackerPreviewPan';
 import trackerOutputLimiterWorkletUrl from './trackerOutputLimiter.worklet.js?url';
 
+// Web Audio accepts only non-shared buffers. Preserve the exact subarray range.
+export function audioChannelSamples(samples: Float32Array): Float32Array<ArrayBuffer> {
+  return samples.buffer instanceof ArrayBuffer
+    ? new Float32Array(samples.buffer, samples.byteOffset, samples.length)
+    : new Float32Array(samples);
+}
+
 const maxmodMasterVolume = 1024;
 const trackerAuditionGain = 0.65;
 
@@ -189,7 +196,7 @@ export class TrackerPreviewPlayer {
       const bufferRate = maxmodSample?.sampleRate ?? sampleRate;
       const bufferSamples = maxmodSample?.samples ?? convertedSamples;
       const buffer = context.createBuffer(1, bufferSamples.length, bufferRate);
-      buffer.copyToChannel(bufferSamples, 0);
+      buffer.copyToChannel(audioChannelSamples(bufferSamples), 0);
       const source = context.createBufferSource();
       source.buffer = buffer;
       source.playbackRate.value = format === 'S3M' && maxmodSample
@@ -1397,7 +1404,7 @@ const itTremoloPhases = Array.from({ length: channels }, () => 0);
               retriggerVolume = applyTrackerItRetriggerVolume(retriggerVolume, parameter >> 4);
               const retriggerWhen = when + (retriggerIndex + 1) * interval * tickDuration;
               const remainingDuration = Math.max(0.005, noteCut - (retriggerWhen - when));
-              const source: AudioScheduledSourceNode = previousBuffer
+              const source = previousBuffer
                 ? this.context!.createBufferSource()
                 : this.context!.createOscillator();
               if (source instanceof AudioBufferSourceNode && previousBuffer) {
@@ -1827,8 +1834,8 @@ const itTremoloPhases = Array.from({ length: channels }, () => 0);
           const releaseCandidates = trackerEnvelopeFrameTimes(rowTimes, rowTickDurations, rowTickCounts, start, rowIndex, noteWhen, releaseBoundary);
           const keyOffFrame = releaseCandidates.find(frame => frame.time >= keyOffTime - 1e-7);
           if (keyOffFrame) {
-            const fadeoutRate = Math.max(0, instrumentSample.fadeout ?? 0);
-            const fadeoutMaximum = Math.max(1, instrumentSample.fadeoutMaximum ?? 65536);
+            const fadeoutRate = Math.max(0, instrumentSample?.fadeout ?? 0);
+            const fadeoutMaximum = Math.max(1, instrumentSample?.fadeoutMaximum ?? 65536);
             if (nextEventNnaFade) {
               fadeoutStartedAtFrame = keyOffFrame.frame;
               const fadeoutTicks = fadeoutRate > 0 ? Math.ceil(fadeoutMaximum / fadeoutRate) : 0;
@@ -2030,7 +2037,7 @@ const itTremoloPhases = Array.from({ length: channels }, () => 0);
             const bufferRate = maxmodSample?.sampleRate ?? sampleRate;
             const bufferSamples = maxmodSample?.samples ?? convertedSamples;
             const buffer = this.context.createBuffer(1, bufferSamples.length, bufferRate);
-            buffer.copyToChannel(bufferSamples, 0);
+            buffer.copyToChannel(audioChannelSamples(bufferSamples), 0);
             cachedBuffer = { buffer, basePlaybackScale };
             sampleBuffers.set(bufferKey, cachedBuffer);
             audioBufferCacheOrder.push({ sample, key: bufferKey, entry: cachedBuffer });

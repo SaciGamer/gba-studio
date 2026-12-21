@@ -10,7 +10,16 @@ const bundle = await build({
     builder.onLoad({ filter: /.*/, namespace: 'worklet-url' }, () => ({ contents: 'export default "mock-worklet-url";' }));
   } }],
 });
-const { TrackerPreviewPlayer } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const { TrackerPreviewPlayer, audioChannelSamples } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+
+for (const Storage of [ArrayBuffer, SharedArrayBuffer]) {
+  const source = new Float32Array(new Storage(16));
+  source.set([1, 0, -0.5, 1]);
+  const result = audioChannelSamples(source.subarray(1, 3));
+  assert.deepEqual([...result], [0, -0.5]);
+  assert.ok(result.buffer instanceof ArrayBuffer);
+  assert.equal(result.buffer === source.buffer, Storage === ArrayBuffer);
+}
 
 const helperModules = await Promise.all([
   'trackerMaxmodGbaSample.ts',
