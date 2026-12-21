@@ -35,7 +35,7 @@ export function ChangeDefaultPalettesEvent({ event, onValueChange }: BackgroundE
           const label = `${t('events.defaultPalettes.slot')} ${index}`;
           const effectiveId = ids[index] ?? settings?.colorPaletteIds?.[index];
           const missingPalette = Boolean(effectiveId && !library.some(palette => palette.id === effectiveId));
-          return <WarningField key={index} warning={missingPalette} message={t('settings.missingPalette', { id: effectiveId })}><Tooltip title={`${label}: ${selected?.name ?? t('events.defaultPalettes.empty')}`}>
+          return <WarningField key={index} warning={missingPalette} message={t('settings.missingPalette', { id: effectiveId ?? '' })}><Tooltip title={`${label}: ${selected?.name ?? t('events.defaultPalettes.empty')}`}>
             <Select status={missingPalette ? 'warning' : undefined} className={`palette-slot-select${ids[index] ? '' : ' palette-slot-default'}`} aria-label={label} value={ids[index] ?? '__default__'} suffixIcon={null}
               labelRender={() => selected ? <PaletteSwatch colors={selected.colors} /> : <EmptyPaletteSlot index={index} />}
               placeholder={selected ? <PaletteSwatch colors={selected.colors} /> : <EmptyPaletteSlot index={index} />}
@@ -225,7 +225,7 @@ export function ChangePaletteBackgroundEvent({ event, onValueChange }: Backgroun
         const selectedPalette = availablePalettes.find(palette => palette.id === (paletteId ?? `__slot__:${index}`));
         const tooltip = unavailable ? undefined : (selectedPalette?.name ?? 'Select Palette');
         const label = `${t('events.defaultPalettes.slot')} ${index}`;
-        return <WarningField key={index} warning={missingPalette} message={t('settings.missingPalette', { id: savedId })}><Tooltip title={tooltip} placement="left">
+        return <WarningField key={index} warning={missingPalette} message={t('settings.missingPalette', { id: savedId ?? '' })}><Tooltip title={tooltip} placement="left">
           <Select status={missingPalette ? 'warning' : undefined} disabled={unavailable}
             className={`palette-slot-select${savedId ? '' : ' palette-slot-default'}`} aria-label={label}
             suffixIcon={null} value={paletteId ?? '__default__'}

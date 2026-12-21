@@ -25,7 +25,7 @@ export default function VariableTextEvent({ event, onValueChange }: Props) {
   const { t } = useI18n();
   const { variables: globalVariables, settings } = useAppContexts();
   const parameters = useScriptParameterVariables();
-  const variables = { variables: [...parameters, ...globalVariables.variables].filter(isActiveProjectEntry) };
+  const variables = { variables: [...parameters, ...globalVariables.variables.filter(isActiveProjectEntry)] };
   const [fontSources, setFontSources] = useState<Record<string, string>>({});
   const [paletteColors, setPaletteColors] = useState<Record<string, string>>({});
   const [assetReloadVersion, setAssetReloadVersion] = useState(0);

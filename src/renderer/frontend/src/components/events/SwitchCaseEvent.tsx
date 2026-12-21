@@ -7,7 +7,7 @@ export default function SwitchCaseEvent({ event, valueType, onValueChange }: { e
   const { t } = useI18n();
   const stored = event.args?.value as Partial<CaseValue> | undefined;
   const defaultValue = valueType === 'number' ? 0 : valueType === 'boolean' ? false : '';
-  const value: CaseValue = stored?.type === valueType && typeof stored.value === valueType
+  const value: CaseValue = stored?.kind === 'literal' && stored.type === valueType && stored.value !== undefined && typeof stored.value === valueType && (valueType !== 'number' || Number.isFinite(stored.value))
     ? { kind: 'literal', type: valueType, value: stored.value }
     : { kind: 'literal', type: valueType, value: defaultValue };
   const update = (next: CaseValue) => onValueChange(event.id, { value: next });

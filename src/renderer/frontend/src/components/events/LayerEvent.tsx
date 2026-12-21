@@ -79,7 +79,7 @@ export function MoveLayerEvent({ event, onValueChange }: LayerEventProps) {
       {/* Move Layer */}
       <Flex style={{ flex: 1, textAlign: 'start' }}>
         <Form.Item label="X" style={{ flex: 1 }}>
-					<InputNumber
+					<InputNumber<number>
 						addonBefore="X"
 							defaultValue={0}
 							placeholder="X"
@@ -89,7 +89,7 @@ export function MoveLayerEvent({ event, onValueChange }: LayerEventProps) {
 				</Form.Item>
 
 				<Form.Item label="Y" style={{ flex: 1, marginLeft: "10px"  }}>
-					<InputNumber
+					<InputNumber<number>
 							addonBefore="Y"
 							defaultValue={0}
 							placeholder="Y"
@@ -101,7 +101,7 @@ export function MoveLayerEvent({ event, onValueChange }: LayerEventProps) {
 
 			<Flex>
 				<Form.Item label={t("backgrounds.events.speedx")} style={{ flex: 1 }}>
-					<InputNumber
+					<InputNumber<number>
 							addonBefore="Speed X"
 							defaultValue={0}
 							placeholder={t("backgrounds.events.speedx")}
@@ -111,7 +111,7 @@ export function MoveLayerEvent({ event, onValueChange }: LayerEventProps) {
 				</Form.Item>
 
 				<Form.Item label={t("backgrounds.events.speedy")} style={{ flex: 1, marginLeft: "10px"  }}>
-					<InputNumber
+					<InputNumber<number>
 							addonBefore="Speed Y"
 							defaultValue={0}
 							placeholder={t("backgrounds.events.speedy")}
