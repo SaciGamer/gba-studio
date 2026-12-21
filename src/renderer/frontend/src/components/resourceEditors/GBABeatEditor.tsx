@@ -1332,10 +1332,10 @@ export default function GBABeatEditor(props: Props) {
     setOrderDropIndex(null);
   };
   const startTrackerGroupMove = (event: React.PointerEvent<HTMLButtonElement>, row: number, note: number) => {
-    if (trackerTool !== 'select' || selectedNotes.length < 2 || !selectedNotes.some(item => item.row === row && item.note === note)) return;
+    if (trackerTool !== 'select' || !selectedNotes.some(item => item.row === row && item.note === note)) return;
     const notes = selectedNotes.map(findExistingNote).filter((item): item is (typeof existingNotes)[number] => Boolean(item))
       .map(item => ({ row: item.patternRow ?? item.row, note: item.note, length: item.length, instrument: item.instrument || instrument }));
-    if (notes.length < 2) return;
+    if (!notes.length) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     trackerGroupDrag.current = { pointerId: event.pointerId, startRow: row, notes, moved: false };
   };
@@ -1356,7 +1356,10 @@ export default function GBABeatEditor(props: Props) {
     if (!current || current.pointerId !== event.pointerId) return;
     trackerGroupDrag.current = null;
     setTrackerGroupPreview([]);
-    if (event.type === 'pointercancel') return;
+    if (event.type === 'pointercancel') {
+      suppressTrackerCellClick.current = true;
+      return;
+    }
     if (!current.moved) return;
     const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-tracker-row]');
     const targetRow = Number(target?.dataset.trackerRow);
@@ -2040,12 +2043,12 @@ export default function GBABeatEditor(props: Props) {
             <div className="gba-tracker-corner">{t("music.interface.row")}</div>
             {Array.from({ length: info.channels }, (_, channel) => <div className={`gba-tracker-channel ${selectedChannel === channel ? 'selected' : ''}`} style={{ background: token.colorBgBase, color: token.colorText }} key={`head-${channel}`}><button onClick={() => props.onChannelChange(channel)}>{t("world.properties.channel")} {String(channel + 1).padStart(2, '0')}</button><button className={props.muted[channel] ? 'muted' : ''} aria-label={t("music.interface.channel", { value0: String(props.muted[channel] ? 'Unmute' : 'Mute'), value1: String(channel + 1) })} onClick={() => props.onToggleChannel(channel)}>M</button></div>)}
             {patternRows.map((row, rowIndex) => <React.Fragment key={`row-${rowIndex}`}><button type="button" className={`gba-tracker-row-number ${rowIndex % 16 === 0 ? 'bar' : ''} ${playhead === rowIndex ? 'playhead' : ''}`} aria-label={t("music.interface.setPreviewStartToRow", { value0: String(rowIndex.toString(16).toUpperCase().padStart(2, '0')) })} onClick={() => setCursorRow(rowIndex, false)}>{rowIndex.toString(16).toUpperCase().padStart(2, '0')}</button>{Array.from({ length: info.channels }, (_, channel) => {
-              const event = row[channel];
-              const hasNote = Boolean(event && event.note > 0 && event.note < 97);
-              const selected = hasNote && isNoteSelected({ row: rowIndex, note: event!.note });
-              const noteText = hasNote ? noteLabel(event!.note) : event?.note === 97 ? 'OFF' : '···';
-              const eventText = event && (event.effect || event.parameter) ? trackerEffectLabel(format, event.effect, event.parameter, t) : '';
-              return <button key={`${rowIndex}-${channel}`} role="gridcell" data-tracker-row={rowIndex} className={`gba-tracker-cell ${rowIndex % 16 === 0 ? 'bar' : rowIndex % 4 === 0 ? 'beat' : ''} ${playhead === rowIndex ? 'playhead' : ''} ${selected ? 'selected' : ''} ${hasNote ? 'has-note' : ''} ${trackerGroupPreview.some(item => item.row === rowIndex) ? 'group-preview' : ''}`} aria-label={t("music.interface.rowChannel", { value0: String(rowIndex.toString(16).toUpperCase()), value1: String(channel + 1), value2: String(hasNote ? noteText : 'empty') })} onPointerDown={event => { if (hasNote) startTrackerGroupMove(event, rowIndex, event!.note); }} onPointerMove={moveTrackerGroup} onPointerUp={finishTrackerGroupMove} onPointerCancel={finishTrackerGroupMove} onClick={clickEvent => {
+              const cell = row[channel];
+              const hasNote = cell && cell.note > 0 && cell.note < 97;
+              const selected = hasNote && isNoteSelected({ row: rowIndex, note: cell.note });
+              const noteText = hasNote ? noteLabel(cell.note) : cell?.note === 97 ? 'OFF' : '···';
+              const eventText = cell && (cell.effect || cell.parameter) ? trackerEffectLabel(format, cell.effect, cell.parameter, t) : '';
+              return <button key={`${rowIndex}-${channel}`} role="gridcell" data-tracker-row={rowIndex} className={`gba-tracker-cell ${rowIndex % 16 === 0 ? 'bar' : rowIndex % 4 === 0 ? 'beat' : ''} ${playhead === rowIndex ? 'playhead' : ''} ${selected ? 'selected' : ''} ${hasNote ? 'has-note' : ''} ${trackerGroupPreview.some(item => item.row === rowIndex) ? 'group-preview' : ''}`} aria-label={t("music.interface.rowChannel", { value0: String(rowIndex.toString(16).toUpperCase()), value1: String(channel + 1), value2: String(hasNote ? noteText : 'empty') })} onPointerDown={pointer => { suppressTrackerCellClick.current = false; if (hasNote && channel === selectedChannel) startTrackerGroupMove(pointer, rowIndex, cell.note); }} onPointerMove={moveTrackerGroup} onPointerUp={finishTrackerGroupMove} onPointerCancel={finishTrackerGroupMove} onClick={clickEvent => {
                 if (suppressTrackerCellClick.current) { suppressTrackerCellClick.current = false; return; }
                 props.onChannelChange(channel);
                 if (trackerTool === 'eraser') {
@@ -2055,14 +2058,14 @@ export default function GBABeatEditor(props: Props) {
                 }
                 if (trackerTool === 'select') {
                   if (!hasNote) setCursorRow(rowIndex);
-                  if (hasNote) { const item = { row: rowIndex, note: event!.note }; selectNote(item, clickEvent, pattern, channel); setInstrument(event!.instrument || instrument); }
+                  if (hasNote) { const item = { row: rowIndex, note: cell.note }; selectNote(item, clickEvent, pattern, channel); setInstrument(cell.instrument || instrument); }
                   else { setSelectedNote(null); setSelectedNotes([]); selectionAnchor.current = null; }
                   return;
                 }
                 if (!hasNote) setCursorRow(rowIndex);
-                if (hasNote) { const item = { row: rowIndex, note: event!.note }; selectNote(item, clickEvent, pattern, channel); setInstrument(event!.instrument || instrument); }
+                if (hasNote) { const item = { row: rowIndex, note: cell.note }; selectNote(item, clickEvent, pattern, channel); setInstrument(cell.instrument || instrument); }
                 else { const note = fitScalePitch(selectedNote?.note ?? 49); onNote(rowIndex, Math.min(rowCount, rowIndex + noteLength), note, channel, instrument); const item = { row: rowIndex, note }; setSelectedNote(item); setSelectedNotes([item]); selectionAnchor.current = item; }
-              }}><span>{noteText}</span><span>{hasNote ? String(event!.instrument).padStart(2, '0') : '··'}</span><span title={eventText} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{eventText || '···'}</span></button>;
+              }}><span>{noteText}</span><span>{hasNote ? String(cell.instrument).padStart(2, '0') : '··'}</span><span title={eventText} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{eventText || '···'}</span></button>;
             })}</React.Fragment>)}
           </div></div> : <>
           <div className="gba-piano-roll-layout">
