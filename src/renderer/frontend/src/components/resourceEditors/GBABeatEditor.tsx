@@ -184,7 +184,7 @@ function GhostNoteLayer({ channelSettings, scrollRef, segments, songRowCount, ch
 
 type Props = {
   info: TrackerModuleInfo;
-  format?: TrackerModuleInfo['format'];
+  format: Exclude<TrackerModuleInfo['format'], 'unknown'>;
   capabilities?: MusicEditorFormatCapabilities;
   filename?: string;
   rows: TrackerPatternEvent[][];
@@ -263,7 +263,7 @@ export default function GBABeatEditor(props: Props) {
   const patternRowCount = Math.max(1, Math.min(256, props.patternRowCount));
   const { token } = theme.useToken();
   const { t } = useI18n();
-  const format = props.format ?? info.format;
+  const format = props.format;
   const trackerSlotCount = props.instrumentCount ?? (format === 'IT' && info.instruments === 0 ? (info.sampleCount ?? 0) : info.instruments);
   const capabilities: MusicEditorFormatCapabilities = props.capabilities ?? {
     patternName: true, patternLength: true, patternOrder: true, noteVolume: true,
@@ -879,7 +879,16 @@ export default function GBABeatEditor(props: Props) {
     } else { setSelectedNotes([item]); selectionAnchor.current = item; }
     if (!event?.ctrlKey && !event?.metaKey) setSelectedNote(item);
   };
-  const handleExistingNoteClick = (item: { row: number; timelineRow?: number; note: number; instrument: number; length: number; patternRow?: number; patternIndex?: number; orderIndex?: number }, event: React.MouseEvent<HTMLButtonElement>) => {
+  type ExistingNote = (typeof existingNotes)[number];
+  const validNoteLocation = (item: ExistingNote) => {
+    if (!Number.isInteger(item.patternIndex) || item.patternIndex < 0 || item.patternIndex >= patternCount
+      || !Number.isInteger(item.orderIndex) || item.orderIndex < 0 || item.orderIndex >= order.length) return false;
+    if (view === 'roll' && playMode === 'song' && order[item.orderIndex] !== item.patternIndex) return false;
+    const segment = timelineSegments.find(entry => entry.orderIndex === item.orderIndex && entry.patternIndex === item.patternIndex);
+    return Number.isInteger(item.patternRow) && item.patternRow >= 0 && item.patternRow < (segment?.rows.length ?? 0);
+  };
+  const handleExistingNoteClick = (item: ExistingNote, event: React.MouseEvent<HTMLButtonElement>) => {
+    if (!validNoteLocation(item)) return;
     if (event.detail !== 0 && suppressRollNoteClick.current) {
       suppressRollNoteClick.current = false;
       return;
@@ -990,12 +999,14 @@ export default function GBABeatEditor(props: Props) {
     if (!snapToScale || isScalePitch(note)) return note;
     return Array.from({ length: PITCHES }, (_, index) => index + BOTTOM_PITCH).filter(isScalePitch).sort((a, b) => Math.abs(a - note) - Math.abs(b - note) || a - b)[0] ?? note;
   };
-  const beginEraseSelection = (grid: HTMLElement, pointerId: number, clientX: number, clientY: number, hitNote?: { row: number; note: number; length: number; patternRow?: number; patternIndex?: number; orderIndex?: number }) => {
+  const beginEraseSelection = (grid: HTMLElement, pointerId: number, clientX: number, clientY: number, hitNote?: ExistingNote) => {
+    if (hitNote && !validNoteLocation(hitNote)) return;
     const rect = grid.getBoundingClientRect();
     const time = Math.max(0, Math.min(rowCount - 1, Math.floor((clientX - rect.left) / gridWidth)));
     const pitch = Math.max(BOTTOM_PITCH, Math.min(TOP_PITCH, TOP_PITCH - Math.floor((clientY - rect.top) / cellHeight)));
     const segment = view === 'roll' && playMode === 'song' ? segmentAtRow(time) : undefined;
     const orderIndex = segment?.orderIndex ?? selectedOrder;
+    if (!hitNote && view === 'roll' && playMode === 'song' && !segment) return;
     const targets = (hitNote ? [hitNote] : existingNotes.filter(item => item.orderIndex === orderIndex && item.note === pitch
       && (item.timelineRow ?? item.row) <= time && (item.timelineRow ?? item.row) + item.length > time))
       .map(item => ({ row: item.patternRow ?? item.row, note: item.note, start: item.patternRow ?? item.row, end: (item.patternRow ?? item.row) + item.length, patternIndex: item.patternIndex, orderIndex: item.orderIndex }));
@@ -1237,7 +1248,8 @@ export default function GBABeatEditor(props: Props) {
       }
     } else { onNote(localStart, localEnd, current.note, selectedChannel, instrument, current.patternIndex, false); const item = { row: localStart, note: current.note }; setSelectedNote(item); setSelectedNotes([item]); selectionAnchor.current = item; }
   };
-  const beginNoteDrag = (target: HTMLButtonElement, pointerId: number, clientX: number, clientY: number, modifiers: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }, item: { row: number; timelineRow?: number; note: number; instrument: number; length: number; patternRow?: number; patternIndex?: number; orderIndex?: number }) => {
+  const beginNoteDrag = (target: HTMLButtonElement, pointerId: number, clientX: number, clientY: number, modifiers: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }, item: ExistingNote) => {
+    if (!validNoteLocation(item)) return;
     const grid = target.closest('.gba-beat-grid');
     if (!grid || !target.isConnected) return;
     const rect = grid.getBoundingClientRect();
@@ -1254,7 +1266,7 @@ export default function GBABeatEditor(props: Props) {
     const oldRow = item.patternRow ?? item.row;
     setInspectorLengthPreview(null);
     const group = !resize && trackerTool === 'select' && selectedNotes.length > 1 && selectedNotes.some(note => note.row === oldRow && note.note === item.note)
-      ? selectedNotes.map(findExistingNote).filter((note): note is (typeof existingNotes)[number] => Boolean(note) && (note.orderIndex === undefined || note.orderIndex === selectedOrder)).map(note => ({
+      ? selectedNotes.map(findExistingNote).filter((note): note is (typeof existingNotes)[number] => note !== undefined && note.orderIndex === selectedOrder && validNoteLocation(note)).map(note => ({
         oldRow: note.patternRow ?? note.row, oldNote: note.note, row: note.timelineRow ?? note.row, note: note.note, length: note.length,
         instrument: note.instrument || instrument, patternIndex: note.patternIndex ?? patternIndex, patternStart, patternEnd,
       })) : undefined;
@@ -1274,7 +1286,8 @@ export default function GBABeatEditor(props: Props) {
       props.onPreviewNote(item.note, item.instrument || instrument, item.length);
     }
   };
-  const startNotePointer = (event: React.PointerEvent<HTMLButtonElement>, item: { row: number; timelineRow?: number; note: number; instrument: number; length: number; patternRow?: number; patternIndex?: number; orderIndex?: number }) => {
+  const startNotePointer = (event: React.PointerEvent<HTMLButtonElement>, item: ExistingNote) => {
+    if (!validNoteLocation(item)) return;
     if (pendingPaste.current && event.button === 0 && !props.playing) {
       event.preventDefault();
       event.stopPropagation();
