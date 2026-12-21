@@ -62,11 +62,11 @@ export const collectReferenceLocations = (
     walkEvents(scene.playerHit2Script, { sceneId: scene.id, scene: sceneName, script: 'Player Hit 2' }, targetId, kind, result);
     walkEvents(scene.playerHit3Script, { sceneId: scene.id, scene: sceneName, script: 'Player Hit 3' }, targetId, kind, result);
     scene.actors?.forEach(actor => {
-      const actorName = actor.name || actor.id;
-      const actorScripts = actor as typeof actor & Record<string, IScriptsElement[] | undefined>;
-      walkEvents(actorScripts.onInteractScript, { sceneId: scene.id, scene: sceneName, sceneObject: { type: 'actor', id: actor.id }, script: `${actorName} / On Interact` }, targetId, kind, result);
-      walkEvents(actorScripts.onInitScript, { sceneId: scene.id, scene: sceneName, sceneObject: { type: 'actor', id: actor.id }, script: `${actorName} / On Init` }, targetId, kind, result);
-      walkEvents(actorScripts.onUpdateScript, { sceneId: scene.id, scene: sceneName, sceneObject: { type: 'actor', id: actor.id }, script: `${actorName} / On Update` }, targetId, kind, result);
+      const sceneObject: ReferenceLocation['sceneObject'] = actor.id?.trim() ? { type: 'actor', id: actor.id } : undefined;
+      const actorName = actor.name || actor.id || sceneName;
+      walkEvents(actor.onInteractScript, { sceneId: scene.id, scene: sceneName, sceneObject, script: `${actorName} / On Interact` }, targetId, kind, result);
+      walkEvents(actor.onInitScript, { sceneId: scene.id, scene: sceneName, sceneObject, script: `${actorName} / On Init` }, targetId, kind, result);
+      walkEvents(actor.onUpdateScript, { sceneId: scene.id, scene: sceneName, sceneObject, script: `${actorName} / On Update` }, targetId, kind, result);
     });
     scene.triggers?.forEach(trigger => {
       const triggerName = trigger.name || trigger.id;

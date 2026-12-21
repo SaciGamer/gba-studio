@@ -22,3 +22,8 @@ assert.deepEqual(locations[4].sceneObject, { type: 'trigger', id: 'trigger-a' })
 assert.equal(locations[5].sceneId, 'scene-b');
 assert.deepEqual(locations[5].sceneObject, { type: 'actor', id: 'actor-b' });
 console.log('Reference locations preserve scene, script and object IDs, including nested calls and duplicate names.');
+
+const incomplete = collectReferenceLocations([{ id: 'owner', actors: [{ name: 'Draft', onInitScript: [call] }] }], [], 'target', 'script');
+assert.equal(incomplete.length, 1);
+assert.equal(incomplete[0].sceneId, 'owner');
+assert.equal(incomplete[0].sceneObject, undefined);

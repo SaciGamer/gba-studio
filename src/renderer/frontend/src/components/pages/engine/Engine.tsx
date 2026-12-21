@@ -33,7 +33,7 @@ import { useBuildState } from '@/providers/BuildStateProvider';
 import { IBackgroundSettings } from '@/providers/contexts/interfaces/IBackgroundElement';
 import { IProjectSettings } from '@/providers/contexts/interfaces/IProjectElement';
 import type { ScriptArgumentDomain } from '../../../../../../shared/scriptParameters';
-import { ISceneSettings } from '@/providers/contexts/interfaces/ISceneElement';
+import { ISceneActor, ISceneSettings } from '@/providers/contexts/interfaces/ISceneElement';
 import { IMainSettings } from '@/providers/contexts/interfaces/ISettingElement';
 import { ISpriteSettings } from '@/providers/contexts/interfaces/ISpriteElement';
 import { ISettingUtils } from '@/providers/contexts/interfaces/ISettingUtils';
@@ -94,6 +94,9 @@ const matchesBackground = (background: IBackgroundSettings, filename: string, hd
   Boolean(background.hd) === hd && (background.filename
     ? background.filename.toLowerCase() === filename.toLowerCase()
     : background.name.toLowerCase() === filename.replace(/\.[^.]+$/, '').toLowerCase());
+
+const hasActorIdentity = (actor: ISceneActor): actor is ISceneActor & { id: string } =>
+  typeof actor.id === 'string' && actor.id.trim().length > 0;
 
 const backgroundRecord = (filename: string, hd: boolean, width: number, height: number, id = uuidv4()): IBackgroundSettings => ({
   _resourceType: 'background', id, autoColor: false, name: filename.replace(/\.[^.]+$/, ''), filename, hd,
@@ -236,9 +239,10 @@ const Engine: React.FC = () => {
   useEffect(() => {
     if (loading) return;
     const activeScenes = scenes.filter(scene => !scene._deleted);
+    const identitiesReady = activeScenes.every(scene => scene.actors?.every(hasActorIdentity) ?? true);
     const available = {
       scenes: new Set(activeScenes.map(scene => scene.id)),
-      actors: new Set(activeScenes.flatMap(scene => (scene.actors ?? []).flatMap(actor => actor.id ? [actor.id] : []))),
+      actors: new Set(activeScenes.flatMap(scene => (scene.actors ?? []).filter(hasActorIdentity).map(actor => actor.id))),
       triggers: new Set(activeScenes.flatMap(scene => (scene.triggers ?? []).map(trigger => trigger.id))),
       scripts: new Set(scripts.scripts.filter(script => !(script as any)._deleted).map(script => script.id)),
       variables: new Set([...variables.variables.filter(variable => !(variable as any)._deleted).map(variable => variable.id), ...LOCAL_VARIABLES.map(variable => variable.id)]),
@@ -252,18 +256,20 @@ const Engine: React.FC = () => {
     const ownerVariableTypes = new Map([...variableTypes, ...LOCAL_VARIABLES.map(variable => [variable.id, variable.type] as [string, string])]);
     let scenesChanged = false;
     const nextScenes = scenes.map(scene => {
-      if (scene._deleted) return scene;
+      // While an actor is being initialized its references are not known to be missing.
+      if (scene._deleted || scene.actors?.some(actor => !hasActorIdentity(actor))) return scene;
+      const actorIds = new Set((scene.actors ?? []).filter(hasActorIdentity).map(actor => actor.id));
       const result = clearMissingEventReferences(scene, { ...available,
-        actors: new Set((scene.actors ?? []).map(actor => actor.id)),
+        actors: actorIds,
         triggers: new Set((scene.triggers ?? []).map(trigger => trigger.id)), parameterIds: new Set<string>(),
       });
       const assets = clearMissingAssetReferences(result.value, available);
       let changed = result.changed || assets.changed;
       const base = assets.value;
-      const sceneDomain = { actors: ['__PLAYER__', ...(base.actors ?? []).map(actor => actor.id)], triggers: (base.triggers ?? []).map(trigger => trigger.id), scene: true, variables: variableTypes };
+      const sceneDomain = { actors: ['__PLAYER__', ...actorIds], triggers: (base.triggers ?? []).map(trigger => trigger.id), scene: true, variables: variableTypes };
       const repair = <T,>(value: T, domain: ScriptArgumentDomain, triggerSelfAllowed = false): T => {
         const cleared = clearMissingEventReferences(value, { ...available,
-          actors: new Set((base.actors ?? []).map(actor => actor.id)), triggers: new Set((base.triggers ?? []).map(trigger => trigger.id)),
+          actors: actorIds, triggers: new Set((base.triggers ?? []).map(trigger => trigger.id)),
           variables: new Set(domain.variables.keys()), parameterIds: new Set<string>(), selfAllowed: domain.actors.includes('__SELF__'), triggerSelfAllowed,
         });
         const checked = repairCallScriptArguments(cleared.value, definitions, domain);
@@ -274,7 +280,7 @@ const Engine: React.FC = () => {
         script: repair(base.script, sceneDomain),
         playerHit1Script: repair(base.playerHit1Script, sceneDomain), playerHit2Script: repair(base.playerHit2Script, sceneDomain), playerHit3Script: repair(base.playerHit3Script, sceneDomain),
         eventGraphs: repair(base.eventGraphs, sceneDomain),
-        actors: base.actors?.map(actor => repair(actor, { actors: ['__SELF__', actor.id], triggers: [], scene: false, variables: ownerVariableTypes })),
+        actors: base.actors?.map(actor => !hasActorIdentity(actor) ? actor : repair(actor, { actors: ['__SELF__', actor.id], triggers: [], scene: false, variables: ownerVariableTypes })),
         triggers: base.triggers?.map(trigger => repair(trigger, { actors: ['__SELF__'], triggers: [trigger.id], scene: false, variables: ownerVariableTypes }, true)),
       };
       if (!changed) return scene;
@@ -300,7 +306,7 @@ const Engine: React.FC = () => {
       return { ...checked.value, _saved: false };
     });
     if (scriptsChanged) setScripts(previous => ({ ...previous, scripts: nextScripts, _saved: false }));
-    const prefabEvents = clearMissingEventReferences(prefabs, { ...available, selfAllowed: true });
+    const prefabEvents = identitiesReady ? clearMissingEventReferences(prefabs, { ...available, selfAllowed: true }) : { value: prefabs, changed: false };
     const prefabAssets = clearMissingAssetReferences(prefabEvents.value, available);
     const prefabCalls = repairCallScriptArguments(prefabAssets.value, definitions);
     if (prefabEvents.changed || prefabAssets.changed || prefabCalls.changed) setPrefabs({ ...prefabCalls.value, _saved: false });
@@ -564,14 +570,14 @@ collisionSide: 'solid',
           });
           return resolveScenePrefabInstances(migrated ? { ...scene, backgrounds, _saved: false } : scene, prefabsFromFile?.prefabs ?? []);
         });
-        const availableActorIds = new Set(scenesFromFile.flatMap(scene =>
-          (scene.actors ?? []).map((actor, index) => String(actor.id ?? actor.actorId ?? index)),
-        ));
+        const loadedActors = scenesFromFile.flatMap(scene => scene.actors ?? []);
+        const availableActorIds = loadedActors.every(hasActorIdentity) ? new Set(loadedActors.map(actor => actor.id)) : null;
         const scenesWithActorReferenceWarnings = scenesFromFile.map(scene => {
+          if (!availableActorIds) return scene;
           const result = disableMissingActorReferences(scene, availableActorIds);
           return result.changed ? { ...result.value, _saved: false } : scene;
         });
-        const scriptsResult = disableMissingActorReferences(scriptsFromFile, availableActorIds);
+        const scriptsResult = availableActorIds ? disableMissingActorReferences(scriptsFromFile, availableActorIds) : { value: scriptsFromFile, changed: false };
         const scriptsWithActorReferenceWarnings = scriptsResult.changed
           ? { ...scriptsResult.value, _saved: false }
           : scriptsFromFile;

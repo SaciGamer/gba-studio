@@ -74,18 +74,27 @@ export function isWritableScriptValue(value: unknown): boolean {
   return !!node && (node.kind === 'variable' || node.kind === 'property'
     || node.kind === 'trigger' || node.kind === 'engine' && ['cameraX', 'cameraY'].includes(node.field));
 }
-export function validateScriptArgument(parameter: ScriptParameter, argument: ScriptArgument): void {
+export function validateScriptArgument(parameter: ScriptParameter, argument: { parameterId: string; value: unknown } | undefined): ScriptArgument['value'] {
   if (!argument || argument.parameterId !== parameter.id) throw new Error(`Missing input '${parameter.name}'`);
+  const value = argument.value;
+  const record = value && typeof value === 'object' ? value : undefined;
+  const kind = record && 'kind' in record ? record.kind : undefined;
+  const type = record && 'type' in record ? record.type : undefined;
+  let validated: ScriptArgument['value'];
   if (parameter.type === 'string') {
-    const value = argument.value as any;
-    if (!(value?.kind === 'literal' && value.type === 'string' && typeof value.value === 'string')
-      && !(value?.kind === 'variable' && value.type === 'string' && typeof value.variableId === 'string' && value.variableId)) throw new Error(`Input '${parameter.name}' requires text`);
+    if (record && type === 'string' && kind === 'literal' && 'value' in record && typeof record.value === 'string') {
+      validated = { kind, type, value: record.value };
+    } else if (record && type === 'string' && kind === 'variable' && 'variableId' in record && typeof record.variableId === 'string' && record.variableId) {
+      validated = { kind, type, variableId: record.variableId };
+    } else throw new Error(`Input '${parameter.name}' requires text`);
   } else {
-    const value = argument.value as any;
-    if (value?.type === 'string') throw new Error(`Input '${parameter.name}' requires a numeric value`);
-    validateNumericValue(value?.kind === 'literal' && ['number', 'boolean'].includes(value.type) ? normalizeNumericValue(value) : value);
+    if (type === 'string') throw new Error(`Input '${parameter.name}' requires a numeric value`);
+    const numeric = kind === 'literal' && (type === 'number' || type === 'boolean') ? normalizeNumericValue(value) : value;
+    validateNumericValue(numeric);
+    validated = numeric;
   }
-  if (parameter.mode === 'reference' && !isWritableScriptValue(argument.value)) throw new Error(`Input '${parameter.name}' requires a writable reference`);
+  if (parameter.mode === 'reference' && !isWritableScriptValue(validated)) throw new Error(`Input '${parameter.name}' requires a writable reference`);
+  return validated;
 }
 
 export type ScriptArgumentDomain = { actors: string[]; triggers: string[]; scene: boolean; variables: ReadonlyMap<string, string> };
