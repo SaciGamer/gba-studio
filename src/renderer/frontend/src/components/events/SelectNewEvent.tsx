@@ -369,7 +369,7 @@ const SelectNewEvent: React.FC<ISelectEventProps> = ({ disabled = false, tabInde
   const pasteDisabled = Boolean(pasteError || clipboard && !isEventAllowed(clipboard.command));
   const pasteHint = pasteError ? t(`events.organize.error.${pasteError}`) : t('events.picker.paste');
   
-  const favoriteEvents = [...new Set((userSettings.favoriteEvents || []).map(code => (
+  const favoriteEvents: EEvents[] = [...new Set((userSettings.favoriteEvents || []).map(code => (
     code === EEvents.SET_ANIMATION_SPEED ? code : (EVENT_CREATION_ALIASES[code] ?? code) as EEvents
   )))].filter(code => code !== EEvents.SPRITE_EFFECT);
   
