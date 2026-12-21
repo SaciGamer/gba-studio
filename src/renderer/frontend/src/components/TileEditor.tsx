@@ -1,3 +1,4 @@
+import { projectImageUrl } from '@/utils/projectAssetCache';
 import { useI18n } from '@/i18n/I18n';
 import useAppContexts from '@/providers/contexts/AppContexts';
 import { ISceneSettings } from '@/providers/contexts/interfaces/ISceneElement';
@@ -175,7 +176,7 @@ const TileEditor: React.FC<TileEditorProps> = ({ scene, resetPanelSize, setShowF
             const selectedTilesetFile = tilesetData.assets?.find((asset: any) => asset.id === elementSelected.selectedTilesetId)?.sourceFilename
               ?? tilesetData.fileImages.find((filename: string) => filename.replace(/\.[^/.]+$/, '') === elementSelected.selectedTilesetId);
             if (selectedTilesetFile) {
-              const imagePath = `${tilesetData.localPath}/${selectedTilesetFile}`;
+              const imagePath = projectImageUrl(tilesetData, selectedTilesetFile);
               const img = new Image();
               img.onload = () => {
                 setTilesetImage(img);

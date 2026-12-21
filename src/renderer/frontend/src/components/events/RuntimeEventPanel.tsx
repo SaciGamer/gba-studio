@@ -1,3 +1,4 @@
+import { joinLocalAssetPath } from '@/utils/localAssetUrl';
 import PaletteColorPicker from '../PaletteColorPicker';
 import { initialPlayerSpriteId } from '../../../../../shared/playerSprite';
 import ActorCopyPropertiesFields from './ActorCopyPropertiesFields';
@@ -18,7 +19,7 @@ import CoordinateInputs from './CoordinateInputs';
 import { coordinatePixels, coordinateScale } from '../../../../../shared/events/coordinateUnits';
 import { withDefaultInputMap } from '../../../../../shared/inputMap';
 import { WarningField } from '../WarningIndicator';
-import { loadMusicAssets, loadSoundAssets, loadTrackerMusicProjects, musicAssetStem } from '@/utils/projectAssetCache';
+import { loadMusicAssets, loadSoundAssets, loadTrackerMusicProjects, musicAssetStem, fetchCachedProjectImages, projectImageUrl } from '@/utils/projectAssetCache';
 import { getMenuLayout, getMenuLayoutIssues, menuOptionCell, MENU_MAX_OPTIONS, MENU_MAX_PROMPT_CHARACTERS } from '../../../../../shared/menuLayout';
 import { dialogueSpriteCount, LONG_DIALOGUE_MAX_BYTES, menuSpriteCount } from '../../../../../shared/dialogueSpriteBudget';
 import { spotlightEdgeExpansion, spotlightGeometry, spotlightSpriteBudget } from '../../../../../shared/spotlightSpriteBudget';
@@ -53,7 +54,7 @@ import cursorImage from '@/img/cursor.png';
 import { DEFAULT_DIALOGUE_PAUSE_ICON, DIALOGUE_MAX_BYTES, truncateUtf8, utf8ByteLength } from '@/utils/dialogueText';
 import { fontCharacterWidth as metricCharacterWidth, fontGlyphIndex as metricGlyphIndex, measureFontText, PREVIEW_FONTS, type PreviewFontId } from '@/utils/fontMetrics';
 import { getPaletteIndexZeroColor, loadPaletteTransparentImage } from '@/utils/paletteTransparency';
-import { loadMappedFontPreview } from '@/utils/mappedFontPreview';
+import { projectFontPreview } from '@/utils/projectFontPreview';
 import { sanitizeMappedFontText, unsupportedMappedFontCharacters } from '../../../../../shared/mappedFontGlyphs';
 import { mergeEventArgs } from '../../../../../shared/events/sceneReferenceCleanup';
 import { generateEventSoundSamples, GENERATED_SOUND_SAMPLE_RATE } from '../../../../../shared/events/generatedEventSound';
@@ -133,7 +134,7 @@ export function FontOptionPreview({ font, fontSources, paletteColors }: { font: 
   const scale = Math.max(1, Math.min(2, 56 / Math.max(1, width), 24 / metrics.glyphHeight));
   return <span dir="ltr" style={{ width: 56, height: 28, flex: '0 0 56px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: paletteColors[metrics.image] ?? 'transparent', borderRadius: 4, overflow: 'hidden' }}>
     <span style={{ display: 'flex', alignItems: 'center', height: Math.min(24, metrics.glyphHeight * scale) }}>
-      {Array.from(text).map((character, index) => <span key={`${character}-${index}`} style={{ width: selectedFontCharacterWidth(font, character) * scale, height: metrics.glyphHeight * scale, flex: `0 0 ${selectedFontCharacterWidth(font, character) * scale}px`, backgroundImage: `url(${fontSources[metrics.image] ?? '/common_variable_8x16_font.png'})`, backgroundRepeat: 'no-repeat', backgroundSize: `${metrics.glyphWidth * scale}px auto`, backgroundPosition: `0 -${selectedFontGlyphIndex(character) * metrics.glyphHeight * scale}px`, imageRendering: 'pixelated' }} />)}
+      {Array.from(text).map((character, index) => <span key={`${character}-${index}`} style={{ width: selectedFontCharacterWidth(font, character) * scale, height: metrics.glyphHeight * scale, flex: `0 0 ${selectedFontCharacterWidth(font, character) * scale}px`, backgroundImage: fontSources[metrics.image] ? `url(${fontSources[metrics.image]})` : undefined, backgroundRepeat: 'no-repeat', backgroundSize: `${metrics.glyphWidth * scale}px auto`, backgroundPosition: `0 -${selectedFontGlyphIndex(character) * metrics.glyphHeight * scale}px`, imageRendering: 'pixelated' }} />)}
     </span>
   </span>;
 }
@@ -196,17 +197,21 @@ function GlyphPreviewCanvas({ font, fontSources, runs, width, height }: { font: 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const previewKey = useId();
   const metrics = PREVIEW_FONTS[font];
-  const source = fontSources[metrics.image] ?? '/common_variable_8x16_font.png';
+  const source = fontSources[metrics.image];
   const signature = JSON.stringify([font, source, width, height, runs]);
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    if (!source) {
+      canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
     // Assigning canvas dimensions clears its bitmap even when the size is
     // unchanged. Preserve the previous frame while the worker draws the next.
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
     let cancelled = false;
-    let cancelRender = () => undefined;
+    let cancelRender: () => void = () => {};
     void renderGlyphPreview(canvas, previewKey, font, source, width, height, runs).then(cancel => {
       if (cancelled) cancel();
       else cancelRender = cancel;
@@ -743,7 +748,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
   const [assetReloadVersion, setAssetReloadVersion] = useState(0);
   useEffect(() => {
     let cancelled = false;
-    void window.electronAPI.fetchImages('ui').then((response: any) => {
+    void fetchCachedProjectImages('ui', settingUtils.projectPathFile ?? '').then((response: any) => {
       if (!cancelled) {
         setDialogueUiLocalPath(response?.status === 'success' ? response.localPath ?? '' : '');
         setDialogueUiAssets(imageAssetFiles(response));
@@ -755,10 +760,10 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
     let cancelled = false;
     setDialogueCursorSource('');
     const loadCursor = async () => {
-      const response = await window.electronAPI.fetchImages('ui').catch(() => null);
+      const response = await fetchCachedProjectImages('ui', settingUtils.projectPathFile ?? '').catch(() => null);
       const filename = imageAssetFilenameFromResponse(response, settings?.uiCursorImage || 'cursor.png');
       const projectSource = response?.status === 'success' && response.localPath && response.fileImages?.includes(filename)
-        ? `${response.localPath.replace(/[\\/]+$/, '')}/${filename}` : '';
+        ? projectImageUrl(response, filename ?? '') : '';
       const source = projectSource || (settings?.uiCursorImage ? '' : cursorImage);
       if (!source) return;
       const canvas = await loadPaletteTransparentImage(source);
@@ -814,10 +819,10 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
       return;
     }
     let cancelled = false;
-    void window.electronAPI.fetchImages('ui').then((response: any) => {
+    void fetchCachedProjectImages('ui', settingUtils.projectPathFile ?? '').then((response: any) => {
       if (cancelled || response?.status !== 'success') return;
       const filename = imageAssetFilenameFromResponse(response, selectedFrame);
-      if (filename && response.localPath) setDialogueFrameSource(`${response.localPath.replace(/[\\/]+$/, '')}/${filename}`);
+      if (filename && response.localPath) setDialogueFrameSource(projectImageUrl(response, filename ?? ''));
     }).catch(() => undefined);
     return () => { cancelled = true; };
   }, [settings?.uiFrameImage, assetReloadVersion]);
@@ -899,7 +904,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
   }, [spriteResources, spriteImagePaths, event.command]);
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([window.electronAPI.fetchImages('emotes'), window.electronAPI.fetchImages('sprites'), window.electronAPI.fetchImages('avatars')]).then(async ([emotes, sprites, avatars]: [any, any, any]) => {
+    void Promise.all([fetchCachedProjectImages('emotes', settingUtils.projectPathFile ?? ''), fetchCachedProjectImages('sprites', settingUtils.projectPathFile ?? ''), fetchCachedProjectImages('avatars', settingUtils.projectPathFile ?? '')]).then(async ([emotes, sprites, avatars]: [any, any, any]) => {
       setEmoteFiles(emotes?.status === 'success' ? emotes.fileImages ?? [] : []);
       setEmoteIdsByName(Object.fromEntries(imageAssetFiles(emotes).map(asset => [asset.name, emotes.assets ? asset.id : sanitizeEmoteId(asset.name)])));
       const avatarIds = Object.fromEntries(imageAssetFiles(avatars).map(asset => [asset.name, asset.id]));
@@ -922,7 +927,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
       setAvatarDimensions({});
       const dimensions: Record<string, { width: number; height: number }> = {};
       const processedAvatars = await Promise.all(files.map(async filename => {
-        const source = avatarPath ? `${avatarPath.replace(/[\\/]+$/, '')}/${filename}` : '';
+        const source = avatarPath ? projectImageUrl(avatars, filename) : '';
         if (!source) return [filename, ''] as const;
         const processed = await loadPaletteTransparentImage(source);
         if (processed) dimensions[filename] = dimensions[avatarIds[filename] ?? filename] = { width: processed.width, height: processed.height };
@@ -934,7 +939,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
       }
       const paths: Record<string, string> = {};
       if (sprites?.status === 'success' && sprites.localPath) {
-        for (const file of sprites.fileImages ?? []) paths[file.toLowerCase()] = `${sprites.localPath.replace(/[\\/]+$/, '')}/${file}`;
+        for (const file of sprites.fileImages ?? []) paths[file.toLowerCase()] = projectImageUrl(sprites, file);
       }
       setSpriteImagePaths(paths);
     }).catch(() => { if (!cancelled) { setEmoteFiles([]); setEmoteImagePath(''); setAvatarFiles([]); setAvatarImagePath(''); setAvatarPreviewSources({}); setSpriteImagePaths({}); } });
@@ -942,26 +947,9 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
   }, [assetReloadVersion, event.command]);
   useEffect(() => {
     let mounted = true;
-    void Promise.all([window.electronAPI.getCommonFontImages(), window.electronAPI.fetchImages('fonts')]).then(async ([images, fontsResponse]: [Record<string, string>, any]) => {
-      const sources = { ...(images ?? {}) };
-      const customByFont: Array<[PreviewFontId, string | null | undefined]> = [
-        ['fixed8x8', settings?.font8x8Image],
-        ['fixed8x16', settings?.font8x16Image],
-        ['variable8x8', settings?.font8x8VariablesImage],
-        ['variable8x16', settings?.font8x16VariablesImage],
-        ['variable16x16', settings?.font16x16VariablesImage],
-      ];
-      if (fontsResponse?.status === 'success') {
-        customByFont.forEach(([font, filename]) => {
-          if (filename) { const resolved = imageAssetFilenameFromResponse(fontsResponse, filename); sources[PREVIEW_FONTS[font].image] = resolved ? `${fontsResponse.localPath}/${resolved}` : ''; }
-        });
-      }
-      const processed = await Promise.all(Object.entries(sources).map(async ([name, source]) => {
-        const canvas = await loadMappedFontPreview(source);
-        return [name, canvas?.toDataURL('image/png') ?? source] as const;
-      }));
+    void projectFontPreview(settings, settingUtils.projectPathFile ?? '').then(async ({ sources, previews }) => {
       if (!mounted) return;
-      setFontSources(Object.fromEntries(processed));
+      setFontSources(previews);
       const colors = await Promise.all(Object.entries(sources).map(async ([name, source]) => [name, await getPaletteIndexZeroColor(source)] as const));
       if (mounted) setFontPaletteColors(Object.fromEntries(colors.filter(([, color]) => Boolean(color)) as Array<[string, string]>));
     }).catch(() => undefined);
@@ -1223,7 +1211,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
     const clip = initialClip ?? idle?.clip ?? state?.animations[0];
     if (!sprite || !state || !clip) return undefined;
     const direction = args.overrideDirection === true ? args.direction ?? 'down' : 'down';
-    return { sprite, ...directionalImageClip(state, clip, direction), source: `${folderPath.replace(/[\\/]+$/, '')}/${encodeURIComponent(file)}`,
+    return { sprite, ...directionalImageClip(state, clip, direction), source: joinLocalAssetPath(folderPath, file),
       speed: initialClip ? args.initialAnimationSpeed ?? sprite.playerAnimSpeed ?? 6 : sprite.playerAnimSpeed ?? 6,
       mode: initialClip && args.initialAnimationMode === 'once' ? 'once' : 'loop',
       reverse: Boolean(initialClip && args.initialAnimationReverse) };
@@ -1300,7 +1288,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
   const emoteOptions = emoteFiles.map(file => ({
     file, size: emoteFileSize(file),
     value: emoteIdsByName[file] ?? sanitizeEmoteId(file), label: file.replace(/\.[^/.]+$/, ''),
-    image: emotePreviews[file] || (emoteImagePath ? `${emoteImagePath.replace(/[\\/]+$/, '')}/${encodeURIComponent(file)}` : undefined),
+    image: emotePreviews[file] || (emoteImagePath ? joinLocalAssetPath(emoteImagePath, file) : undefined),
     disabled: emoteFileSize(file) !== emoteSize,
   }));
   const renderEmoteOption = (value: string, label: React.ReactNode) => {
@@ -1319,7 +1307,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
       file, size,
       value: avatarIdsByName[file] ?? file,
       label: file.replace(/\.[^/.]+$/, ''),
-      image: avatarImagePath ? `${avatarImagePath.replace(/[\\/]+$/, '')}/${encodeURIComponent(file)}` : undefined,
+      image: avatarImagePath ? joinLocalAssetPath(avatarImagePath, file) : undefined,
       disabled: size !== (Number(args.avatarSize) === 32 ? 32 : 16),
     };
   });
@@ -1328,7 +1316,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
     const sprite = option && animatedAsset('avatars', option.file);
     const clip = uiImageStates(sprite)[0]?.animations[0];
     const image = sprite && clip && avatarImagePath && option
-      ? <UiImageClipPreview sprite={sprite} clip={clip} source={`${avatarImagePath.replace(/[\\/]+$/, '')}/${encodeURIComponent(option.file)}`} mode="frame" speed={0} maxSize={28} />
+      ? <UiImageClipPreview sprite={sprite} clip={clip} source={joinLocalAssetPath(avatarImagePath, option.file)} mode="frame" speed={0} maxSize={28} />
       : option?.image;
     return <span style={{ display: 'inline-flex', filter: option?.disabled ? 'grayscale(1)' : undefined, opacity: option?.disabled ? .45 : 1 }}>{pickerOption(image, label ?? option?.label ?? value)}</span>;
   };
@@ -1985,7 +1973,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
         {uiElementPreviewAnchor && selected && previewSource && clip && (plays || action === 'frame') && <UiElementPreview
           eventId={event.id} anchor={uiElementPreviewAnchor} text="" x={120 - (selected.size ?? 16) / 2} y={80 - (selected.size ?? 16) / 2}
           font="fixed8x16" fontSources={fontSources} backgroundColor={previewBackground}
-          spriteClip={{ sprite: selected.sprite, source: `${previewSource.replace(/[\\/]+$/, '')}/${encodeURIComponent(selected.file)}`, clip,
+          spriteClip={{ sprite: selected.sprite, source: joinLocalAssetPath(previewSource, selected.file), clip,
             speed: previewNumericLiteral(args.speed, 6, 0, 60), mode: action === 'frame' ? 'frame' : action === 'once' ? 'once' : 'loop',
             frame: args.frame, reverse: plays && args.reverse === true }} />}
       </div>;
@@ -2107,7 +2095,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
       const imageSource = (kind: 'cursor' | 'frame', value: string) => {
         if (value === defaultImageKey) return kind === 'cursor' ? cursorImage : frameImage;
         return dialogueUiAssets.find(asset => asset.name === value)?.path
-          ?? (dialogueUiLocalPath ? `${dialogueUiLocalPath.replace(/[\\/]+$/, '')}/${value}` : '');
+          ?? (dialogueUiLocalPath ? joinLocalAssetPath(dialogueUiLocalPath, value) : '');
       };
       const renderImagePicker = (kind: 'cursor' | 'frame', label: string) => {
         const value = selectedImage(kind);

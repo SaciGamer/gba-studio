@@ -37,9 +37,9 @@
 
   "imageEditor.title": "Image Editor",
   "imageEditor.executable": "Editor executable",
-  "imageEditor.preferenceHelp": "Choose the image editor executable used by Edit Image in Sprites and Images.",
+  "imageEditor.preferenceHelp": "Leave this field empty to use GBA Studio. Choose an executable to edit flat images externally. Layered images always open here.",
   "imageEditor.edit": "Edit Image",
-  "imageEditor.hint": "Choose your editor in Preferences → Image Editor. Save the image in that program to update the project preview.",
+  "imageEditor.hint": "Edit Image uses your choice in Preferences. Leave the editor path empty to draw in GBA Studio.",
   "imageEditor.notConfigured": "Choose an image editor in Preferences → Image Editor first.",
   "imageEditor.invalidExecutable": "The image editor executable is invalid or no longer exists. Update it in Preferences.",
   "imageEditor.invalidImage": "The selected project image could not be found.",

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TRANSITION_PRESETS, transitionPresetFilename } from '../../shared/transitionPresets';
-import { decodeLocalAssetPath } from '../utils/projectImagePath';
+import { decodeLocalAssetPath, localAssetUrl } from '../utils/projectImagePath';
 
 const sourceDirectory = fileURLToPath(new URL('../../../src/main/assets/transitions/', import.meta.url));
 
@@ -21,10 +21,9 @@ export function transitionPresetPath(filename: string): string | undefined {
 }
 
 export function listTransitionPresets() {
-  const directory = transitionPresetDirectory().replace(/\\/g, '/');
   return {
     status: 'success',
-    localPath: encodeURI(`local://${directory.replace(/\/$/, '')}`).replace(/#/g, '%23').replace(/\?/g, '%3F'),
+    localPath: localAssetUrl(transitionPresetDirectory()).replace(/\/$/, ''),
     fileImages: TRANSITION_PRESETS.filter(name => Boolean(transitionPresetPath(name))),
   };
 }

@@ -7,7 +7,8 @@ import type { TranscodeResult } from '../types/BuildTypes';
 
 const filename = '.build-preparation-cache.json';
 /** Ordered content signatures; no pixels or compiled objects are retained in memory. */
-export function preparationFingerprint(inputs: string[], options: unknown, indexFile?: string, projectRoot?: string): string {
+export function preparationFingerprint(inputs: string[], options: unknown, indexFile?: string, projectRoot?: string,
+  canonicalInput?: (location: string) => string | undefined): string {
   const hash = createHash('sha256').update(JSON.stringify(options));
   type FileDigest = { size: number; modified: number; changed: number; digest: string };
   let previous: Record<string, FileDigest> = {};
@@ -25,6 +26,11 @@ export function preparationFingerprint(inputs: string[], options: unknown, index
         visit(path.join(location, name));
       }
     } else if (stat.isFile()) {
+      const canonical = canonicalInput?.(location);
+      if (canonical !== undefined) {
+        hash.update(assetDigest(canonical));
+        return;
+      }
       const stamp = { size: stat.size, modified: stat.mtimeMs, changed: stat.ctimeMs };
       const cached = previous[location];
       const toolBinary = /[\\/]image-magick[\\/]/i.test(location) && /\.(exe|dll)$/i.test(location);

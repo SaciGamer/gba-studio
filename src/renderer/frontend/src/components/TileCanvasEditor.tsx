@@ -1,3 +1,4 @@
+import { projectImageUrl } from '@/utils/projectAssetCache';
 import useAppContexts from '@/providers/contexts/AppContexts';
 import { useHistory } from '@/providers/HistoryProvider';
 import { ISceneSettings } from '@/providers/contexts/interfaces/ISceneElement';
@@ -65,12 +66,13 @@ export default function TileCanvasEditor({ scene, resetPanelSize, setShowFloatBu
       if (!active.selectedTilesetId) { setTileset(null); return; }
       try {
         const response = await window.electronAPI.fetchImages('tilesets');
-        const filename = response?.fileImages?.find((file: string) => file === active.selectedTilesetId || file.replace(/\.[^/.]+$/, '') === active.selectedTilesetId);
+        const filename = response?.assets?.find((asset: any) => asset.id === active.selectedTilesetId)?.sourceFilename
+          ?? response?.fileImages?.find((file: string) => file === active.selectedTilesetId || file.replace(/\.[^/.]+$/, '') === active.selectedTilesetId);
         if (!filename) { setTileset(null); return; }
         const image = new Image();
         image.onload = () => setTileset(image);
         image.onerror = () => setTileset(null);
-        image.src = `${response.localPath}/${filename}`;
+        image.src = projectImageUrl(response, filename);
       } catch { setTileset(null); }
     };
     void load();

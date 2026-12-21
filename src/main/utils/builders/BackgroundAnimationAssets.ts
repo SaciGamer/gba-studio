@@ -40,7 +40,7 @@ export function prepareBackgroundAnimationSheets(resources: ResourceFile[]): voi
 }
 
 /** Prepare one complete sheet per native graphics mode, never one asset per frame. */
-export async function materializeBackgroundAnimations(resources: ResourceFile[], assetsDir: string, graphicsDir: string, magick: string, cancellation?: BuildCancellation): Promise<JsonResourceDefault[]> {
+export async function materializeBackgroundAnimations(resources: ResourceFile[], assetsDir: string, graphicsDir: string, magick: string, cancellation?: BuildCancellation, prepared?: ReadonlyMap<string, string>): Promise<JsonResourceDefault[]> {
   const execute = managedExecFile(cancellation);
   await cancellation?.checkpoint();
   const definitions = new Map<string, any>(), events = new Map<string, any>(), modes = new Map<string, Set<'regular' | 'bitmap'>>();
@@ -69,8 +69,10 @@ export async function materializeBackgroundAnimations(resources: ResourceFile[],
     try {
       const args = event.args ?? {}, image = backgrounds.get(args.backgroundId);
       if (!image) throw new Error('Background animation: select an existing source image');
-      const root = path.resolve(assetsDir, image.hd ? 'backgrounds-hd' : 'backgrounds'), source = path.resolve(root, String(image.filename));
-      if (!source.startsWith(root + path.sep) || !fs.existsSync(source)) throw new Error(`Background animation source is unavailable: ${image.filename}`);
+      const folder = image.hd ? 'backgrounds-hd' : 'backgrounds';
+      const root = path.resolve(assetsDir, folder), logical = path.resolve(root, String(image.filename));
+      const source = prepared?.get(folder + '/' + image.filename) ?? logical;
+      if (!logical.startsWith(root + path.sep) || !fs.existsSync(source)) throw new Error(`Background animation source is unavailable: ${image.filename}`);
       const dimensions = (await execute(magick, ['identify', '-format', '%w %h', source], { windowsHide: true })).stdout.trim().split(/\s+/).map(Number);
       const geometry = backgroundSheetGeometry(args, { ...image, imageWidth: dimensions[0], imageHeight: dimensions[1] });
       const bytes = fs.readFileSync(source), mask = image.hd ? null : indexedTransparency(bytes);

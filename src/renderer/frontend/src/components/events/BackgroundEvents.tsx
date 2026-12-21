@@ -1,3 +1,4 @@
+import { joinLocalAssetPath } from '@/utils/localAssetUrl';
 import { WarningField } from '../WarningIndicator';
 import useAppContexts from '@/providers/contexts/AppContexts';
 import { ETypeScene, IScriptsElement } from '@/providers/contexts/interfaces/ISceneElement';
@@ -116,7 +117,7 @@ export function CurrentBackgroundThumbnail({ eventId, layerId, width = 64, heigh
     >{t("backgrounds.events.empty")}</div>;
   }
 
-  const imageSource = `${background.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath}/${background.filename}`;
+  const imageSource = joinLocalAssetPath(background.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath, background.filename);
   if (greenSwap) return <GreenSwapThumbnail src={imageSource} width={width} height={height} alt={background.name} />;
   return <img
     src={imageSource}
@@ -193,7 +194,7 @@ export function ChangePaletteBackgroundEvent({ event, onValueChange }: Backgroun
       }
     };
     image.onerror = () => { if (!cancelled) setPaletteSlotCount(16); };
-    image.src = `${currentBackground.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath}/${currentBackground.filename}`;
+    image.src = joinLocalAssetPath(currentBackground.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath, currentBackground.filename);
     return () => { cancelled = true; };
   }, [currentBackground?.filename, currentBackground?.hd, settingUtils.localImagePath, settingUtils.localImagePathHD]);
 

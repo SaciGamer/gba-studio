@@ -2,6 +2,9 @@
 import { app, BrowserWindow } from 'electron';
 import path from 'path';
 import fs from 'fs';
+import { imageAssetFilename, IMAGE_ASSET_FOLDERS } from '../../shared/imageAssetIdentity';
+import { imageProject } from './pixelImage/project';
+import { localAssetUrl } from '../utils/projectImagePath';
 import { directoryPathProject } from '@/main';
 
 // const targetDir = path.join(app.getAppPath(), 'project_user', 'user_assets');
@@ -16,16 +19,7 @@ const getFullPathImages = (files: any, assetsPath: string) => {
   console.log('..: fetch-images:', fullPaths);
 }
 
-const preparePathForFrontend = (filePath: string) => {
-  // Normalizar o caminho (ajusta barras e outros detalhes para o SO)
-  const normalizedPath = path.normalize(filePath);
-
-  // Substituir barras invertidas (\) por barras normais (/)
-  const formattedPath = normalizedPath.replace(/\\/g, '/');
-
-  // Codificar espaços e caracteres especiais
-  return encodeURI(`local://${formattedPath}`).replace(/#/g, '%23').replace(/\?/g, '%3F');
-};
+export const preparePathForFrontend = localAssetUrl;
 
 
 // Função para sincronizar arquivos incrementalmente
@@ -37,7 +31,7 @@ const isAssetFile = (filename: string) => [
   '.wav', '.mp3', '.ogg', '.mod', '.xm', '.s3m', '.it',
 ].includes(path.extname(filename).toLowerCase());
 
-const syncImagesIncrementally = (monitoredDir: string, targetUserDir: string | null) => {
+const syncImagesIncrementally = (monitoredDir: string, targetUserDir: string | null, recursive = path.basename(monitoredDir) === 'sprites'): string[] => {
   if (!fs.existsSync(monitoredDir)) return [];
   const sourceFiles = fs.readdirSync(monitoredDir, { withFileTypes: true })
     .filter((entry) => entry.isFile() && isAssetFile(entry.name))
@@ -85,8 +79,15 @@ const syncImagesIncrementally = (monitoredDir: string, targetUserDir: string | n
 
   }
 
+  if (recursive) {
+    for (const entry of fs.readdirSync(monitoredDir, { withFileTypes: true })) {
+      if (entry.isDirectory()) syncImagesIncrementally(path.join(monitoredDir, entry.name),
+        targetUserDir && path.join(targetUserDir, entry.name), true);
+    }
+  }
   return sourceFiles;
 };
+
 
 type WatcherEntry = { watcher: fs.FSWatcher; timer: NodeJS.Timeout | null; win: BrowserWindow; monitoredDir: string; targetDir: string | null; onSynchronized?: () => void };
 const watchers = new Map<string, WatcherEntry>();
@@ -136,7 +137,10 @@ const watchImages = (win: BrowserWindow, monitoredDir: string, targetUserDir: st
         entry.onSynchronized?.();
         retryCount = 0;
         if (!entry.win.isDestroyed() && !entry.win.webContents.isDestroyed()) {
-          entry.win.webContents.send('update-images', preparePathForFrontend(entry.monitoredDir), imagesNames);
+          const folder = path.basename(entry.monitoredDir);
+          const catalog = IMAGE_ASSET_FOLDERS.some(f => f === folder) ? imageProject()?.catalog() : undefined;
+          const files = catalog?.filter(a => a.folder === folder).map(imageAssetFilename) ?? imagesNames;
+          entry.win.webContents.send('update-images', preparePathForFrontend(entry.monitoredDir), files);
         }
       } catch (error) {
         console.warn(`Asset sync will retry for ${entry.monitoredDir}:`, error);
@@ -148,7 +152,7 @@ const watchImages = (win: BrowserWindow, monitoredDir: string, targetUserDir: st
     }, debounceInterval);
   };
 
-  entry.watcher = fs.watch(monitoredDir, scheduleSync);
+  entry.watcher = fs.watch(monitoredDir, { recursive: path.basename(monitoredDir) === 'sprites' }, scheduleSync);
   entry.watcher.on('error', (error) => {
     console.error(`Asset watcher failed for ${monitoredDir}:`, error);
     if (entry.timer) clearTimeout(entry.timer);
@@ -163,7 +167,9 @@ export function startWatch(win: BrowserWindow | null, originalProjectDirectory: 
   const projectPath = path.join(originalProjectDirectory || '', 'assets', monitoringFolderPath);
 
   if (!fs.existsSync(projectPath)) {
-    if (['fonts', 'auto-tiles', 'backgrounds', 'backgrounds-hd', 'transitions'].includes(monitoringFolderPath)) {
+    if (IMAGE_ASSET_FOLDERS.some(f => f === monitoringFolderPath))
+      return { status: 'success', localPath: preparePathForFrontend(projectPath), fileImages: [] };
+    if (monitoringFolderPath === 'transitions') {
       fs.mkdirSync(projectPath, { recursive: true });
     } else {
       return { status: 'error', message: '>> Directory not found.' };

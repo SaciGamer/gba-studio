@@ -8,6 +8,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- A built-in Image Editor with pixel brushes, selection and transform tools,
+  layers, masks, indexed palettes and live flattened and GBA previews.
+- Editable `.gbaimage` sources for backgrounds, sprite sheets and other graphics.
+  Play and Build flatten them in the build workspace. Export a copy to keep
+  layers or convert to BMP to replace the editable source on project save.
+  Saving a layered source upgrades the project format to version 3.
+- Edit Image opens the built-in workspace by default. Flat images can still
+  open in a configured external editor. Sprite sheets open temporarily and
+  retain their animation frames when you return to the Sprites Editor.
 - Versioned development verification tools and regression fixtures, with tests
   using bundled music assets instead of private reference projects.
 - Eight numeric local variables (Local A-H) per actor or trigger, shared across

@@ -15,10 +15,11 @@ interface ResourceEditorShellProps {
   hideLibrary?: boolean;
   hideHeader?: boolean;
   customPanels?: boolean;
+  onPanelResize?: (sizes: number[]) => void;
   onLibraryBackgroundClick?: (event: React.MouseEvent<HTMLDivElement>) => void;
 }
 
-export default function ResourceEditorShell({ assetKind, title, library, children, inspector, libraryActions, searchOpen = false, onToggleSearch, hideLibrary = false, hideHeader = false, customPanels = false, onLibraryBackgroundClick }: ResourceEditorShellProps) {
+export default function ResourceEditorShell({ assetKind, title, library, children, inspector, libraryActions, searchOpen = false, onToggleSearch, hideLibrary = false, hideHeader = false, customPanels = false, onPanelResize, onLibraryBackgroundClick }: ResourceEditorShellProps) {
   const { t, language } = useI18n();
   const tooltipSide = getLanguageDirection(language) === 'rtl' ? 'left' : 'right';
   const { token } = theme.useToken();
@@ -32,7 +33,7 @@ export default function ResourceEditorShell({ assetKind, title, library, childre
   return (
     <Layout data-asset-kind={assetKind} style={{ height: '100%', minHeight: 0, background: token.colorBgBase }}>
       {customPanels ? (
-        <Splitter style={{ flex: 1, minHeight: 0, background: token.colorBgBase }}>
+        <Splitter onResize={onPanelResize} style={{ flex: 1, minHeight: 0, background: token.colorBgBase }}>
           {children}
         </Splitter>
       ) : hideLibrary ? (

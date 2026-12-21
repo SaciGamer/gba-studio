@@ -1,3 +1,4 @@
+import { projectImageUrl } from '@/utils/projectAssetCache';
 import { createSpriteResource } from '../../../../shared/spriteIdentity';
 import { mapImageAssetReferences } from '../../../../shared/imageAssetIdentity';
 import { LinkOutlined } from '@/components/common/EditorIcons';
@@ -1134,7 +1135,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
           });
           const sprites = spritesData.fileImages?.filter((filename: string) => /\.(png|jpg|jpeg|gif|bmp)$/i.test(filename)).map((filename: string) => ({
             name: filename,
-            path: joinLocalAssetPath(spritesData.localPath, filename),
+            path: projectImageUrl(spritesData, filename),
           })) || [];
           setAvailablePlayerSprites(sprites);
         } else {
@@ -1974,6 +1975,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
               {tilesetViewMode === 'tileset' ? <>
               {tileset.columns > 0 && tileset.rows > 0 ? <canvas
                   ref={canvasRef}
+                  data-tileset-source
                   width={tilesetCanvasWidth}
                   height={tilesetCanvasHeight}
                   onPointerDown={handleTilesetPointerDown}
@@ -2088,6 +2090,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
               })}
             </Flex>}
             <Select
+              aria-label={t('tiles.selectTileset')}
               placeholder={t('tiles.selectTileset')}
               value={elementSelected.backgrounds?.find(layer => layer.layerId === (settingUtils.tileEditLayerId ?? elementSelected.backgrounds?.[0]?.layerId ?? 0))?.selectedTilesetId ?? elementSelected.selectedTilesetId}
               onChange={handleTilesetChange}

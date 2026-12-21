@@ -36,12 +36,15 @@ try{
  });
  assert.equal(animationCount,2,'Animation destinations must be counted separately from shared static/frame tiles');
 
- await expect(page.getByRole('alert')).toContainText('300 unique tiles');
- await expect(page.getByRole('img',{name:/needs 300 unique tiles/})).toBeVisible();
+ const warning = page.getByRole('img', {name:/300 unique tiles/});
+ await expect(warning.locator('.ant-badge-count')).toBeVisible();
+ await warning.focus();
+ await expect(page.getByRole('tooltip')).toContainText('300 unique tiles');
  await page.evaluate(()=>window.setLanguage('pt_BR'));
- await expect(page.getByRole('alert')).toContainText('300 tiles únicos');
+ await expect(page.getByRole('tooltip')).toContainText('300 tiles únicos');
  await page.evaluate(()=>window.load({...window.testScene,backgrounds:[]},window.imagePath));
- await expect(page.getByRole('alert')).toHaveCount(0);
+ await expect(page.getByRole('img',{name:/300 tiles únicos/})).toHaveCount(0);
+ await expect(page.getByRole('tooltip')).not.toBeVisible();
  await expect.poll(()=>page.evaluate(()=>window.fixture.scenes[0].script[0].args.__backgroundCompatibility?.issues.length)).toBe(0);
  await page.evaluate(()=>window.load({...window.testScene,sceneType:'Logo'},window.imagePath));
  await expect(page.getByText(/Bitmap direto/)).toBeVisible();

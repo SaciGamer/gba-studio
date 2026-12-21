@@ -37,9 +37,9 @@
 
   "imageEditor.title": "Editor de imágenes",
   "imageEditor.executable": "Ejecutable del editor",
-  "imageEditor.preferenceHelp": "Elige el ejecutable del editor usado por Editar imagen en Sprites e Images.",
+  "imageEditor.preferenceHelp": "Deja este campo vacío para usar GBA Studio. Elige un ejecutable para editar imágenes planas externamente. Las imágenes con capas siempre se abren aquí.",
   "imageEditor.edit": "Editar imagen",
-  "imageEditor.hint": "Elige el editor en Preferencias → Editor de imágenes. Guarda la imagen en ese programa para actualizar la vista previa del proyecto.",
+  "imageEditor.hint": "Editar imagen usa tus Preferencias. Deja vacía la ruta del editor para dibujar en GBA Studio.",
   "imageEditor.notConfigured": "Primero elige un editor en Preferencias → Editor de imágenes.",
   "imageEditor.invalidExecutable": "El ejecutable del editor no es válido o ya no existe. Actualízalo en Preferencias.",
   "imageEditor.invalidImage": "No se encontró la imagen seleccionada del proyecto.",

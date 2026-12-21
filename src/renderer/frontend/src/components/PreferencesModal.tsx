@@ -11,6 +11,7 @@ const PreferencesModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
   const [tempProjectBackupLimit, setTempProjectBackupLimit] = useState<number | ''>(5);
   const [historyLimit, setHistoryLimit] = useState<number | ''>(50);
   const [imageEditorPath, setImageEditorPath] = useState('');
+  const originalEditor = React.useRef('');
   const [parallelBuild, setParallelBuild] = useState(false);
   const [buildThreads, setBuildThreads] = useState(1);
   const [cpuCount, setCpuCount] = useState(1);
@@ -38,7 +39,8 @@ const PreferencesModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
         setTempBuildPath(tb || '');
         setTempProjectBackupLimit(backupLimit ?? 5);
         setHistoryLimit(savedHistoryLimit ?? 50);
-        setImageEditorPath(preferences?.imageEditorPath ?? '');
+        originalEditor.current = preferences?.imageEditorPath ?? '';
+        setImageEditorPath(originalEditor.current);
         const availableThreads = Math.max(1, Number(availableCpuCount) || 1);
         const configuredThreads = Number(buildConfig?.parallel) || 1;
         setCpuCount(availableThreads);
@@ -72,11 +74,22 @@ const PreferencesModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
 
   const save = async () => {
     try {
+      // An editor may have been removed since the last launch. Leave an
+      // unchanged preference intact when the user edits unrelated settings.
+      const editor = imageEditorPath.trim();
+      if (editor !== originalEditor.current) {
+        try {
+          await window.electronAPI.setImageEditorPath(editor);
+          originalEditor.current = editor;
+        } catch {
+          message.error(t('imageEditor.invalidExecutable'));
+          return;
+        }
+      }
       await window.electronAPI.setTempBuildPath(tempBuildPath);
       await window.electronAPI.setTempProjectBackupLimit(Number(tempProjectBackupLimit || 0));
       const safeHistoryLimit = Math.max(1, Math.min(500, Math.floor(Number(historyLimit) || 50)));
       await window.electronAPI.setHistoryLimit(safeHistoryLimit);
-      await window.electronAPI.setImageEditorPath(imageEditorPath);
       window.dispatchEvent(new CustomEvent('gba-studio:history-limit', { detail: safeHistoryLimit }));
       await window.electronAPI.setBuildConfig({
         parallel: parallelBuild ? Math.min(cpuCount, Math.max(2, buildThreads)) : 1,

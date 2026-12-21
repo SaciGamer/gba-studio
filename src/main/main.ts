@@ -1,3 +1,10 @@
+import { readCover } from './services/pixelImage/cover';
+import { registerImageEditor } from './services/pixelImage/ipc';
+import { imageProject, setImageProject } from './services/pixelImage/project';
+import { recoverImageTransaction } from './services/pixelImage/transaction';
+import { decodeImport } from './services/pixelImage/importRaster';
+import { imageSourcePath } from './services/pixelImage/paths';
+import { storageOf } from './services/pixelImage/sources';
 import { BuildWorkspace } from './services/BuildWorkspace';
 import { BuildCancellation, BuildCancelledError } from './services/BuildCancellation';
 import { readProjectIdentity } from './services/projectIdentity';
@@ -6,7 +13,7 @@ import { deleteImageAsset, ensureImageAssetCatalog, readImageAssetCatalog, renam
 import { IMAGE_PALETTE_FOLDERS, normalizeImagePaletteTreatment } from '../shared/imagePaletteTreatment';
 import { prepareTreatedImage } from './utils/builders/treatedImagePalette';
 import { bundledImageMagick } from './utils/bundledImageMagick';
-import { IMAGE_ASSET_FOLDERS, findImageAsset, imageAssetFilename } from '../shared/imageAssetIdentity';
+import { IMAGE_ASSET_FOLDERS, findImageAsset, imageAssetFilename, validImageAssetName, imageAssetSymbol } from '../shared/imageAssetIdentity';
 import { app, BrowserWindow, Menu, ipcMain, dialog, shell, protocol, clipboard } from 'electron';
 import path from 'path';
 import fs from 'fs';
@@ -20,7 +27,7 @@ import { createHash } from 'crypto';
 
 import windowStateKeeper from 'electron-window-state';
 import { getPreferences, updatePreferences, initializeDefaultPaths, getBuildConfig } from './handlers/preferenceHandlers';
-import { prepareProjectSandbox, requestSaveChanges, setProjectDirectory, setProjectFile, waitForSaveComplete, copyDirectoryContents, isProjectSavePending } from './services/saveSettingsService';
+import { reviewingImageSave, prepareProjectSandbox, requestSaveChanges, setProjectDirectory, setProjectFile, waitForSaveComplete, copyDirectoryContents, isProjectSavePending } from './services/saveSettingsService';
 import { createProjectStruct } from './structs/mainProjectStruct';
 import menuTemplate from './menuTemplate';
 import compileGBA from './utils/gbaCompiler/compile-gba';
@@ -45,7 +52,7 @@ import { CompileResult } from './utils/types/BuildTypes';
 import { musicAssetSymbol, readTrackerProjectDescriptor, readTrackerProjectForBuild } from './utils/builders/TrackerProjectPackage';
 import { isTrackerMusic, listAudioAssets, updateAudioAssetPath } from './services/audioAssetCatalog';
 import { convertMusicToXm } from './services/convertMusicToXm';
-import { decodeLocalAssetPath, resolveProjectImagePath } from './utils/projectImagePath';
+import { decodeLocalAssetPath, imagePreviewParameters, resolveProjectImagePath } from './utils/projectImagePath';
 import { listTransitionPresets, resolveTransitionPresetPreview } from './services/transitionPresetAssets';
 import { openExternalImageEditor } from './services/externalImageEditor';
 import { containsOpenProject } from './services/tempProjectCleanup';
@@ -67,10 +74,20 @@ export const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8'))
 export let directoryPathProject: string | null = null;
 export let originalProjectDirectory: string | null = null;
 
+const imageEditorState = () => path.join(app.getPath('userData'), 'image-editor');
+
 export function setProjectWorkspacePaths(activeDirectory: string | null, sourceDirectory: string | null): void {
   directoryPathProject = activeDirectory;
   originalProjectDirectory = sourceDirectory;
   setCurrentActiveSandboxDirectory(activeDirectory, sourceDirectory);
+  const project = setImageProject(activeDirectory && sourceDirectory ? {
+    sandbox: activeDirectory, root: sourceDirectory, state: imageEditorState(),
+    decode: bytes => decodeImport(bytes, bundledImageMagick(process.resourcesPath, app.getAppPath(), path.resolve(__dirname, '../..'))),
+    notify: notice => {
+      if (windows.main && !windows.main.isDestroyed()) windows.main.webContents.send('pixel-image-change', notice);
+    },
+  } : undefined);
+  project?.trackSources();
 }
 
 // If the app was started with a project file, store it here so splash can route to Engine
@@ -570,16 +587,23 @@ app.whenReady().then(() => {
 
   // Manipular requisições do esquema 'local://'
   protocol.handle('local', async (request) => {
-    const url = decodeLocalAssetPath(request.url);
-    let filePath = path.normalize(url); // Normalizar caminhos com barras corretas
-    if (/^[a-zA-Z](\\|\/)/.test(filePath)) {
-      // Adiciona ":" se faltar no caminho (drive letter Windows)
-      filePath = filePath.replace(/^([a-zA-Z])(\\|\/)/, '$1:\\')
-    }
-
-    console.log('Processed file path:', filePath); 
-
     try {
+      const filePath = path.normalize(decodeLocalAssetPath(request.url));
+      if (!path.isAbsolute(filePath)) return new Response(null, { status: 404 });
+      const project = imageProject();
+      const scoped = imagePreviewParameters(request.url);
+      if (project && /\.(png|bmp|gif|webp|jpe?g)$/i.test(filePath) &&
+          [project.root, project.sandbox].some(root => {
+            const relative = path.relative(path.join(root, 'assets'), filePath);
+            return !path.isAbsolute(relative) && !relative.startsWith('..');
+          })) {
+        const bytes = project.previewPath(scoped ? request.url : filePath, 'png');
+        if (bytes) return new Response(new Uint8Array(bytes), {
+          headers: { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' },
+        });
+      }
+      // Never serve a physical fallback for a stale virtual reference.
+      if (scoped) return new Response(null, { status: 404 });
       // Ensure the file exists before returning it
       if (fs.existsSync(filePath)) {
         const fileBuffer = fs.readFileSync(filePath);
@@ -603,6 +627,7 @@ app.whenReady().then(() => {
         });
       }
     } catch (error) {
+      if (error instanceof Error && error.message === 'pixelImage.stale') return new Response(null, { status: 404 });
       console.error('Error serving file:', error);
 
       return new Response('Internal Server Error', {
@@ -683,6 +708,7 @@ async function handleWindowClose(window: BrowserWindow) {
         return false;
       }
     } else if (response.response === 1) { // Botão "Don't Save"
+      imageProject()?.discardSession();
       settingsController.setIsSaved(true);
       return true; // Permitir o fechamento
     } else if (response.response === 2) { // Botão "Cancelar"
@@ -697,6 +723,7 @@ async function loadProject(filePath: string) {
   if (projectSwitchInProgress) return;
   projectSwitchInProgress = true;
   try {
+  recoverImageTransaction(path.dirname(filePath), imageEditorState());
   const projectMetadata = readProjectMetadata(filePath);
   const projectName = typeof projectMetadata.name === 'string' && projectMetadata.name.trim()
     ? projectMetadata.name : path.basename(filePath);
@@ -889,6 +916,8 @@ ipcMain.on('save-project-as', async (event) => {
     }
 
     copyDirectoryContents(sourceSandbox, targetProjectDirectory);
+    const previousImages = imageProject();
+    previousImages?.writeCopy(targetProjectDirectory, currentProjectFile);
 
     const currentProjectFileName = currentProjectFile;
     const currentProjectFilePath = path.join(targetProjectDirectory, currentProjectFileName);
@@ -922,6 +951,7 @@ ipcMain.on('save-project-as', async (event) => {
     const { sandboxDirectory: newSandbox } = prepareProjectSandbox(targetProjectFilePath);
     await clearWatchers();
     setProjectWorkspacePaths(newSandbox, targetProjectDirectory);
+    if (imageProject()) previousImages?.completeCopy(imageProject()!);
     setApprovedProjectMigration();
     setProjectFile(saveAsName);
     SettingsController.getInstance().setIsSaved(true);
@@ -1200,7 +1230,7 @@ ipcMain.handle('export-executable', () => runExclusiveExport(async () => {
       if (!fs.existsSync(metadataPath)) continue;
       try {
         const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
-        if (typeof metadata.cartridgeImage === 'string' && path.basename(metadata.cartridgeImage) === metadata.cartridgeImage && /\.(png|jpe?g|webp)$/i.test(metadata.cartridgeImage)) {
+        if (typeof metadata.cartridgeImage === 'string' && path.basename(metadata.cartridgeImage) === metadata.cartridgeImage) {
           cartridgeImage = metadata.cartridgeImage;
           break;
         }
@@ -1208,10 +1238,8 @@ ipcMain.handle('export-executable', () => runExclusiveExport(async () => {
     }
 
     if (cartridgeImage) {
-      const coverAsset = findImageAsset(ensureImageAssetCatalog(projectRoots, 'cartridge'), 'cartridge', cartridgeImage);
-      const coverFilename = coverAsset ? imageAssetFilename(coverAsset) : cartridgeImage;
-      const coverPath = projectRoots.map(root => path.join(root, 'assets', 'cartridge', coverFilename)).find(candidate => fs.existsSync(candidate));
-      if (coverPath) {
+      const cover = readCover(projectRoots, cartridgeImage);
+      if (cover) {
         const appRoot = app.getAppPath();
         const cartridgeAssets = [
           path.join(appRoot, 'src', 'renderer', 'frontend', 'src', 'img'),
@@ -1223,12 +1251,20 @@ ipcMain.handle('export-executable', () => runExclusiveExport(async () => {
         const magick = bundledImageMagick(process.resourcesPath, appRoot, path.resolve(__dirname, '../..'));
         if (baseCartridge && cartridgeShell && magick) {
           const output = path.join(destinationDir, `${name}-cartridge-cover.png`);
-          await execFileAsync(magick, [
+          const coverDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gba-cartridge-'));
+          const coverPath = path.join(coverDir, 'cover' + cover.extension);
+          try {
+            fs.writeFileSync(coverPath, cover.bytes);
+            await execFileAsync(magick, [
             baseCartridge,
             '(', coverPath, '-auto-orient', '-resize', '170x87^', '-gravity', 'center', '-extent', '170x87', '+repage', ')',
             '-gravity', 'northwest', '-geometry', '+34+33', '-compose', 'over', '-composite',
             cartridgeShell, '-gravity', 'northwest', '-geometry', '+0+0', '-compose', 'over', '-composite', `PNG32:${output}`,
-          ], { windowsHide: true });
+            ], { windowsHide: true });
+          } finally {
+            fs.rmSync(coverPath, { force: true });
+            fs.rmdirSync(coverDir);
+          }
         } else {
           console.warn('export-executable: cartridge cover composition assets are unavailable');
         }
@@ -1494,15 +1530,33 @@ ipcMain.handle('save-generated-sprite-image', async (_event, { filename, data })
 ipcMain.handle('fetch-images', async (event, folderName) => {
   if (folderName === 'transition-presets') return listTransitionPresets();
   const roots = [originalProjectDirectory, directoryPathProject];
-  const refreshCatalog = () => ensureImageAssetCatalog(roots, folderName, (asset, oldFilename) => {
-    if (windows.main && !windows.main.isDestroyed()) windows.main.webContents.send('image-asset-renamed', { asset, oldFilename });
-  }).filter(asset => asset.folder === folderName);
+  const project = imageProject();
+  const refreshCatalog = () => {
+    const physical = ensureImageAssetCatalog(roots, folderName, (asset, oldFilename) => {
+      if (windows.main && !windows.main.isDestroyed()) windows.main.webContents.send('image-asset-renamed', { asset, oldFilename });
+    }, id => !!project?.protected(id));
+    return (project?.catalog(physical) ?? physical).filter(asset => asset.folder === folderName);
+  };
   const tracksIdentities = IMAGE_ASSET_FOLDERS.includes(folderName);
   const response = startWatch(windows.main, originalProjectDirectory, folderName, tracksIdentities ? refreshCatalog : undefined);
   if (response.status !== 'success' || !tracksIdentities) return response;
-  return { ...response, assets: refreshCatalog() };
+  const assets = refreshCatalog();
+  const localPath = response.localPath ?? '';
+  const descriptors = assets.map(asset => {
+    const filename = imageAssetFilename(asset);
+    const revision = asset.fingerprint ?? asset.id;
+    const source = localPath + '/' + filename.split('/').map(encodeURIComponent).join('/') +
+      (project?.virtual(asset) ? '?session=' + project.session + '&image=' + asset.id + '&revision=' + revision : '');
+    return { id: asset.id, filename, source, revision, storage: storageOf(asset) };
+  });
+  return { ...response, fileImages: assets.map(imageAssetFilename), assets, descriptors };
 });
-ipcMain.handle('get-image-asset-catalog', () => ensureImageAssetCatalog([originalProjectDirectory, directoryPathProject]));
+ipcMain.handle('get-image-asset-catalog', () => {
+  const project = imageProject();
+  const physical = ensureImageAssetCatalog([originalProjectDirectory, directoryPathProject],
+    undefined, undefined, id => !!project?.protected(id));
+  return project?.catalog(physical) ?? physical;
+});
 
 ipcMain.handle('delete-project-sound', async (_event, filename: string, projectSource: boolean) => {
   if (typeof filename !== 'string' || !filename || filename.includes('\0') || path.basename(filename) !== filename
@@ -1527,7 +1581,12 @@ ipcMain.handle('delete-project-sound', async (_event, filename: string, projectS
 });
 
 ipcMain.handle('delete-project-sprite-asset', (_event, filename: unknown) => deleteSpriteAsset([originalProjectDirectory, directoryPathProject], filename));
-ipcMain.handle('delete-project-image-asset', (_event, folder: unknown, filename: unknown) => deleteImageAsset([originalProjectDirectory, directoryPathProject], folder, filename));
+ipcMain.handle('delete-project-image-asset', (_event, folder: unknown, filename: unknown) => {
+  const project = imageProject();
+  const asset = project?.catalog().find(a => a.folder === folder && imageAssetFilename(a) === filename);
+  if (asset && project?.protected(asset.id)) return { status: 'error', message: 'pixelImage.conflict' };
+  return deleteImageAsset([originalProjectDirectory, directoryPathProject], folder, filename);
+});
 
 ipcMain.handle('delete-project-music-asset', async (_event, filename: string) => {
   if (typeof filename !== 'string' || path.basename(filename) !== filename || !/\.(mp3|wav|mod|xm|s3m|it|mid|midi)$/i.test(filename)) return { status: 'error', message: 'Invalid music filename.' };
@@ -1623,14 +1682,14 @@ ipcMain.handle('save-music-metadata', async (_event, filename: string, metadata:
 });
 
 const cartridgeImageMimeTypes: Record<string, string> = {
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+  '.bmp': 'image/bmp', '.gif': 'image/gif', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
 };
 
 ipcMain.handle('select-cartridge-image', async () => {
   if (!originalProjectDirectory && !directoryPathProject) return { status: 'error', message: 'No project is currently open.' };
   const result = windows.main
-    ? await dialog.showOpenDialog(windows.main, { title: translateMain('dialogs.coverImage'), properties: ['openFile'], filters: [{ name: translateMain('dialogs.images'), extensions: ['png', 'jpg', 'jpeg', 'webp'] }] })
-    : await dialog.showOpenDialog({ title: translateMain('dialogs.coverImage'), properties: ['openFile'], filters: [{ name: translateMain('dialogs.images'), extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
+    ? await dialog.showOpenDialog(windows.main, { title: translateMain('dialogs.coverImage'), properties: ['openFile'], filters: [{ name: translateMain('dialogs.images'), extensions: ['png', 'bmp', 'jpg', 'jpeg', 'webp'] }] })
+    : await dialog.showOpenDialog({ title: translateMain('dialogs.coverImage'), properties: ['openFile'], filters: [{ name: translateMain('dialogs.images'), extensions: ['png', 'bmp', 'jpg', 'jpeg', 'webp'] }] });
   if (result.canceled || !result.filePaths.length) return { status: 'cancelled' };
 
   const source = result.filePaths[0];
@@ -1642,7 +1701,8 @@ ipcMain.handle('select-cartridge-image', async () => {
   const parsed = path.parse(source);
   let filename = parsed.base;
   let suffix = 1;
-  while (destinations.some(destination => fs.existsSync(path.join(destination, filename)))) {
+  const images = imageProject()?.catalog() ?? [];
+  while (findImageAsset(images, 'cartridge', filename) || destinations.some(destination => fs.existsSync(path.join(destination, filename)))) {
     filename = `${parsed.name}-${suffix}${parsed.ext}`;
     suffix += 1;
   }
@@ -1657,17 +1717,8 @@ ipcMain.handle('get-cartridge-image', async (_event, projectDirectory: string | 
   const roots = projectDirectory
     ? [path.resolve(projectDirectory)]
     : [originalProjectDirectory, directoryPathProject].filter((root): root is string => Boolean(root));
-  const asset = findImageAsset(ensureImageAssetCatalog(roots, 'cartridge'), 'cartridge', filename);
-  filename = asset ? imageAssetFilename(asset) : filename;
-  if (!/\.(png|jpe?g|webp)$/i.test(filename)) return null;
-  for (const root of roots) {
-    const imagePath = path.resolve(root, 'assets', 'cartridge', filename);
-    const relative = path.relative(path.resolve(root, 'assets', 'cartridge'), imagePath);
-    if (relative.startsWith('..') || path.isAbsolute(relative) || !fs.existsSync(imagePath)) continue;
-    const mimeType = cartridgeImageMimeTypes[path.extname(filename).toLowerCase()];
-    return `data:${mimeType};base64,${fs.readFileSync(imagePath).toString('base64')}`;
-  }
-  return null;
+  const cover = readCover(roots, filename);
+  return cover ? 'data:' + cartridgeImageMimeTypes[cover.extension] + ';base64,' + cover.bytes.toString('base64') : null;
 });
 
 ipcMain.handle('get-common-font-images', async () => {
@@ -1694,7 +1745,9 @@ ipcMain.handle('get-common-font-images', async () => {
 ipcMain.handle('read-image-bytes', async (_event, source: string) => {
   const assetPath = resolveTransitionPresetPreview(source) ?? resolveProjectImagePath(source, [originalProjectDirectory, directoryPathProject]);
 
-  const image = await fs.promises.readFile(assetPath);
+  const preview = resolveTransitionPresetPreview(source) ? undefined : imageProject()?.previewPath(source);
+  if (!preview && imagePreviewParameters(source)) throw new Error('pixelImage.stale');
+  const image = preview ?? await fs.promises.readFile(assetPath);
   return image.buffer.slice(image.byteOffset, image.byteOffset + image.byteLength);
 });
 
@@ -1706,7 +1759,8 @@ function projectImagePaletteRecord(source: string) {
     if (relative.startsWith('..') || path.isAbsolute(relative)) continue;
     const [folder] = relative.split(path.sep);
     if (!IMAGE_PALETTE_FOLDERS.some(item => item === folder)) return;
-    const asset = roots.map(candidate => findImageAsset(readImageAssetCatalog(candidate), folder, path.basename(filename))).find(Boolean);
+    const asset = imageProject()?.previewAsset(source) ?? roots.map(candidate => findImageAsset(readImageAssetCatalog(candidate), folder,
+      relative.split(path.sep).slice(1).join('/'))).find(Boolean);
     if (asset) return { asset, roots, filename };
   }
 }
@@ -1714,14 +1768,17 @@ function projectImagePaletteRecord(source: string) {
 ipcMain.handle('set-image-palette-treatment', (_event, source: unknown, value: unknown) => {
   if (typeof source !== 'string') return false;
   const record = projectImagePaletteRecord(source);
-  if (!record) return false;
+  if (!record || imageProject()?.protected(record.asset.id)) return false;
   updateImageAssetRecord(record.roots, { ...record.asset, paletteTreatment: normalizeImagePaletteTreatment(value) });
+  imageProject()?.invalidatePreview();
   return true;
 });
 
 ipcMain.handle('get-treated-image', async (_event, source: unknown) => {
   if (typeof source !== 'string' || !source.startsWith('local://')) return null;
   const record = projectImagePaletteRecord(source);
+  const virtual = record && imageProject()?.preview(record.asset);
+  if (virtual) return 'data:image/bmp;base64,' + virtual.toString('base64');
   const options = normalizeImagePaletteTreatment(record?.asset.paletteTreatment);
   if (!record || (!options.equalize && !options.limit)) return null;
   const magick = bundledImageMagick(process.resourcesPath, app.getAppPath(), path.resolve(__dirname, '../..'));
@@ -1735,8 +1792,29 @@ ipcMain.handle('select-image-editor', async () => {
   const result = windows.main ? await dialog.showOpenDialog(windows.main, options) : await dialog.showOpenDialog(options);
   return result.canceled ? null : result.filePaths[0] ?? null;
 });
-ipcMain.handle('edit-image', async (_event, source: unknown) =>
-  openExternalImageEditor(getPreferences().imageEditorPath, source, [originalProjectDirectory, directoryPathProject]));
+ipcMain.on('pixel-image-review', (event, active: boolean) => {
+  if (event.sender === windows.main?.webContents) reviewingImageSave(active);
+});
+registerImageEditor({
+  parent: () => windows.main, editor: () => getPreferences().imageEditorPath,
+  importFiles: (folder, files) => copyAssetsToProject(folder, files),
+});
+
+ipcMain.handle('edit-image', async (_event, source: unknown, internal = false) => {
+  const editor = getPreferences().imageEditorPath;
+  const project = imageProject();
+  if (typeof source !== 'string' || !project) return { success: false, error: 'invalidImage' };
+  try {
+    let asset = project.lookup({ source });
+    if (!asset) asset = project.lookup({ source }, ensureImageAssetCatalog([project.root, project.sandbox]));
+    if (!asset) return { success: false, error: 'invalidImage' };
+    if (internal || !editor || project.virtual(asset) || project.protected(asset.id)) {
+      return { success: true, mode: 'internal', id: asset.id, session: project.session, folder: asset.folder };
+    }
+    const result = await openExternalImageEditor(editor, imageSourcePath(project.root, asset), [project.root]);
+    return { ...result, mode: 'external', id: asset.id };
+  } catch { return { success: false, error: 'invalidImage' }; }
+});
 
 ipcMain.handle('load-music-editor-source', async (_event, filename: string) => {
   if (typeof filename !== 'string' || path.basename(filename) !== filename || path.extname(filename).toLowerCase() !== '.xm') return null;
@@ -2397,7 +2475,11 @@ ipcMain.handle('play-tracker-module-preview', async (_event, data: string, rawSe
 
 ipcMain.handle('rename-asset', async (_event, folderName: string, filename: string, nextFilename: string) => {
   const allowedFolders = new Set(['auto-tiles', 'backgrounds', 'backgrounds-hd', 'avatars', 'cartridge', 'emotes', 'fonts', 'musics', 'sounds', 'sprites', 'tilesets', 'ui']);
-  if (!allowedFolders.has(folderName) || path.basename(filename) !== filename || path.basename(nextFilename) !== nextFilename) {
+  const isImage = IMAGE_ASSET_FOLDERS.some(f => f === folderName);
+  if (!allowedFolders.has(folderName) || (isImage
+      ? !validImageAssetName(folderName, filename) || !validImageAssetName(folderName, nextFilename) ||
+        path.posix.dirname(filename) !== path.posix.dirname(nextFilename)
+      : path.basename(filename) !== filename || path.basename(nextFilename) !== nextFilename)) {
     return { status: 'error', message: 'Invalid asset name.' };
   }
 
@@ -2414,7 +2496,14 @@ ipcMain.handle('rename-asset', async (_event, folderName: string, filename: stri
     destination: path.join(root, 'assets', folderName, nextFilename),
   }));
 
-  if (locations.length === 0 || !locations.some(location => fs.existsSync(location.source))) {
+  const project = imageProject();
+  const images = isImage ? project?.catalog().filter(a => a.folder === folderName) ?? [] : [];
+  const image = images.find(item => imageAssetFilename(item) === filename);
+  if (image && project?.protected(image.id)) return { status: 'error', message: 'pixelImage.conflict' };
+  if (images.some(a => a !== image && (imageAssetSymbol(imageAssetFilename(a)) === imageAssetSymbol(nextFilename)
+    || a.aliases?.some(value => value.toLowerCase() === nextFilename.toLowerCase()))))
+    return { status: 'error', message: 'pixelImage.nameConflict' };
+  if (locations.length === 0 || (image?.sourceKind !== 'gbaimage' && !locations.some(location => fs.existsSync(location.source)))) {
     return { status: 'error', message: 'Asset not found.' };
   }
   if (locations.some(location => fs.existsSync(location.destination) && path.resolve(location.source) !== path.resolve(location.destination))) {
@@ -2424,7 +2513,7 @@ ipcMain.handle('rename-asset', async (_event, folderName: string, filename: stri
   try {
     if (IMAGE_ASSET_FOLDERS.includes(folderName as any)) ensureImageAssetCatalog(roots, folderName);
     locations.forEach(location => {
-      if (fs.existsSync(location.source) && path.resolve(location.source) !== path.resolve(location.destination)) {
+      if (image?.sourceKind !== 'gbaimage' && fs.existsSync(location.source) && path.resolve(location.source) !== path.resolve(location.destination)) {
         fs.renameSync(location.source, location.destination);
       }
     });
@@ -2484,7 +2573,10 @@ const copyAssetsToProject = (folderName: string, sources: string[]) => {
     const parsed = path.parse(source);
     let candidate = parsed.base;
     let suffix = 1;
-    while (destinations.some(destination => fs.existsSync(path.join(destination, candidate)))) {
+    const reserved = IMAGE_ASSET_FOLDERS.some(f => f === folderName)
+      ? imageProject()?.catalog().filter(a => a.folder === folderName) ?? [] : [];
+    while (destinations.some(destination => fs.existsSync(path.join(destination, candidate))) ||
+        reserved.some(a => imageAssetSymbol(imageAssetFilename(a)) === imageAssetSymbol(candidate))) {
       candidate = `${parsed.name}-${suffix}${parsed.ext}`;
       suffix += 1;
     }
@@ -2492,6 +2584,7 @@ const copyAssetsToProject = (folderName: string, sources: string[]) => {
     imported.push(candidate);
   }
 
+  if (IMAGE_ASSET_FOLDERS.some(f => f === folderName)) ensureImageAssetCatalog([sourceRoot, activeRoot], folderName);
   if (folderName === 'musics' || folderName === 'sounds') listAudioAssets((activeRoot ?? sourceRoot)!, folderName);
   return { status: 'success', files: imported };
 };

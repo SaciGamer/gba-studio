@@ -9,21 +9,59 @@ const frontend = path.resolve('src/renderer/frontend/src');
 const bundle = await build({ stdin: { resolveDir: frontend, loader: 'tsx', contents: `
 import React,{useRef,useState} from 'react';import{createRoot}from'react-dom/client';import{App,ConfigProvider,theme}from'antd';import ar from'antd/locale/ar_EG';import en from'antd/locale/en_US';
 import{I18nProvider,useI18n,getLanguageDirection}from'./i18n/I18n';import Settings from'./components/pages/engine/Settings';import Defaults from'./components/RightPanelGWSettings';import GameWorld from'./components/gameWorld/GameWorld';import SpriteEditor from'./components/SpriteEditor';import TileAnimationEditor from'./components/TileAnimationEditor';import AssetLibraryEditor from'./components/resourceEditors/AssetLibraryEditor';import DialogueReviewEditor from'./components/resourceEditors/DialogueReviewEditor';import SfxGenerator from'./components/resourceEditors/SfxGenerator';import CollapseEventManager from'./components/events/CollapseEventManager';import LeftPanel from'./components/LeftPanel';import{MusicEditorWorkspaceProvider,useMusicEditorWorkspace}from'./components/resourceEditors/MusicEditorWorkspace';
+import { HistoryContext } from './providers/HistoryProvider';
+import { ImageSession } from './components/resourceEditors/image/ImageSession';
+import { ImageContext } from './components/resourceEditors/image/ImageContext';
+import ImageHost from './components/resourceEditors/image/ImageHost';
+import { createDocument } from '../../../shared/pixelImage/model';
 const sceneId='225dcf76-7d38-48ef-90a7-1b4687fc86a6';
 const spriteId='44444444-4444-4444-8444-444444444444';
 const spriteState={id:'55555555-5555-4555-8555-555555555555',name:'Default',type:'cursor',animations:[{id:'66666666-6666-4666-8666-666666666666',name:'Idle',type:'idle',frames:[],canvasFrames:[{id:'88888888-8888-4888-8888-888888888888',width:16,height:16,pieces:[]}]},{id:'77777777-7777-4777-8777-777777777777',name:'Hover',type:'hover',frames:[],canvasFrames:[{id:'99999999-9999-4999-8999-999999999999',width:16,height:16,pieces:[]}]}]};
 const initialScene={id:sceneId,_resourceType:'scene',name:'Authored Scene',x:0,y:0,width:240,height:160,sceneType:'Top Down',gridSize:8,actors:[],triggers:[],collisions:[],backgrounds:[],script:[{id:'4b0f16bb-a935-46d4-b6a9-4de5f8e2eea1',version:1,command:'EVENT_DISPLAY_DIALOGUE',args:{text:'Authored dialogue stays unchanged'}},{id:'5f3a0bb7-bdf0-47d8-b8ce-f749d5ce7aee',version:1,command:'EVENT_MENU_OPEN',args:{prompt:'Authored question',options:['Authored A','Authored B']}}]};
-window.electronAPI=new Proxy({fetchImages:async folder=>({status:'success',fileImages:folder==='backgrounds'?['UserBackground.png']:folder==='sprites'?['FixtureSprite.png']:[],localPath:location.origin}),getCommonFontImages:async()=>({}),getProjectResourceUsage:async()=>({status:'error'})},{get:(target,key)=>target[key]??((String(key).startsWith('on')||key==='subscribe')?()=>()=>{}:key==='send'||key==='removeListener'?()=>{}:async()=>({status:'success',fileImages:[],projects:[],localPath:location.origin}))});
+const backgrounds = ['UserBackground.png', 'Sky.bmp', 'A very long image project name that needs ellipsis.bmp'].map((filename,index) => ({
+  id: crypto.randomUUID(), folder:'backgrounds', filename, sourceKind:index === 0 ? 'raster' : 'gbaimage',
+}));
+const spriteAssets = Object.fromEntries(['avatars','emotes','ui'].map(folder=>[folder,[
+  {id:crypto.randomUUID(),folder,filename:'SpriteOnly-'+folder+'.bmp',sourceKind:'raster'}
+]]));
+window.electronAPI=new Proxy({fetchImages:async folder=>({status:'success',localPath:location.origin,
+  fileImages:folder==='backgrounds'?backgrounds.map(item=>item.filename):folder==='sprites'?['FixtureSprite.png','Layered.bmp']:spriteAssets[folder]?.map(item=>item.filename)??[],
+  assets:folder==='backgrounds'?backgrounds:folder==='sprites'?[{id:sceneId,folder,filename:'Layered.bmp',sourceKind:'gbaimage'}]:spriteAssets[folder],
+}),getCommonFontImages:async()=>({}),getProjectResourceUsage:async()=>({status:'error'})},{get:(target,key)=>target[key]??((String(key).startsWith('on')||key==='subscribe')?()=>()=>{}:key==='send'||key==='removeListener'?()=>{}:async()=>({status:'success',fileImages:[],projects:[],localPath:location.origin}))});
+function ImageFixture() {
+  const [session] = useState(() => new ImageSession());
+  window.imageSession = session;
+  return <ImageContext.Provider value={session}><HistoryContext.Provider value={{canUndo:false,canRedo:false,limit:50,
+    undo:()=>session.restore(window.beforeDrag),redo:()=>session.restore(window.afterDrag)}}>
+    <button id="open-pixels" onClick={() => session.open({id:sceneId,origin:{view:'images'}})}>Open</button>
+    <ImageHost view={4}/>
+  </HistoryContext.Provider></ImageContext.Provider>;
+}
+window.electronAPI.imageEditor = {
+  onChange: () => () => {}, onError: () => () => {},
+  async request(session, command) {
+    if (command === 'info') return {ok:true,value:{session:sceneId,recoveries:[]}};
+    if (command === 'decode') return {ok:true,value:window.imageSession.clipboard.clip};
+    if (command !== 'open') return {ok:true,value:false};
+    const recipe = {width:32,height:16,outputProfile:'indexed16',mode:'indexed16',grid:{x:0,y:0,width:8,height:8}};
+    const document = createDocument(recipe,'Pixel fixture',sceneId);
+    return {ok:true,value:{image:{document,filename:'Maré #1.bmp',folder:'sprites',storage:'gbaimage',revision:crypto.randomUUID()},
+      fingerprint:'fixture',missing:[]}};
+  },
+};
 function MusicSidebarFixture(){const workspace=useMusicEditorWorkspace();React.useEffect(()=>{workspace.setAssets([{id:'music-fixture',name:'fixture.xm',url:location.origin+'/fixture.xm',extension:'xm',musicRole:'project'}]);workspace.setSelectedAssetId('music-fixture');workspace.setEditorInfo({title:'Fixture',artist:'',format:'XM',capabilities:{maxInstruments:4},channels:2,patterns:1,instruments:2,tempo:125,speed:6,speedEditable:true,selectedChannel:0,selectedPattern:0,patternName:'',patternRows:64,patternMinimumRows:1,patternEvents:0,patternNameEditable:false,patternLengthEditable:false,patternOrderEditable:false,selectedInstrument:1,scratch:false,canonicalProject:true,channelMuteStates:[false,false],channelMuted:false,channelVolume:64,channelPan:0,instrumentCategories:{'1':'Duty','2':'Wave'}})},[]);return <LeftPanel musicEditorMode/>;}
 function Views({view,rect}){const{t,language}=useI18n();window.uiText=t;const direction=getLanguageDirection(language);
+if(view==='image-editor')return <div dir={direction}><ImageFixture/></div>;
 if(view==='world')return <div dir={direction} style={{position:'absolute',left:rect.left+(direction==='rtl'?90:0),top:rect.top,width:rect.width,height:rect.height}}><GameWorld resetPanelSize={()=>{}} setShowFloatButton={()=>{}} showFloatButton={true}/></div>;
 return <div dir={direction} style={{height:850,width:'100%',minWidth:0}}>{view==='settings'?<Settings/>:view==='defaults'?<div style={{width:400,marginInlineStart:24}}><Defaults controllerView={()=>{}}/></div>:view==='sprites'?<SpriteEditor/>:view==='tile-animation'?<TileAnimationEditor scene={{...initialScene,tileAnimations:[{id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',layerId:0,targetTileIndex:0,frameTileIndices:[0,1],durationFrames:8,loop:true,initialFrame:0,collapsed:true}]}} layerId={0} onChange={()=>{}}/>:view==='dialogue'?<DialogueReviewEditor/>:view==='sound'?<SfxGenerator onSaved={()=>{}}/>:view==='events'?<CollapseEventManager scripts={initialScene.script}/>:view==='left-panel'?<div style={{paddingLeft:400}}><LeftPanel/></div>:view==='music-panel'?<MusicEditorWorkspaceProvider><MusicSidebarFixture/></MusicEditorWorkspaceProvider>:<AssetLibraryEditor kind={view==='background'?'images':'music'}/>}</div>;}
 function Harness(){const[language,setLanguage]=useState('en_US'),[view,setView]=useState('settings'),[rect,setRect]=useState({left:170,top:70,width:700,height:520});const[dark,setDark]=useState(false);window.setDark=setDark;window.setLanguage=setLanguage;window.setView=setView;window.setRect=setRect;
 const[settings,setSettings]=useState({fadeDirection:1,backgroundColorMode:'white',inputMap:{},startSceneId:sceneId,startX:8,startY:12,startDirection:'right',startMoveSpeed:1,startAnimSpeed:6,colorPaletteIds:[],playerSpriteId:spriteId});const[project,setProject]=useState({name:'Authored Project',author:'Authored Author'});const[scenes,setScenes]=useState([initialScene]);const[selected,setSelected]=useState(initialScene);const[utils,setUtils]=useState({projectPathFile:'fixture',localImagePath:location.origin,activeButton:'select',activeSubButton:''});const[user,setUser]=useState({zoom:100});const userRef=useRef(user);userRef.current=user;const[sprites,setSprites]=useState([{id:spriteId,name:'FixtureSprite.png',filename:'FixtureSprite.png',path:location.origin+'/FixtureSprite.png',playerAnimationStates:[spriteState]}]);
 window.context={settings,setSettings,project,setProject,scenes,setScenes,elementSelected:selected,setElementSelected:setSelected,settingUtils:utils,setSettingUtils:setUtils,userSettings:user,userSettingsRef:userRef,setUserSettings:setUser,spriteResources:sprites,setSpriteResources:setSprites,backgrounds:[],setBackgrounds:()=>{},scripts:{scripts:[]},prefabs:{prefabs:[]},palettes:{palettes:[]},variables:{variables:[]},setVariables:()=>{}};
-return <ConfigProvider direction={getLanguageDirection(language)} locale={language==='ar_SA'?ar:en} theme={{algorithm:dark?theme.darkAlgorithm:theme.defaultAlgorithm,token:{motion:false}}}><App><I18nProvider language={language}><Views view={view} rect={rect}/></I18nProvider></App></ConfigProvider>;}
+const [motion, setMotion] = useState(false);
+window.setMotion = setMotion;
+return <ConfigProvider direction={getLanguageDirection(language)} locale={language==='ar_SA'?ar:en} theme={{algorithm:dark?theme.darkAlgorithm:theme.defaultAlgorithm,token:{motion}}}><App><I18nProvider language={language}><Views view={view} rect={rect}/></I18nProvider></App></ConfigProvider>;}
 createRoot(document.getElementById('root')).render(<Harness/>);
-` }, bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', alias: { '@': frontend }, loader: { '.css': 'empty', '.png': 'dataurl', '.jpg': 'dataurl' }, define: { 'import.meta.url': '"http://gba-editor.test/fixture.js"', 'process.env.NODE_ENV': '"production"' }, plugins: [{ name: 'context', setup(builder) {
+` }, bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', alias: { '@': frontend }, loader: { '.css': 'empty', '.png': 'dataurl', '.jpg': 'dataurl' }, define: { 'import.meta.url': '"https://gba-editor.test/fixture.js"', 'process.env.NODE_ENV': '"production"' }, plugins: [{ name: 'context', setup(builder) {
   builder.onResolve({ filter: /AppContexts$/ }, () => ({ path: 'context', namespace: 'fixture' }));
   builder.onResolve({ filter: /^\.\/GameElement$/ }, () => ({ path: 'scene-surface', namespace: 'fixture' }));
   builder.onResolve({ filter: /\?url$/ }, args => ({ path: args.path, namespace: 'asset-url' }));
@@ -35,9 +73,17 @@ const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1400, height: 1050 } });
   const errors = []; page.on('pageerror', error => errors.push(error.stack ?? error.message));
-  await page.route('http://gba-editor.test/**', route => route.fulfill({ contentType: 'text/html', body: '<meta charset="utf-8"><style>body{margin:0}</style><div id="root"></div>' }));
-  await page.goto('http://gba-editor.test/');
+  await page.route('https://gba-editor.test/**', route => route.fulfill({ contentType: 'text/html', body: '<meta charset="utf-8"><style>body{margin:0}</style><div id="root"></div>' }));
+  await page.goto('https://gba-editor.test/');
+  await page.evaluate(() => {
+    let items = [];
+    Object.defineProperty(navigator, 'clipboard', {value: {
+      write: async next => { items = next; },
+      read: async () => items,
+    }});
+  });
   await page.addStyleTag({ content: fs.readFileSync(path.join(frontend, 'components/themes/globalStyles.css'), 'utf8') });
+  await page.addStyleTag({ content: fs.readFileSync(path.join(frontend, 'components/resourceEditors/image/image.css'), 'utf8') });
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   await page.waitForTimeout(250);
   if (!pilotOnly) {
@@ -93,10 +139,10 @@ try {
     near(rtl?mini.x:mini.x+mini.width,rtl?rom.x:rom.x+rom.width,'Minimap aligns with ROM card');
     for(const bounds of[tool,usage,info,mini])assert.ok(bounds.x>=view.x-1&&bounds.x+bounds.width<=view.x+view.width+1,'HUD stays inside Center View');
   }
-  await checkHud(false);
+  await expect(() => checkHud(false)).toPass({timeout:3000});
   await page.evaluate(()=>window.setLanguage('ar_SA'));
   await expect.poll(()=>viewport.boundingBox().then(rect=>Math.round(rect.x))).toBe(260);
-  await checkHud(true);
+  await expect(() => checkHud(true)).toPass({timeout:3000});
   await page.screenshot({path:path.join(os.tmpdir(),'gba-world-rtl.png')});
   const addToScene=toolbar.getByRole('button',{name:await page.evaluate(()=>window.uiText('world.tools.multiAdd'))});
   await expect(addToScene.locator('svg.lucide-plus')).toBeVisible();
@@ -113,16 +159,58 @@ try {
   await page.evaluate(()=>window.context.setSettingUtils(previous=>({...previous,activeSceneObject:null})));
   await page.evaluate(()=>window.setRect({left:170,top:70,width:360,height:520}));
   await expect.poll(()=>viewport.boundingBox().then(rect=>Math.round(rect.width))).toBe(360);
-  await checkHud(true);
+  await expect(() => checkHud(true)).toPass({timeout:3000});
   await page.evaluate(()=>{window.setLanguage('en_US');window.setRect({left:170,top:70,width:700,height:520})});
-  await checkHud(false);
+  await expect(() => checkHud(false)).toPass({timeout:3000});
 
   for(const view of ['sprites','background','music','sound','dialogue']){
     await page.evaluate(view=>{window.setLanguage('ar_SA');window.setView(view)},view);
     await page.waitForTimeout(250);
     assert.deepEqual(errors,[],`${view} screen must mount cleanly`);
-    if(view==='sprites')await expect(page.getByText(await page.evaluate(()=>window.uiText('sprites.animation.idle')),{exact:true}).first()).toBeVisible();
-    if(view==='background')await expect(page.getByText('الخلفيات',{exact:true}).first()).toBeVisible();
+    if (view === 'sprites') {
+      await expect(page.getByRole('listitem').filter({hasText:'SpriteOnly-'})).toHaveCount(3);
+      const layered = page.getByRole('listitem').filter({hasText:'Layered'});
+      await expect(layered.locator('.ant-tag')).toHaveText('.gbaimage');
+      await expect(layered).not.toContainText('.bmp');
+      await page.getByRole('listitem').filter({hasText:'FixtureSprite.png'}).click();
+      for (const key of ['sprites.animation.static', 'sprites.animation.hover']) {
+        const name = await page.evaluate(key => window.uiText(key),key);
+        await expect(page.getByRole('treeitem',{name,exact:true})).toBeVisible();
+      }
+    }
+    if (view === 'background') {
+      await expect(page.getByText('الخلفيات',{exact:true}).first()).toBeVisible();
+      const library = page.locator('[data-asset-kind="images"] aside').first();
+      const rows = page.locator('[data-asset-kind="images"] .ant-list-item');
+      await expect(rows.filter({hasText:'SpriteOnly-'})).toHaveCount(0);
+      await expect(rows.filter({hasText:'UserBackground'}).locator('.ant-tag')).toHaveCount(0);
+      for (const language of ['ar_SA', 'pt_BR']) {
+        await page.evaluate(value => window.setLanguage(value), language);
+        const rtl = language === 'ar_SA';
+        await expect(library).toHaveCSS('direction', rtl ? 'rtl' : 'ltr');
+        const labels = await page.evaluate(() => ['new','import','importRaster','layered'].map(k=>window.uiText('pixelImage.' + k)));
+        const create = library.getByRole('button', {name:labels[0], exact:true});
+        const upload = library.getByRole('button', {name:labels[1], exact:true});
+        await expect(create).toHaveText('');
+        await expect(upload).toHaveText('');
+        const icons = [create, upload, library.locator('.anticon-search')];
+        const [plus, arrow, lens] = await Promise.all(icons.map(icon => icon.locator('svg').boundingBox()));
+        for (const icon of [plus, arrow]) near(icon.y + icon.height/2, lens.y + lens.height/2, 'Image action in header');
+        assert.ok(rtl ? plus.x > arrow.x && arrow.x > lens.x : plus.x < arrow.x && arrow.x < lens.x);
+        await upload.click();
+        await expect(page.getByRole('menuitem',{name:labels[2],exact:true})).toBeVisible();
+        await expect(page.getByRole('menuitem',{name:labels[3] + ' (.gbaimage)',exact:true})).toBeVisible();
+        await page.keyboard.press('Escape');
+        for (const name of ['Sky', 'A very long image']) {
+          const row = rows.filter({hasText:name});
+          const tag = row.getByText('.gbaimage', {exact:true});
+          await expect(tag).toBeVisible();
+          await expect(row).toHaveCSS('direction', rtl ? 'rtl' : 'ltr');
+          const [item, badge] = await Promise.all([row.boundingBox(), tag.boundingBox()]);
+          near(rtl ? badge.x - item.x : item.x + item.width - badge.x - badge.width, 8, 'Image tag at row end');
+        }
+      }
+    }
     if(view==='dialogue'){
       assert.ok((await page.locator('textarea').evaluateAll(nodes=>nodes.map(node=>node.value))).includes('Authored dialogue stays unchanged'));
       await expect(page.getByText('عند التهيئة',{exact:true}).first()).toBeVisible();
@@ -203,9 +291,345 @@ try {
   await expect(page.locator('[data-testid="tile-animation-0"] button').first().locator('.anticon-left')).toBeVisible();
   await page.evaluate(()=>window.setLanguage('en_US'));
   await expect(page.locator('[data-testid="tile-animation-0"] button').first().locator('.anticon-right')).toBeVisible();
+  await page.evaluate(() => { window.setMotion(true); window.setView('image-editor'); });
+  await page.waitForFunction(() => !!window.imageSession?.info);
+  const opener = page.locator('#open-pixels');
+  await opener.click();
+  const pixels = page.locator('[data-pixel-workspace]');
+  const rail = pixels.locator('.pixel-rail');
+  const canvas = pixels.locator('[data-pixel-canvas]');
+  const preview = pixels.locator('.pixel-pinned canvas');
+  const previewZoom = pixels.locator('.pixel-pinned').getByRole('button');
+  const drawingState = () => page.evaluate(() => {
+    const { current, view } = window.imageSession.focused;
+    return { revision: current.revision, zoom: view.zoom, x: view.x, y: view.y };
+  });
+  const checkPreview = async (zoom, next) => {
+    const tip = await page.evaluate(values => window.uiText('pixelImage.previewZoom', values), { zoom, next });
+    await expect(previewZoom).toHaveAccessibleName(tip);
+    await expect(previewZoom).toHaveText(zoom + '×');
+    await expect(preview).toHaveCSS('width', 32 * zoom + 'px');
+    await expect(preview).toHaveCSS('height', 16 * zoom + 'px');
+    await expect(preview).toHaveAttribute('width', '32');
+    await expect(preview).toHaveAttribute('height', '16');
+    return tip;
+  };
+  const checkTools = async () => {
+    await expect(canvas).toBeVisible();
+    const [tools, area, surface] = await Promise.all([rail.boundingBox(), canvas.boundingBox(), pixels.locator('.pixel-surface').boundingBox()]);
+    assert.ok(tools.x + tools.width <= area.x + 1 && area.width >= 100, 'The rail stays left of the pixel area');
+    assert.ok(Math.abs(tools.x - surface.x) <= 1, 'Fixed rail must touch the physical left edge');
+    assert.ok(area.x + area.width <= surface.x + surface.width + 1);
+  };
+  // Sample the SVGs while Ant Design transitions are running. Waiting for
+  // stable buttons would miss the brief shift at the boundaries between tools.
+  await checkTools();
+  const tools = rail.getByRole('button');
+  const iconPositions = () => rail.locator('button svg').evaluateAll(icons =>
+    icons.map(icon => icon.getBoundingClientRect().top));
+  const original = await iconPositions();
+  assert.equal(original.length, 13);
+  const indexes = original.map((_, index) => index);
+  for (const index of [...indexes.slice(1), ...indexes.slice(0, -1).reverse()]) {
+    const tool = tools.nth(index);
+    await tool.click();
+    await expect(tool).toHaveAttribute('aria-pressed', 'true');
+    assert.deepEqual(await iconPositions(), original, 'Switching to tool ' + index + ' must not move the rail');
+  }
+  await page.evaluate(() => window.setMotion(false));
+  const beforeZoom = await drawingState();
+  const zoomTip = await checkPreview(1, 2);
+  await previewZoom.hover();
+  await expect(page.getByRole('tooltip').filter({ hasText: zoomTip })).toBeVisible();
+  await previewZoom.click();
+  await checkPreview(2, 5);
+  await previewZoom.press('Enter');
+  await checkPreview(5, 1);
+  assert.deepEqual(await drawingState(), beforeZoom, 'Preview zoom must leave the drawing and viewport intact');
+  await previewZoom.press('Space');
+  await checkPreview(1, 2);
+  await page.mouse.move(5,5);
+  await pixels.locator('.pixel-inspector').getByText('Tools', {exact:true}).click();
+  for (const [language, title] of Object.entries({en_US:'Image Editor',pt_BR:'Editor de imagens',es_ES:'Editor de imágenes',fr_FR:'Éditeur d’images',ar_SA:'محرر الصور'})) {
+    await page.evaluate(language => window.setLanguage(language),language);
+    await expect(pixels).toHaveAccessibleName(title);
+    assert.equal(await page.evaluate(() => window.uiText('editor.images')), title);
+    const label = key => page.evaluate(k => window.uiText('pixelImage.' + k),key);
+    await expect(pixels.getByRole('button',{name:await label('applyBack'),exact:true})).toBeVisible();
+    await expect(rail.getByRole('button',{name:await label('tool.pencil'),exact:true})).toBeVisible();
+    await expect(pixels.locator('.pixel-title')).toHaveText('Maré #1');
+    await expect(pixels.locator('.pixel-pinned strong')).toHaveText(await label('flatPreview'));
+    await checkPreview(1, 2);
+    const brushRow = pixels.locator('.pixel-grid-fields').filter({
+      has: page.getByRole('spinbutton', {name:await label('brushSizeLabel'), exact:true}),
+    });
+    await expect(brushRow.getByRole('combobox', {name:await label('brush'), exact:true})).toBeVisible();
+    const brush = await brushRow.locator('.ant-select').boundingBox();
+    const size = await brushRow.locator('.ant-input-number').boundingBox();
+    assert.equal(size.y, brush.y, 'Brush and Size must align in ' + language);
+    assert.equal(size.height, brush.height, 'Brush and Size must have the same height in ' + language);
+    assert.ok(Math.abs(size.width - brush.width) < 1, 'Brush and Size must share the row equally in ' + language);
+    await expect(pixels).not.toContainText('pixelImage.');
+    await expect.poll(()=>pixels.evaluate(el=>getComputedStyle(el).direction)).toBe(language==='ar_SA'?'rtl':'ltr');
+    for (const dark of [false,true]) {
+      await page.evaluate(value => window.setDark(value),dark);
+      await checkTools();
+      if (language === 'en_US') {
+        const pencil = rail.getByRole('button', { name: 'Pencil', exact: true });
+        await pencil.hover();
+        const tooltip = page.getByRole('tooltip').filter({ hasText: 'Pencil' });
+        await expect(tooltip).toBeVisible();
+        await expect(tooltip.locator('kbd')).toHaveText('B');
+        const ratio = await tooltip.evaluate(el => {
+          const light = value => {
+            const channels = value.match(/[\d.]+/g).slice(0,3).map(n => Number(n)/255)
+              .map(c => c <= 0.04045 ? c/12.92 : ((c+0.055)/1.055)**2.4);
+            return 0.2126*channels[0]+0.7152*channels[1]+0.0722*channels[2];
+          };
+          const style = getComputedStyle(el);
+          const fg = light(style.color), bg = light(style.backgroundColor);
+          return (Math.max(fg,bg)+0.05)/(Math.min(fg,bg)+0.05);
+        });
+        assert.ok(ratio >= 4.5, 'Pencil tooltip has insufficient contrast in ' + (dark ? 'dark' : 'light') + ' mode: ' + ratio);
+        await page.mouse.move(5, 5);
+        await expect(tooltip).toBeHidden();
+      }
+    }
+  }
+  const libraryToggle = pixels.getByRole('button',{name:await page.evaluate(()=>window.uiText('pixelImage.library')),exact:true});
+  await libraryToggle.click();
+  await expect(pixels.locator('.pixel-library')).toHaveCount(0);
+  await page.setViewportSize({width:720,height:555});
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const checkPanels = async () => {
+    const used = await pixels.locator('.ant-splitter-panel').evaluateAll(nodes =>
+      nodes.reduce((sum,node) => sum + node.getBoundingClientRect().width,0));
+    const expected = (await pixels.locator('.pixel-workspace-body').boundingBox()).width;
+    assert.ok(Math.abs(used - expected) < 2, 'Panels should fill ' + expected + ' px, used ' + used);
+  };
+  await checkPanels();
+  assert.ok((await canvas.boundingBox()).width > 300, 'Collapsing the library gives its space to the canvas');
+  await checkTools();
+  await page.screenshot({path:path.join(os.tmpdir(),'gba-image-rtl-narrow.png')});
+  const inspectorToggle = pixels.getByRole('button',{name:await page.evaluate(()=>window.uiText('pixelImage.inspector')),exact:true});
+  await inspectorToggle.click();
+  await expect(pixels.locator('.pixel-inspector')).toHaveCount(0);
+  await checkPanels();
+  await checkTools();
+  await inspectorToggle.click();
+  await expect(pixels.locator('.pixel-inspector')).toBeVisible();
+  await page.setViewportSize({width:1400,height:1050});
+  await libraryToggle.click();
+  await expect(pixels.locator('.pixel-library')).toBeVisible();
+  await checkTools();
+  await checkPanels();
+  await page.screenshot({path:path.join(os.tmpdir(),'gba-image-rtl.png')});
+  await page.evaluate(()=>window.setLanguage('en_US'));
+  await canvas.focus();
+  const imageView = () => page.evaluate(() => {
+    const { tool, paint, selection } = window.imageSession.focused.view;
+    return { tool, size:paint.size, primary:paint.primary, secondary:paint.secondary, selected:!!selection };
+  });
+  const state = await imageView();
+  for (const [key,tool] of Object.entries({e:'eraser',g:'fill',i:'eyedropper',m:'select',l:'line',t:'text',b:'pencil'})) {
+    await page.keyboard.press(key);
+    await expect.poll(imageView).toMatchObject({tool});
+  }
+  await page.keyboard.press(']');
+  await expect.poll(imageView).toMatchObject({size:state.size+1});
+  await page.keyboard.press('[');
+  await page.keyboard.press('x');
+  await expect.poll(imageView).toMatchObject({size:state.size,primary:state.secondary,secondary:state.primary});
+  await page.keyboard.press('x');
+  await expect.poll(imageView).toEqual(state);
+  const library = pixels.locator('.pixel-library');
+  await expect(library.locator('.pixel-library-row').filter({hasText:'UserBackground'})).toHaveCount(1);
+  await expect(library.locator('.pixel-library-row').filter({hasText:'SpriteOnly-'})).toHaveCount(0);
+  await expect(library.locator('.pixel-temporary').filter({hasText:'Maré #1'})).toHaveCount(1);
+  const searchToggle = library.getByRole('button', {name:'Search images', exact:true});
+  const search = library.getByRole('textbox', {name:'Search images', exact:true});
+  await expect(library.locator('header button svg')).toHaveCount(3);
+  await searchToggle.click();
+  await expect(search).toBeFocused();
+  await page.keyboard.type('egtbi[]x');
+  await expect(search).toHaveValue('egtbi[]x');
+  assert.deepEqual(await imageView(),state,'Typing in search cannot change the drawing tool or brush');
+  await searchToggle.click();
+  await expect(search).toBeHidden();
+  await expect(library.locator('.pixel-library-row').filter({hasText:'Maré #1'})).toBeVisible();
+  await previewZoom.click();
+  await canvas.focus();
+  const ink = () => preview.evaluate(el => {
+    const data = el.getContext('2d').getImageData(0,0,el.width,el.height).data;
+    return data.reduce((n,v,i) => n + Number(i%4===3 && v>0),0);
+  });
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await expect.poll(ink).toBe(1);
+  await page.keyboard.press('Meta+a');
+  await expect.poll(imageView).toMatchObject({selected:true});
+  await page.keyboard.press('Meta+x');
+  await expect.poll(ink).toBe(0);
+  await page.keyboard.press('Meta+v');
+  await expect.poll(ink).toBe(1);
+  await checkPreview(2, 5);
+  await page.keyboard.press('Escape');
+  await expect.poll(imageView).toMatchObject({selected:false});
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Delete');
+  await expect.poll(ink).toBe(0);
+  await page.keyboard.press('Control+d');
+  await expect.poll(imageView).toEqual(state);
+  // Internal paste and drag are committed immediately, without Enter.
+  const area = await canvas.boundingBox();
+  const zoom = Number((await pixels.locator('.pixel-status bdi').innerText()).replace('%','')) / 100;
+  const cx = area.x + area.width / 2 + zoom / 2, cy = area.y + area.height / 2 + zoom / 2;
+  await page.mouse.click(cx, cy);
+  await expect.poll(ink).toBe(1);
+  const painted = await preview.evaluate(el=>Array.from(el.getContext('2d').getImageData(16,8,1,1).data));
+  await page.keyboard.press('m');
+  await page.mouse.click(cx, cy);
+  await page.keyboard.press('Control+x');
+  await expect.poll(ink).toBe(0);
+  const beforePaste = await drawingState();
+  await page.keyboard.press('Control+v');
+  await expect(canvas).toHaveCSS('cursor','move');
+  await expect(pixels.locator('.pixel-pending')).toHaveCount(0);
+  const confirmPaste = pixels.locator('.pixel-top').getByRole('button',{name:/Confirm/});
+  await expect(confirmPaste).toHaveCount(0);
+  assert.notEqual((await drawingState()).revision, beforePaste.revision);
+  await expect(pixels.locator('.pixel-status')).toContainText('Selection 1 × 1');
+  await page.mouse.down();
+  await page.mouse.move(cx + 3 * zoom, cy, {steps:3});
+  const canvasPixel = offset => canvas.evaluate((el, {offset, zoom}) => {
+    const x = el.width / 2 + (offset + .5) * zoom * devicePixelRatio;
+    const y = el.height / 2 + .5 * zoom * devicePixelRatio;
+    return Array.from(el.getContext('2d').getImageData(x,y,1,1).data);
+  }, {offset, zoom});
+  await expect.poll(()=>canvasPixel(3)).toEqual(painted);
+  assert.notDeepEqual(await canvasPixel(0), painted);
+  const moved = () => preview.evaluate(el=>el.getContext('2d').getImageData(19,8,1,1).data[3]);
+  await page.mouse.up();
+  await expect.poll(moved).toBe(255);
+  await expect(confirmPaste).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect.poll(moved).toBe(255);
+  await expect.poll(imageView).toMatchObject({selected:false});
+  await page.mouse.click(cx + 3 * zoom, cy);
+  await page.keyboard.press('Control+c');
+  await page.keyboard.press('Control+v');
+  await expect(canvas).toHaveCSS('cursor','move');
+  const moveTool = rail.getByRole('button',{name:'Move layer or selection',exact:true});
+  await moveTool.click();
+  await canvas.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => page.evaluate(()=>window.imageSession.focused.view.selection?.x)).toBe(20);
+  await expect.poll(ink).toBe(2);
+  await expect.poll(moved).toBe(255);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => page.evaluate(()=>window.imageSession.focused.view.selection?.x)).toBe(21);
+  await expect.poll(ink).toBe(2);
+  await expect(confirmPaste).toHaveCount(0);
+  // A PNG copied elsewhere supersedes the previous internal selection.
+  await page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+    const png = await item.getType('image/png');
+    await navigator.clipboard.write([new ClipboardItem({'image/png':png})]);
+  });
+  await page.keyboard.press('Control+v');
+  const pasteOptions = pixels.locator('.pixel-top .pixel-paste');
+  await expect(pixels.locator('.pixel-pending')).toHaveCount(0);
+  await expect(pasteOptions.getByRole('combobox')).toBeVisible();
+  await expect(confirmPaste).toBeVisible();
+  const pasteBox = await pasteOptions.boundingBox();
+  const externalConfirm = await confirmPaste.boundingBox();
+  assert.ok(Math.abs(pasteBox.x + pasteBox.width - externalConfirm.x) < 8);
+  await page.setViewportSize({width:720,height:555});
+  await pasteOptions.getByRole('button',{name:'Paste',exact:true}).click();
+  await expect(confirmPaste).toBeInViewport();
+  await expect(page.locator('.ant-popover:visible').getByRole('combobox')).toBeVisible();
+  await pasteOptions.getByRole('button',{name:'Paste',exact:true}).click();
+  await page.setViewportSize({width:1400,height:1050});
+  await canvas.focus();
+  await page.keyboard.press('Escape');
+  await expect(pasteOptions).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('m');
+  await page.mouse.click(cx + 3 * zoom, cy);
+  const beforeMove = await drawingState();
+  await page.evaluate(()=>{window.beforeDrag = window.imageSession.readHistory();});
+  await page.mouse.down();
+  await page.mouse.move(cx + 2 * zoom, cy);
+  await expect.poll(()=>canvasPixel(2)).toEqual(painted);
+  assert.notDeepEqual(await canvasPixel(3), painted);
+  assert.deepEqual(await drawingState(), beforeMove);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect.poll(()=>canvasPixel(3)).toEqual(painted);
+  assert.deepEqual(await drawingState(), beforeMove);
+  await moveTool.click();
+  await page.mouse.move(cx + 3 * zoom, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 2 * zoom, cy);
+  await expect.poll(()=>canvasPixel(2)).toEqual(painted);
+  assert.notDeepEqual(await canvasPixel(3), painted);
+  assert.deepEqual(await drawingState(), beforeMove);
+  await page.mouse.up();
+  await expect.poll(moved).toBe(0);
+  assert.notEqual((await drawingState()).revision, beforeMove.revision);
+  await page.evaluate(()=>{window.afterDrag = window.imageSession.readHistory();});
+  const selectedArea = () => page.evaluate(()=>window.imageSession.focused.view.selection);
+  await expect.poll(selectedArea).toMatchObject({x:18,y:8,width:1,height:1});
+  await page.keyboard.press('Control+z');
+  await expect.poll(moved).toBe(255);
+  await expect.poll(selectedArea).toMatchObject({x:19,y:8,width:1,height:1});
+  await page.keyboard.press('Control+Shift+z');
+  await expect.poll(moved).toBe(0);
+  await expect.poll(selectedArea).toMatchObject({x:18,y:8,width:1,height:1});
+  await expect.poll(ink).toBe(2);
+  await expect(confirmPaste).toHaveCount(0);
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Delete');
+  await page.mouse.click(area.x+3,area.y+3);
+  await expect.poll(imageView).toMatchObject({selected:false});
+  await rail.getByRole('button',{name:'Magic wand',exact:true}).click();
+  await page.mouse.click(cx,cy);
+  await expect.poll(imageView).toMatchObject({selected:true});
+  await page.mouse.click(area.x+3,area.y+3);
+  await expect.poll(imageView).toMatchObject({selected:false});
+  await canvas.focus();
+  await page.keyboard.press('b');
+  await expect.poll(ink).toBe(0);
+  await pixels.getByText('Output and usage', { exact: true }).click();
+  const mode = page.getByRole('dialog', { name: 'Color mode' });
+  const chooseFree = async () => {
+    await pixels.getByRole('combobox', { name: 'Color mode' }).click({force:true});
+    await page.locator('.ant-select-dropdown:visible').getByText('Free · RGBA', {exact:true}).click();
+    await expect(mode.getByRole('img', { name:'Before', exact:true })).toBeVisible();
+    await expect(mode.getByRole('img', { name:'After', exact:true })).toBeVisible();
+    await expect(mode.getByText(/Pixels with transparency/)).toHaveCount(2);
+    await expect(mode.getByRole('button',{ name:'Confirm' })).toBeEnabled();
+  };
+  await chooseFree();
+  await page.evaluate(()=>{
+    const session = window.imageSession;
+    session.change({...session.focused.current.document, backdrop:0x123456});
+  });
+  await expect(mode.getByRole('button',{name:'Confirm'})).toBeDisabled();
+  await mode.getByRole('button',{name:'Cancel'}).click();
+  assert.equal(await page.evaluate(()=>window.imageSession.focused.current.document.mode),'indexed16');
+  await chooseFree();
+  await mode.getByRole('button',{name:'Confirm'}).click();
+  await expect(mode).toHaveCount(0);
+  assert.equal(await page.evaluate(()=>window.imageSession.focused.current.document.mode),'rgba');
+  assert.equal(await page.evaluate(()=>window.imageSession.focused.current.document.backdrop),0x123456);
+  await pixels.getByRole('button',{name:await page.evaluate(()=>window.uiText('pixelImage.back')),exact:true}).click();
+  await expect(pixels).toHaveCount(0);
+  await expect(opener).toBeFocused();
   assert.equal(await page.evaluate(()=>window.context.project.author),'Authored Author');
   assert.equal(await page.evaluate(()=>window.context.scenes[0].name),'Authored Scene');
   assert.deepEqual(errors,[]);
+  console.log('Image Editor in five languages, preview zoom, fixed rail, focus and narrow RTL layout passed.');
   console.log('Settings palette RTL alignment, Game World geometry and event chevrons, LeftPanel add tooltips and RTL placement, Sprite state names, Music Channels/Instruments labels, and Sprite/Background/Music/Sound/Dialogue screens passed. Authored names, scene IDs and dialogue text were preserved.');
   }
 } finally {await browser.close();}

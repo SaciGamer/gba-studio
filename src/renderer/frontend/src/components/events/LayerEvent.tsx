@@ -1,3 +1,4 @@
+import { joinLocalAssetPath } from '@/utils/localAssetUrl';
 import { useI18n } from '@/i18n/I18n';
 import { Dropdown, Flex, Form, Segmented, Select, Space, Switch, Tabs, Typography } from "antd";
 import StepInputNumber, { InputNumber } from '../StepInputNumber';
@@ -56,7 +57,7 @@ export function ChangeLayerEvent({ event, onValueChange }: LayerEventProps) {
 				style={{ height: 40 }}
 				options={[{ value: null, label: t("backgrounds.events.noBackground") }, ...selectableBackgrounds.map(background => ({
 					value: background.id,
-					label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 36, lineHeight: 1 }}><img src={`${background.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath}/${background.filename}`} alt="" style={{ display: 'block', flex: '0 0 36px', width: 36, height: 24, objectFit: 'cover', imageRendering: 'pixelated' }} />{background.name}</span>,
+					label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 36, lineHeight: 1 }}><img src={joinLocalAssetPath(background.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath, background.filename)} alt="" style={{ display: 'block', flex: '0 0 36px', width: 36, height: 24, objectFit: 'cover', imageRendering: 'pixelated' }} />{background.name}</span>,
 				}))]}
 			/>
 		</Form.Item>

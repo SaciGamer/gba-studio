@@ -26,7 +26,7 @@ try {
   assert.ok(cancellation, 'Expected live asset process output before cancellation');
   assert.equal(await cancellation, true);
   assert.equal(result.success, false);
-  assert.match(result.message, /asset generation cancelled/);
+  assert.equal(result.message, 'BuildCancelledError: Build cancelled');
   assert.equal(await cancelActiveAssetGeneration(), false, 'Cancelled process handle must be released');
   assert.equal(fs.readFileSync(sourceFile, 'utf8'), source);
   const retry = await transcodeProject({ projectDir: project, outputDir: output, includeAssets: false });

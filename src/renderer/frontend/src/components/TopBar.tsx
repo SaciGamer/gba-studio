@@ -200,7 +200,7 @@ const TopBar: React.FC<TopBarProps> = ({ contenView, setContentView: controllerV
     setEditorMenuOpen(false);
     setSelectedKey(item.key);
    
-    controllerView(item.key);
+    controllerView(Number(item.key));
     console.log('..: selectedKey %s, menuName', item.key, item.label);
   }
 
