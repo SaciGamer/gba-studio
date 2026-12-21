@@ -610,7 +610,7 @@ const { scenes, setScenes, prefabs, setPrefabs, setElementSelected, settingUtils
   const snap = (value: number, step: number, offset = 0) => Math.round((value - offset) / step) * step + offset;
   const positionWidth = type === 'actor' ? Math.max(16, object.width ?? 16) : object.width ?? 8;
   const positionHeight = type === 'actor' ? Math.max(8, object.height ?? scene.gridSize ?? 8) : object.height ?? 8;
-  const centeredPosition = type === 'actor' && object.anchor === 'center';
+  const centeredPosition = type === 'actor' && 'anchor' in object && object.anchor === 'center';
   const xBounds = sceneObjectAxisBounds(scene.width, positionWidth, centeredPosition);
   const yBounds = sceneObjectAxisBounds(scene.height, positionHeight, centeredPosition);
   const positionX = (value: number | null) => sceneObjectAxisPosition(value ?? xBounds.min, scene.width, positionWidth, centeredPosition, positionGrid);

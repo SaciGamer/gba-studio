@@ -16,7 +16,7 @@ import { useGameElementContexts } from '@/providers/contexts/AppContexts';
 import { useI18n } from '@/i18n/I18n';
 import { publishSceneColorBudget } from '@/utils/sceneColorBudgets';
 import { usesIndexedBackgroundColorBudget } from '@/utils/sceneColorBudgetEligibility';
-import { ETypeScene, IBackgroundElement, ISceneSettings } from '@/providers/contexts/interfaces/ISceneElement';
+import { ETypeScene, IBackgroundElement, ISceneActor, ISceneSettings } from '@/providers/contexts/interfaces/ISceneElement';
 import { EditOutlined, EyeInvisibleOutlined, PlaySquareTwoTone, WarningOutlined } from '@/components/common/EditorIcons';
 import { Badge, Button, Tooltip, message } from 'antd';
 import { Content } from 'antd/es/layout/layout';
@@ -1694,7 +1694,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
       if (prefab.type === 'actor') {
         const pointX = Math.floor(x / 16) * 16 + 8;
         const pointY = y + 4;
-        const actor = { ...prefab.actor, id, actorId: id, prefabId: prefab.id, name: prefab.name, x: pointX, y: pointY, width: 16, height: 8, anchor: 'center', direction: 'right',
+        const actor: ISceneActor = { ...prefab.actor, id, actorId: id, prefabId: prefab.id, name: prefab.name, x: pointX, y: pointY, width: 16, height: 8, anchor: 'center', direction: 'right',
           onInteractScript: clonePrefabEvents(prefab.actor?.onInteractScript) ?? [], onInitScript: clonePrefabEvents(prefab.actor?.onInitScript) ?? [], onUpdateScript: clonePrefabEvents(prefab.actor?.onUpdateScript) ?? [] };
         const updated = { ...sceneElement, actors: [...(sceneElement.actors ?? []), actor], _saved: false };
         setElementSelected(updated);
@@ -1814,9 +1814,9 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
       // Actors are anchored at their centre. A 16×8 actor therefore expands
       // evenly around the grid origin rather than drifting right/down.
       const actorId = uuidv4();
-        const actor = { id: actorId, actorId, name: `Actor ${(sceneElement.actors?.length ?? 0) + 1}`, x: Math.floor(x / 16) * 16 + 8, y: y + 4, width: 16, height: 8, anchor: 'center', direction: 'right', collideActors: true, spriteId: spriteResources[0]?.id };
+      const actor: ISceneActor = { id: actorId, actorId, name: `Actor ${(sceneElement.actors?.length ?? 0) + 1}`, x: Math.floor(x / 16) * 16 + 8, y: y + 4, width: 16, height: 8, anchor: 'center', direction: 'right', collideActors: true, spriteId: spriteResources[0]?.id };
       update({ actors: [...(sceneElement.actors ?? []), actor] });
-      setSettingUtils(previous => ({ ...previous, activeSceneObject: { sceneId: sceneElement.id, type: 'actor', id: actor.id }, activeTriggerId: null }));
+      setSettingUtils(previous => ({ ...previous, activeSceneObject: { sceneId: sceneElement.id, type: 'actor', id: actorId }, activeTriggerId: null }));
       return;
     }
     if (tool === 'add' && subTool === 'Trigger') {
