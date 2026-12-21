@@ -10,7 +10,8 @@ import { facingTargetPreview, type FacingPreviewActor } from './facingTargetPrev
 
 export default function FacingTargetPreview({ event, children }: { event: IScriptsElement; children: ReactNode }) {
   const { t } = useI18n();
-  const { elementSelected, settings } = useAppContexts();
+  const { elementSelected: selectedResource, settings } = useAppContexts();
+  const elementSelected = selectedResource?._resourceType === 'scene' ? selectedResource : null;
   const self = useActorSelf();
   const body = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);

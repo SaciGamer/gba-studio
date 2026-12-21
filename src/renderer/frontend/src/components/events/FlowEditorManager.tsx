@@ -44,8 +44,11 @@ const nodeTypes = { event: EventFlowNode };
 
 function FlowCanvas({ scriptKey, addEventControl }: Pick<Props, 'scriptKey' | 'addEventControl'>) {
   const { token } = theme.useToken();
-  const { elementSelected, setElementSelected, setScenes, setScripts } = useAppContexts();
-  const scripts = (elementSelected?.[scriptKey] ?? []) as IScriptsElement[];
+  const { elementSelected: selectedResource, setElementSelected, setScenes, setScripts } = useAppContexts();
+  const elementSelected = selectedResource?._resourceType === 'scene' || selectedResource?._resourceType === 'script' ? selectedResource : null;
+  const scripts = elementSelected?._resourceType === 'script'
+    ? elementSelected.events
+    : scriptKey !== 'events' ? elementSelected?.[scriptKey] ?? [] : [];
   // The drawer is destroyed when closed, so this snapshot is intentionally created once.
   // Listening to eventGraphs here caused a save -> context update -> graph rebuild loop.
   const initialGraph = useMemo(() => mergeNewScriptNodes(elementSelected?.eventGraphs?.[scriptKey] ?? migrateScriptsToGraph(scripts), scripts), [elementSelected?.id, scriptKey]);
@@ -70,11 +73,18 @@ function FlowCanvas({ scriptKey, addEventControl }: Pick<Props, 'scriptKey' | 'a
     const exposed = selected._resourceType === 'script' ? exposeScriptInputs(graph.nodes, selected.parameters) : null;
     if (exposed) graph = { ...graph, nodes: exposed.events };
     const graphScripts = graphToScripts(graph);
-    const updated = { ...selected, eventGraphs: { ...(selected.eventGraphs ?? {}), [scriptKey]: graph }, [scriptKey]: graphScripts, ...(selected._resourceType === 'script' && scriptKey === 'script' ? { events: graphScripts, parameters: exposed?.parameters ?? selected.parameters } : {}), _saved: false };
-    selectedRef.current = updated;
-    setElementSelected(updated);
-    if (selected._resourceType === 'script') setScripts(previous => ({ ...previous, scripts: previous.scripts.map(script => script.id === updated.id ? updated : script), _saved: false }));
-    else setScenes(previous => previous.map(scene => scene.id === updated.id ? updated : scene));
+    const eventGraphs = { ...selected.eventGraphs, [scriptKey]: graph };
+    if (selected._resourceType === 'script') {
+      const updated = { ...selected, eventGraphs, events: graphScripts, script: graphScripts, parameters: exposed?.parameters ?? selected.parameters, _saved: false };
+      selectedRef.current = updated;
+      setElementSelected(updated);
+      setScripts(previous => ({ ...previous, scripts: previous.scripts.map(script => script.id === updated.id ? updated : script), _saved: false }));
+    } else if (scriptKey !== 'events') {
+      const updated = { ...selected, eventGraphs, [scriptKey]: graphScripts, _saved: false };
+      selectedRef.current = updated;
+      setElementSelected(updated);
+      setScenes(previous => previous.map(scene => scene.id === updated.id ? updated : scene));
+    }
   }, [scriptKey, setElementSelected, setScenes, setScripts]);
 
   const makeNodes = useCallback((graph: IScriptGraph): EventNode[] => graph.nodes.map((event, index) => ({ id: event.id, type: 'event', position: event.position ?? { x: 80, y: 90 + index * 145 }, data: { event, reachable: reached.has(event.id), entry: graph.entryNodeId === event.id, onArgsChange: (id, args) => actionsRef.current.updateArgs(id, args), onDelete: id => actionsRef.current.removeNode(id), onSetEntry: id => actionsRef.current.setEntry(id) } })), [reached]);

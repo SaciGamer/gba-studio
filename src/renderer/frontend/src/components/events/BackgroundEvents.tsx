@@ -136,7 +136,8 @@ const UnavailablePaletteSlot = () => {
 
 export function VisibleBackgroundEvent({ event, onValueChange }: BackgroundEventProps) {
   const { t } = useI18n();
-  const { elementSelected } = useAppContexts();
+  const { elementSelected: selectedResource } = useAppContexts();
+  const elementSelected = selectedResource?._resourceType === 'scene' ? selectedResource : null;
   const args = event?.args as IVisibleBackgroundArgs;
   const singleLayer = elementSelected?.sceneType === ETypeScene.LOGO || elementSelected?.sceneType === ETypeScene.POINTNCLICK;
   const layerId = singleLayer ? 2 : args?.layerId ?? 0;
@@ -155,7 +156,8 @@ export function VisibleBackgroundEvent({ event, onValueChange }: BackgroundEvent
 
 export function ChangePaletteBackgroundEvent({ event, onValueChange }: BackgroundEventProps) {
   const { t } = useI18n();
-  const { palettes, settings, elementSelected, backgrounds, settingUtils } = useAppContexts();
+  const { palettes, settings, elementSelected: selectedResource, backgrounds, settingUtils } = useAppContexts();
+  const elementSelected = selectedResource?._resourceType === 'scene' ? selectedResource : null;
   const availablePalettes = getPaletteSlotOptions(palettes.palettes.length ? palettes.palettes : loadPaletteLibrary(), settings?.colorPaletteIds);
   const args = event?.args as IChangePaletteBackgroundArgs;
   const singleLayer = elementSelected?.sceneType === ETypeScene.LOGO || elementSelected?.sceneType === ETypeScene.POINTNCLICK;

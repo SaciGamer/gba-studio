@@ -174,7 +174,7 @@ export const BackgroundSelector: React.FC<BackgroundSelectorProps> = ({
           Math.max(scene.width, width, 240), Math.max(scene.height, height, 160));
         setBackgrounds(previous => [...previous.filter(bg => bg.hd !== isHDScene || bg.filename !== image.filename), background]);
         setScenes(previous => previous.map(s => s.id === selectedElementId ? updated : s));
-        setElementSelected((previous: ISceneSettings | null) => previous?.id === selectedElementId ? updated : previous);
+        setElementSelected(previous => previous?._resourceType === 'scene' && previous.id === selectedElementId ? updated : previous);
       },
     },
   });

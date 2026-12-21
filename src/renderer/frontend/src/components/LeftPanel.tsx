@@ -480,6 +480,7 @@ const SceneLeftPanel: React.FC<{ showScriptsAndVariables?: boolean }> = ({ showS
     const objectMatch = /^(actor|trigger):([^:]+):(.+)$/.exec(key);
     if (objectMatch) {
       const [, type, sceneId, id] = objectMatch;
+      if (type !== 'actor' && type !== 'trigger') return;
       const scene = scenes.find(item => item.id === sceneId);
       if (!scene) return;
       const currentSceneIds = settingUtils.selectedSceneIds ?? (elementSelected?.id ? [elementSelected.id] : []);

@@ -705,7 +705,8 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
   const { t } = useI18n();
   const eventScript = useContext(EventScriptContext);
   const self = useActorSelf();
-  const { elementSelected, scenes: allScenes, scripts: reusableScripts, variables: globalVariables, settings, settingUtils, spriteResources, prefabs } = useAppContexts();
+  const { elementSelected: selectedResource, scenes: allScenes, scripts: reusableScripts, variables: globalVariables, settings, settingUtils, spriteResources, prefabs } = useAppContexts();
+  const elementSelected = selectedResource?._resourceType === 'scene' ? selectedResource : null;
   const parameters = useScriptParameterVariables();
   const variables = { variables: [...parameters, ...globalVariables.variables.filter(isActiveProjectEntry)] };
   const { scene: eventScene } = useEventScene();
@@ -1153,13 +1154,13 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
   const actorEntries = [
     ['__PLAYER__', { value: '__PLAYER__', label: t("values.player") }] as const,
     ...(elementSelected?.actors ?? [])
-      .filter(actor => Boolean(actor.id))
+      .filter((actor): actor is typeof actor & { id: string } => Boolean(actor.id))
       .map(actor => [actor.id, { value: actor.id, label: actor.name ?? actor.actorId ?? actor.id }] as const),
   ];
   const actors = Array.from(new Map(actorEntries).values());
   const spriteImageForActor = (actorId: string) => {
     const spriteId = actorId === '__PLAYER__'
-      ? initialPlayerSpriteId(elementSelected, settings)
+      ? initialPlayerSpriteId(elementSelected ?? undefined, settings)
       : elementSelected?.actors?.find(actor => actor.id === actorId)?.spriteId;
     if (!spriteId) return undefined;
     const spriteResource = (spriteResources ?? []).find((sprite: any) => sprite.id === spriteId);
@@ -1184,7 +1185,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
     ? elementSelected?.actors?.find(actor => actor.id === activeSceneObject.id)
     : undefined;
   const emoteActorOptions = [
-    ...self.options.map(option => ({ ...option, image: activeActor ? spriteImageForActor(activeActor.id) : undefined })),
+    ...self.options.map(option => ({ ...option, image: activeActor?.id ? spriteImageForActor(activeActor.id) : undefined })),
     ...actors.map(actor => ({ ...actor, image: spriteImageForActor(actor.value) })),
   ];
   const renderActorOption = (value: string, label: React.ReactNode) => {
@@ -1637,7 +1638,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
       </Form>;
     case EEvents.SHOW_EMOTE: {
       const actorId = !args.actorId || args.actorId === '__SELF__' ? activeActor?.id : args.actorId;
-      const actorSpriteId = actorId === '__PLAYER__' ? initialPlayerSpriteId(elementSelected, settings)
+      const actorSpriteId = actorId === '__PLAYER__' ? initialPlayerSpriteId(elementSelected ?? undefined, settings)
         : elementSelected?.actors?.find(actor => actor.id === actorId)?.spriteId;
       const actor = (spriteResources ?? []).find(sprite => sprite.id === actorSpriteId);
       const source = selectedEmoteFile && emotePreviews[selectedEmoteFile];

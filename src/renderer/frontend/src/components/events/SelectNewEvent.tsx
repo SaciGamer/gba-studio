@@ -359,7 +359,8 @@ const SelectNewEvent: React.FC<ISelectEventProps> = ({ disabled = false, tabInde
   // const { settingUtils, setSettingUtils } = useSettingsUtilsContext();
   // const { elementSelected, setElementSelected } = useElementContext();
 
-  const { scenes, setScenes, setSettingUtils, elementSelected, setElementSelected, userSettings, setUserSettings } = useAppContexts();
+  const { scenes, setScenes, setSettingUtils, elementSelected: selectedResource, setElementSelected, userSettings, setUserSettings } = useAppContexts();
+  const elementSelected = selectedResource?._resourceType === 'scene' ? selectedResource : null;
   const localOwnerAvailable = hasLocalVariableOwner(useAppContexts());
   const isEventAllowed = (code: string) => (code !== EEvents.LOCAL_VARIABLE_RESET || localOwnerAvailable) && (!parentEventAllowed || parentEventAllowed(code as EEvents));
   const isEventCreationAllowed = (code: string) => isEventAllowed(EVENT_CREATION_ALIASES[code] ?? code);
@@ -383,10 +384,10 @@ const SelectNewEvent: React.FC<ISelectEventProps> = ({ disabled = false, tabInde
   const searchInputRef = useRef<InputRef>(null);
 
   const scriptTypes = [
-    { key: '1', value: elementSelected?.script, has: !!(elementSelected?.script?.length > 0) },
-    { key: 'playerHit1Script', value: elementSelected?.playerHit1Script, has: !!(elementSelected?.playerHit1Script?.length > 0) },
-    { key: 'playerHit2Script', value: elementSelected?.playerHit2Script, has: !!(elementSelected?.playerHit2Script?.length > 0) },
-    { key: 'playerHit3Script', value: elementSelected?.playerHit3Script, has: !!(elementSelected?.playerHit3Script?.length > 0) },
+    { key: '1', value: elementSelected?.script, has: Boolean(elementSelected?.script?.length) },
+    { key: 'playerHit1Script', value: elementSelected?.playerHit1Script, has: Boolean(elementSelected?.playerHit1Script?.length) },
+    { key: 'playerHit2Script', value: elementSelected?.playerHit2Script, has: Boolean(elementSelected?.playerHit2Script?.length) },
+    { key: 'playerHit3Script', value: elementSelected?.playerHit3Script, has: Boolean(elementSelected?.playerHit3Script?.length) },
   ];
 
   const shouldShowEmpty = 
@@ -477,9 +478,10 @@ const SelectNewEvent: React.FC<ISelectEventProps> = ({ disabled = false, tabInde
       return;
     }
 
+    if (!elementSelected) return;
     // Criar novo array sem mutar o original
     let scriptUpdate;
-    let updatedElement: any;
+    let updatedElement: typeof elementSelected;
 
     switch (subTabIndex) {
       case 'playerHit1Script':
@@ -534,7 +536,7 @@ const SelectNewEvent: React.FC<ISelectEventProps> = ({ disabled = false, tabInde
   return (
     <Content style={{ margin: compact ? 0 : 10 }}>
       {!hideTrigger && <Flex vertical gap="middle" align="center" >
-        {!compact && shouldShowEmpty && elementSelected?._resourceType !== 'script' && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />}
+        {!compact && shouldShowEmpty && selectedResource?._resourceType !== 'script' && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />}
       
         <Flex gap="small" style={{ width: '100%' }}>
           <Button

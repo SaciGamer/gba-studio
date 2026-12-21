@@ -18,7 +18,8 @@ import { AntdToken } from '../common/AntDToken';
 export default function BackgroundAnimationEvent({ event, onValueChange }: { event: IScriptsElement; onValueChange: (id: string, args: IArgs) => void }) {
   const { t } = useI18n();
   const { token } = AntdToken();
-  const { elementSelected, backgrounds, settingUtils } = useAppContexts();
+  const { elementSelected: selectedResource, backgrounds, settingUtils } = useAppContexts();
+  const elementSelected = selectedResource?._resourceType === 'scene' ? selectedResource : null;
   const args = event.args ?? {};
   const speedUnit = args.speedUnit === 'seconds' ? 'seconds' : 'frames';
   const duration = Number(args.durationFrames ?? 10);

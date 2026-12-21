@@ -214,6 +214,7 @@ interface ICameraSettings {
     showCamera?: boolean;
 }
 export interface ISceneSettings extends IResourceSettings, ICameraSettings {
+  _resourceType: 'scene';
     _index: number;
     background?: string;    // Made optional
     backgrounds?: IBackgroundElement[];

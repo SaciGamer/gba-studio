@@ -21,7 +21,7 @@ import DirectionRadioGroup from './DirectionRadioGroup';
 import ResourceNameInput from './ResourceNameInput';
 import useAppContexts from '@/providers/contexts/AppContexts';
 import { sceneSearchAfterSelection } from '@/utils/sceneSearch';
-import { EImageType, ETypeScene, IBackgroundElement, ISceneActor, ISceneTrigger, IScriptsElement } from '@/providers/contexts/interfaces/ISceneElement';
+import { EImageType, ETypeScene, IBackgroundElement, ISceneActor, ISceneSettings, ISceneTrigger, IScriptsElement } from '@/providers/contexts/interfaces/ISceneElement';
 import { EVariableType, IVariableDefinition, VariableValue } from '@/providers/contexts/interfaces/IVariablesElement';
 import { IScriptDefinition } from '@/providers/contexts/interfaces/IScriptElement';
 import { exposeScriptInputs, scriptUsesParameter } from '../../../../shared/scriptParameters';
@@ -834,7 +834,8 @@ interface IRightPanelProps {
 const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
   const { t } = useI18n();
   const { token } = useToken();
-  const { spriteResources, setSpriteResources, scenes, setScenes, elementSelected, setElementSelected, settings, setSettings, settingUtils, setSettingUtils, palettes, backgrounds, userSettings, setUserSettings } = useAppContexts();
+  const { spriteResources, setSpriteResources, scenes, setScenes, elementSelected: selection, setElementSelected, settings, setSettings, settingUtils, setSettingUtils, palettes, backgrounds, userSettings, setUserSettings } = useAppContexts();
+  const elementSelected = selection?._resourceType === 'scene' ? selection : null;
   const isEditingTiles = Boolean(settingUtils.tileEditSceneId);
 
   const [availableTilesets, setAvailableTilesets] = useState<any[]>([]);
@@ -930,7 +931,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
   const tilesetDisplayRows = Math.ceil(tileset.rows / tilesPerCell);
   const tilesetCanvasWidth = tileset.columns * TILE_SIZE;
   const tilesetCanvasHeight = tileset.rows * TILE_SIZE;
-  const selectedTileIndexes = useMemo(() => (activeTilesetLayer?.selectedTiles ?? elementSelected?.selectedTiles ?? []).filter((tileIndex: number) => tileIndex >= 0 && tileIndex < tileset.columns * tileset.rows), [activeTilesetLayer?.selectedTiles, elementSelected?.selectedTiles, tileset.columns, tileset.rows]);
+  const selectedTileIndexes = useMemo(() => (activeTilesetLayer?.selectedTiles ?? elementSelected?.selectedTiles ?? []).filter((tileIndex: number) => Number.isInteger(tileIndex) && tileIndex >= 0 && tileIndex < tileset.columns * tileset.rows), [activeTilesetLayer?.selectedTiles, elementSelected?.selectedTiles, tileset.columns, tileset.rows]);
   const selectedTilesPath = useMemo(() => {
     const sorted = [...new Set(selectedTileIndexes)].sort((a, b) => a - b);
     const spans: string[] = [];
@@ -1199,6 +1200,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
   };
 
   const handleSceneNameChange = (name: string) => {
+    if (!elementSelected) return;
     const scene = scenes.find(item => item.id === elementSelected.id);
     if (!scene) return;
     setElementSelected({ ...scene, name, _saved: false });
@@ -1267,7 +1269,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
     (elementSelected?.backgrounds ?? [])
       .flatMap(layer => layer.tilePaletteIds ?? [])
       .flat()
-      .filter((paletteId): paletteId is string => Boolean(paletteId) && paletteId !== '__original__'),
+      .filter((paletteId): paletteId is string => typeof paletteId === 'string' && paletteId.length > 0 && paletteId !== '__original__'),
   )];
 
   const handleImageTypeChange = (value: EImageType) => {
@@ -1498,8 +1500,11 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
     });
   };
 
+  const selectedSlot = settingUtils.selectedAutoTileSlot;
+  const activeSlotIndex = selectedSlot && selectedSlot.sceneId === elementSelected?.id && autoTileSlots[selectedSlot.slotIndex]
+    ? selectedSlot.slotIndex : null;
   const handleSelectAutoTileSlot = (slotIndex: number) => {
-    if (!elementSelected) return;
+    if (!elementSelected || !autoTileSlots[slotIndex]) return;
     setSelectedTiles([]);
     const backgrounds = elementSelected.backgrounds?.map(layer =>
       layer.layerId === editingTilesetLayerId ? { ...layer, selectedTiles: [] } : layer,
@@ -1520,8 +1525,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
   const handleTilesetCellSizeChange = (size: 8 | 16 | 32) => {
     updateTilesetView({ cellSize: size });
     if (tilesetViewMode !== 'autoTiles' || !elementSelected) return;
-    const currentIndex = settingUtils.selectedAutoTileSlot?.sceneId === elementSelected.id
-      ? settingUtils.selectedAutoTileSlot?.slotIndex : undefined;
+    const currentIndex = activeSlotIndex ?? undefined;
     const available = (slot: AutoTileSlot | undefined) => Boolean(slot && (slot.tileSize ?? 16) === size && slot.parts.some(part => part != null));
     const nextIndex = currentIndex !== undefined && available(autoTileSlots[currentIndex])
       ? currentIndex : autoTileSlots.findIndex(available);
@@ -1529,7 +1533,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
     else setSettingUtils(previous => ({ ...previous, selectedAutoTileSlot: null }));
   };
 
-  const handleSceneTypeChange = (value: string) => {
+  const handleSceneTypeChange = (value: ETypeScene) => {
     if (!elementSelected) 
       return;
 
@@ -1551,8 +1555,8 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
       return elementSelected.backgrounds;
     };
 
-    const updatedElement = { 
-      ...elementSelected, 
+    const updatedElement: ISceneSettings = {
+      ...elementSelected,
       sceneType: value,
       renderMode: value === ETypeScene.LOGO || value === ETypeScene.POINTNCLICK ? 'direct_bitmap' : 'regular_tilemap',
       imageType: value === ETypeScene.LOGO || value === ETypeScene.POINTNCLICK ? EImageType.DP_DIRECT_BITMAP_BG : undefined,
@@ -1798,6 +1802,23 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
     if (!backgroundPanelLayerIds.includes(Number(activeLayerKey))) setActiveLayerKey(String(backgroundPanelLayerIds[0] ?? 2));
   }, [activeLayerKey, elementSelected?.sceneType, elementSelected?.backgrounds]);
 
+  if (selection?._resourceType === 'variables') {
+    const variable = selection;
+    return (
+      <Content>
+        <VariableSettingsForm variable={variable} />
+      </Content>
+    );
+  }
+
+  if (selection?._resourceType === 'script') {
+    return <ScriptSettingsForm script={selection} />;
+  }
+
+  if (selection?._resourceType === 'prefab') {
+    return <PrefabSettingsForm prefab={selection} availableSprites={resolvedPlayerSprites} availableTilesets={availableTilesets} />;
+  }
+
   if (!elementSelected) {
     return (
       <Content style={{ padding: token.padding }}>
@@ -1819,23 +1840,6 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
         </Space>
       </Content>
     );
-  }
-
-  if (elementSelected._resourceType === 'variables') {
-    const variable = elementSelected as IVariableDefinition;
-    return (
-      <Content>
-        <VariableSettingsForm variable={variable} />
-      </Content>
-    );
-  }
-
-  if (elementSelected._resourceType === 'script') {
-    return <ScriptSettingsForm script={elementSelected as IScriptDefinition} />;
-  }
-
-  if (elementSelected._resourceType === 'prefab') {
-    return <PrefabSettingsForm prefab={elementSelected as IPrefabDefinition} availableSprites={resolvedPlayerSprites} availableTilesets={availableTilesets} />;
   }
 
   if (settingUtils.activeSceneObject) {
@@ -2026,7 +2030,7 @@ const SceneRightPanel: React.FC<IRightPanelProps> = ({ controllerView }) => {
                 onChange={handleAutoTileSlotsChange}
                 onRemoveSlot={handleAutoTileSlotRemoval}
                 onConfigurationClose={handleAutoTileConfigurationClose}
-                selectedSlot={settingUtils.selectedAutoTileSlot?.sceneId === elementSelected.id ? settingUtils.selectedAutoTileSlot.slotIndex : null}
+                selectedSlot={activeSlotIndex}
                 sceneTileSize={tilesetCellSize}
                 onSelectSlot={handleSelectAutoTileSlot}
                 onHoverSlot={handleHoverAutoTileSlot}

@@ -54,7 +54,8 @@ const TileEditor: React.FC<TileEditorProps> = ({ scene, resetPanelSize, setShowF
   // const { elementSelected, setElementSelected } = useElementContext();
   // const { settingUtils } = useSettingsUtilsContext();
 
-  const { setScenes, elementSelected, setElementSelected, settingUtils } = useAppContexts();
+  const { setScenes, elementSelected: selectedResource, setElementSelected, settingUtils } = useAppContexts();
+  const elementSelected = selectedResource?._resourceType === 'scene' ? selectedResource : null;
   const [assetReloadVersion, setAssetReloadVersion] = useState(0);
   useEffect(() => {
     const reload = () => setAssetReloadVersion(version => version + 1);

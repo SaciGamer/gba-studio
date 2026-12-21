@@ -480,7 +480,8 @@ export default function CollapseEventManager(parameters: CollapseEventProps) {
       return;
     }
 
-    if (elementSelected?._resourceType === 'scene') updatedScripts = reconcileSceneFadeIn(rootScripts, updatedScripts);
+    if (elementSelected?._resourceType !== 'scene') return;
+    updatedScripts = reconcileSceneFadeIn(rootScripts, updatedScripts);
 
     const updatedElement = { ...elementSelected, script: updatedScripts };
     setElementSelected(updatedElement);

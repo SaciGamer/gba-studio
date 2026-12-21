@@ -286,9 +286,10 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
     backgrounds, setBackgrounds, 
     settings, setSettings,
     settingUtils, setSettingUtils, settingUtilsRef,
-    elementSelected, setElementSelected, elementSelectedRef,
+    elementSelected: selection, setElementSelected, elementSelectedRef,
     userSettings, setUserSettings
   } = useAppContexts();
+  const elementSelected = selection?._resourceType === 'scene' ? selection : null;
 
   const [worldSize, setWorldSize] = useState({ width: 1920, height: 1080 });
   const [isMovedBackground, setIsMovedBackground] = useState(false);
@@ -538,7 +539,7 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
       const updatedSourceScene = moveChangeScenePreview(sourceScene, eventId, targetSceneId, x, y);
       // The properties panel keeps its own selected object. Keep it in sync
       // with the scene state so X/Y and target refresh while dragging.
-      setElementSelected((current: ISceneSettings | null) => current?.id === currentSelectedScene.id ? updatedSourceScene : current);
+      setElementSelected(current => current?._resourceType === 'scene' && current.id === currentSelectedScene.id ? updatedSourceScene : current);
       return previous.map(scene => scene.id === currentSelectedScene.id ? updatedSourceScene : scene);
     });
   }, [setScenes, setElementSelected]);
@@ -1377,7 +1378,7 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
       const defaultBackground = backgrounds.find(item => item.filename === nameImageDefault && !item._deleted);
       const initialWidth = Math.max(240, defaultBackground?.imageWidth ?? 0);
       const initialHeight = Math.max(160, defaultBackground?.imageHeight ?? 0);
-      const newElement = {
+      const newElement: ISceneSettings = {
         id: uuidv4(),
         _resourceType: 'scene',
         _index: index,

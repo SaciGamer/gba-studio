@@ -28,7 +28,8 @@ interface LayerEventProps {
 
 export function ChangeLayerEvent({ event, onValueChange }: LayerEventProps) {
   const { t } = useI18n();
-	const { elementSelected, backgrounds, settingUtils } = useAppContexts();
+	const { elementSelected: selectedResource, backgrounds, settingUtils } = useAppContexts();
+	const elementSelected = selectedResource?._resourceType === 'scene' ? selectedResource : null;
 	const args = event?.args as IChangeBackgroundArgs;
 	const isHDScene = elementSelected?.sceneType === ETypeScene.LOGO || elementSelected?.sceneType === ETypeScene.POINTNCLICK;
 	const layerId = isHDScene ? 2 : args?.layerId ?? 0;
