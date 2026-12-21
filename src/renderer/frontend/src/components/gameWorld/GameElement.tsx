@@ -860,7 +860,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
         sourcePath,
         visible: !userSettings.hiddenBackgroundLayers?.includes(`${sceneElement.id}:${lbg.layerId}`),
       }));
-    }).filter((image): image is Promise<{ image: HTMLCanvasElement | null; counterImage: HTMLCanvasElement | null; layerId: number; backgroundId?: string; x: number; y: number; sourcePath: string; visible: boolean }> => image !== null);
+    }).filter(image => image !== null);
 
     // BACKGROUNDS END
 
