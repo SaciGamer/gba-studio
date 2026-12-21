@@ -21,7 +21,7 @@ import { AimOutlined, PictureFilled } from '@/components/common/EditorIcons';
 import { ArrowDown, ArrowDownUp, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, BrickWall, Brush, Eraser, Eye, EyeOff, FlaskConical, Grid2X2, Image as ImageIcon, Layers, MousePointer2, PaintBucket, PaintRoller, PanelLeft, Pencil, Plus, Scan, ScanLine, SquareX, UserRound, Zap } from 'lucide-react';
 import { Content } from 'antd/es/layout/layout';
 import { ReactZoomPanPinchRef, TransformComponent, TransformWrapper } from 'react-zoom-pan-pinch';
-import FloatButttons from '../FloatButtons';
+import FloatButttons, { type IActions, SubMenuType } from '../FloatButtons';
 
 import imgPlaceholder from '@/img/placeholder.png';
 import useAppContexts from '@/providers/contexts/AppContexts';
@@ -36,12 +36,6 @@ import { matchesSceneSearch, sceneSearchAfterSelection } from '@/utils/sceneSear
 import { deleteCachedSceneCanvas } from '@/utils/sceneRenderCache';
 import { clearDeletedEventReferences, clearDeletedSceneReferences, disableDeletedActorReferences } from '../../../../../shared/events/sceneReferenceCleanup';
 
-enum SubMenuType {
-  TOOLTIP = 'tooltip',
-  POPOVER = 'popover',
-  DROPDOWN = 'dropdown',
-}
-
 type SceneObjectClipboard = { type: 'actor' | 'trigger'; object: any };
 let sceneObjectClipboard: SceneObjectClipboard | null = null;
 
@@ -55,31 +49,6 @@ function cloneScriptEvents(events: IScriptsElement[] | undefined): IScriptsEleme
       else: cloneScriptEvents(event.children.else),
     } : undefined,
   }));
-}
-
-interface IActions {
-  key: string;
-  type?: SubMenuType,
-  icon: React.ReactNode;
-  iconSize?: number;
-  tooltip?: string;
-  active?: boolean;
-  preserveActiveTool?: boolean;
-  selectOnly?: boolean;
-  onClick?: () => void;
-  subMenu?: {
-    type?: SubMenuType;
-    items: {
-      key: string;
-      icon: React.ReactNode;
-      iconSize?: number;
-      active?: boolean;
-      disabled?: boolean;
-      tooltip?: string;
-      separator?: boolean;
-      onClick: () => void;
-    }[];
-  };
 }
 
 const titleHeight = 82; // Altura do Titulo
@@ -839,6 +808,7 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
       const hasClipboardModifier = (event.ctrlKey || event.metaKey) && !event.altKey;
       const clipboardKey = event.key.toLowerCase();
       const selectedObject = settingUtils.activeSceneObject;
+      if (event.key === 'Escape' && (event.repeat || event.isComposing)) return;
       if (event.key === 'Escape' && selectedObject) {
         event.preventDefault();
         const ownerScene = scenes.find(scene => scene.id === selectedObject.sceneId && !scene._deleted);
@@ -854,7 +824,6 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
         return;
       }
       if (event.key === 'Escape' && settingUtils.tileEditSceneId && !selectedObject) {
-        if (event.repeat || (event.isComposing && event.key !== 'Dead')) return;
         event.preventDefault();
         setSettingUtils(previous => ({
           ...previous,
