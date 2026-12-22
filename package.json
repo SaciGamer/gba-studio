@@ -127,6 +127,7 @@
                     "clean":  "node -e \"require(\u0027node:fs\u0027).rmSync(\u0027dist\u0027, { recursive: true, force: true })\"",
                     "build":  "yarn clean \u0026\u0026 yarn build:main \u0026\u0026 yarn build:renderer",
                     "build:main":  "yarn workspace @gba-studio/main build",
+                    "typecheck:frontend":  "tsc -p src/renderer/frontend --noEmit --pretty false",
                     "build:renderer":  "yarn workspace @gba-studio/frontend build",
                     "build:win32":  "yarn compile-scripts \u0026\u0026 yarn clean \u0026\u0026 node scripts-dist/setupMagick.js win32 \u0026\u0026 yarn workspace @gba-studio/main build \u0026\u0026 yarn build:renderer \u0026\u0026 electron-builder --win --ia32",
                     "build:win64":  "yarn compile-scripts \u0026\u0026 yarn clean \u0026\u0026 node scripts-dist/setupMagick.js win64 \u0026\u0026 yarn workspace @gba-studio/main build \u0026\u0026 yarn build:renderer \u0026\u0026 electron-builder --win --x64",
