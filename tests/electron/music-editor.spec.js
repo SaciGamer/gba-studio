@@ -8251,13 +8251,12 @@ test('plays one prepared PCM take in MOD, XM, S3M, and IT preview and ROM paths'
       await expect(editor).toBeVisible();
       await expect(engine.getByTestId('right-panel-scroll').getByText(format, { exact: true })).toBeVisible();
       await engine.evaluate(installBrowserPreviewAudioTap);
-      const quickPreview = editor.locator('.gba-beat-toolbar-actions button').first();
-      await quickPreview.click();
+      await clickQuickPreviewAfterLoopHintDismissed(engine, editor);
       await engine.waitForTimeout(1_500);
       const preview = await engine.evaluate(finishAudioCapture, 'preview');
       expect(preview.rms, `${format} preview should play the shared PCM take.`).toBeGreaterThan(0.0001);
       expect(preview.activeRms, `${format} preview should produce measurable active audio.`).toBeGreaterThan(0.001);
-      await quickPreview.click();
+      await editor.getByRole('button', { name: 'Stop', exact: true }).press('Enter');
 
       await editor.getByRole('button', { name: /Play in ROM|Play ROM|Reproduzir na ROM|Reproducir en la ROM|Lire dans la ROM/ }).click();
       await expect.poll(() => electronApp.windows().filter(page => page.url().includes('#emulator')).length, { timeout: 45_000 }).toBe(1);
