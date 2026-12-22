@@ -784,11 +784,11 @@ function AssetLibraryAssetsEditor({ kind, musicWorkspaceMode = false }: { kind: 
     if (kind !== 'images' || !selectedItem) return;
     let cancelled = false;
     if (selectedItem.native && selectedItem.sourceSize) { setImageFileSize(selectedItem.sourceSize); return; }
-    void loadCachedProjectResource(settingUtils.projectPathFile ?? '', `image-size:${selectedItem.url}`, () => window.electronAPI.readImageBytes(selectedItem.url)).then((bytes: ArrayBuffer) => {
+    void loadCachedProjectResource<ArrayBuffer>(settingUtils.projectPathFile ?? '', `image-size:${selectedItem.url}`, () => window.electronAPI.readImageBytes(selectedItem.url)).then(bytes => {
       if (!cancelled) setImageFileSize(bytes.byteLength);
     }).catch(() => { if (!cancelled) setImageFileSize(null); });
     return () => { cancelled = true; };
-  }, [kind, selectedItem?.id, selectedItem?.name, selectedItem?.url]);
+  }, [kind, selectedItem?.id, selectedItem?.name, selectedItem?.url, selectedItem?.native, selectedItem?.sourceSize, settingUtils.projectPathFile]);
 
   const commitAssetName = async () => {
     if (!selectedItem || selectedItem.group === 'Transitions' || !assetNameDraft.trim()) return;

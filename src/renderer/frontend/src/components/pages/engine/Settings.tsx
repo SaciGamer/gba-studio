@@ -100,7 +100,7 @@ const siderStyle: React.CSSProperties = {
 };
 
 const Settings: React.FC = () => {
-  const { settings, setSettings, scenes, setScenes, palettes, project, setProject, settingUtils, setSettingUtils, userSettings, setUserSettings, spriteResources } = useAppContexts() as any;
+  const { settings, setSettings, scenes, setScenes, palettes, project, setProject, settingUtils, setSettingUtils, userSettings, setUserSettings, spriteResources } = useAppContexts();
   const { t } = useI18n();
 
   const projectOptionsRef = useRef<HTMLDivElement | null>(null);
@@ -161,6 +161,8 @@ const Settings: React.FC = () => {
   }, [project?.cartridgeImage, settingUtils.projectPathFile, assetReloadVersion]);
   useEffect(() => {
     let mounted = true;
+    setFontImages([]);
+    setFontPreviewImages({});
     void fetchCachedProjectImages('ui', settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '').then((response: any) => {
       if (!mounted || response?.status !== 'success') return;
       const images = imageAssetFiles(response);
@@ -185,7 +187,7 @@ const Settings: React.FC = () => {
       })));
       if (mounted) setCartridgeAssets(assets.filter(asset => Boolean(asset.source)) as Array<{ id: string; name: string; source: string }>);
     }).catch(() => { if (mounted) setCartridgeAssets([]); });
-    void loadCachedProjectResource(settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '', 'common-fonts', () => window.electronAPI.getCommonFontImages()).then((response: Record<string, string>) => {
+    void loadCachedProjectResource<Record<string, string>>(settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '', 'common-fonts', () => window.electronAPI.getCommonFontImages()).then(response => {
       if (mounted && response) setCommonFontImages(response);
     }).catch(() => undefined);
     return () => { mounted = false; };
@@ -196,17 +198,18 @@ const Settings: React.FC = () => {
       ...Object.entries(commonFontImages).map(([name, source]) => [name, source] as const),
       ...fontImages.map(image => [`custom:${image.name}`, image.path] as const),
     ];
-    if (!sources.length) return () => { mounted = false; };
+    if (!sources.length) {
+      setFontPreviewImages({});
+      return () => { mounted = false; };
+    }
 
     void Promise.all(sources.map(async ([key, source]) => {
       const canvas = await loadMappedFontPreview(source);
       return [key, canvas?.toDataURL('image/png')] as const;
     })).then(results => {
       if (!mounted) return;
-      setFontPreviewImages(previous => ({
-        ...previous,
-        ...Object.fromEntries(results.filter(([, image]) => Boolean(image))),
-      }));
+      const previews = results.filter((entry): entry is readonly [string, string] => typeof entry[1] === 'string' && entry[1].length > 0);
+      setFontPreviewImages(Object.fromEntries(previews));
     });
 
     return () => { mounted = false; };
@@ -338,7 +341,7 @@ const Settings: React.FC = () => {
 
   const setCartridgeImage = (filename: string | null, preview: string | null) => {
     setCartridgePreview(preview);
-    setProject((previous: any) => previous ? { ...previous, cartridgeImage: filename, _saved: false } : previous);
+    setProject(previous => previous ? { ...previous, cartridgeImage: filename, _saved: false } : previous);
   };
 
   const pickCartridgeImage = async () => {
@@ -464,13 +467,13 @@ const Settings: React.FC = () => {
                     <Input
                       aria-label={t('settings.projectTitle')}
                       value={project?.name ?? ''}
-                      onChange={event => setProject((previous: any) => previous ? { ...previous, name: event.target.value, _saved: false } : previous)}
+                      onChange={event => setProject(previous => previous ? { ...previous, name: event.target.value, _saved: false } : previous)}
                     />
                     <Typography.Text>{t('settings.author')}</Typography.Text>
                     <Input
                       aria-label={t('settings.author')}
                       value={project?.author ?? ''}
-                      onChange={event => setProject((previous: any) => previous ? { ...previous, author: event.target.value, _saved: false } : previous)}
+                      onChange={event => setProject(previous => previous ? { ...previous, author: event.target.value, _saved: false } : previous)}
                     />
                   </Space>
                 </Col>
@@ -554,12 +557,12 @@ const Settings: React.FC = () => {
             <div data-testid="settings-palette-alignment" style={{ display: 'flex', justifyContent: 'flex-start' }}>
             <div data-testid="settings-palette-slots" dir="ltr" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 48px)', gap: 8 }}>
               {Array.from({ length: 16 }, (_, index) => {
-                const paletteIds = Array.isArray((settings as any)?.colorPaletteIds) ? (settings as any).colorPaletteIds : Array(16).fill(undefined);
+                const paletteIds = settings?.colorPaletteIds ?? Array<string | null | undefined>(16).fill(undefined);
                 const availablePalettes = palettes?.palettes?.length ? palettes.palettes : loadPaletteLibrary();
                 const missingPalette = Boolean(paletteIds[index] && !availablePalettes.some(palette => palette.id === paletteIds[index]));
                 const selected = availablePalettes.find(palette => palette.id === paletteIds[index]);
                 const label = `${t('events.defaultPalettes.slot')} ${index}`;
-                return <WarningField key={index} warning={missingPalette} message={t('settings.missingPalette', { id: paletteIds[index] })}><Tooltip title={`${label}: ${selected?.name ?? t('events.defaultPalettes.empty')}`}>
+                return <WarningField key={index} warning={missingPalette} message={t('settings.missingPalette', { id: paletteIds[index] ?? '' })}><Tooltip title={`${label}: ${selected?.name ?? t('events.defaultPalettes.empty')}`}>
                   <Select status={missingPalette ? 'warning' : undefined} className="palette-slot-select" aria-label={label} value={paletteIds[index] ?? '__empty__'} suffixIcon={null}
                     labelRender={() => selected ? <PaletteSwatch colors={selected.colors} /> : <EmptyPaletteSlot index={index} />}
                     onChange={value => { const next = [...paletteIds]; next[index] = value === '__empty__' ? null : value; markUnsaved({ colorPaletteIds: next }); }}

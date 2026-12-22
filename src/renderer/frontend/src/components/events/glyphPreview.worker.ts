@@ -1,3 +1,10 @@
+export {};
+
+declare const self: {
+  onmessage: (message: MessageEvent<WorkerRequest>) => void;
+  postMessage(frame: { type: 'frame'; id: number; bitmap: ImageBitmap }, transfer: Transferable[]): void;
+};
+
 type GlyphRun = { text: string; x: number; y: number; width: number; align: 'left' | 'center' | 'right'; opacity: number };
 type WorkerRequest =
   | { type: 'font'; key: string; bitmap: ImageBitmap }
@@ -34,7 +41,7 @@ self.onmessage = (message: MessageEvent<WorkerRequest>) => {
       const advance = request.widths[character] ?? request.glyphWidth;
       const glyph = request.glyphs[character] ?? -1;
       if (glyph >= 0 && character !== ' ') {
-        context.drawImage(font, 0, glyph * request.glyphHeight, request.glyphWidth, request.glyphHeight, x, run.y, request.glyphWidth, request.glyphHeight);
+        context.drawImage(font, 0, glyph * request.glyphHeight, advance, request.glyphHeight, x, run.y, advance, request.glyphHeight);
       }
       x += advance;
     }
