@@ -270,13 +270,16 @@ test('shares a source across three sprites and makes an exclusive copy for one',
     await editor.locator('.pixel-color').nth(7).click();
     await canvas(page).click();
     await applyBack(editor);
-    await expect(chosen).toContainText('PortalSolo.bmp');
+    await expect(chosen).toContainText('PortalSolo.gbaimage');
+    await expect(chosen.locator('.ant-tag')).toHaveText('.gbaimage');
     await expect(spriteRows(page, 'door.bmp')).toHaveCount(2);
     await page.keyboard.press('ControlOrMeta+z');
     await expect(chosen).toContainText('door.bmp');
-    await expect(spriteRows(page, 'PortalSolo.bmp')).toHaveCount(0);
+    await expect(spriteRows(page, 'PortalSolo')).toHaveCount(0);
+    await expect(chosen.locator('.ant-tag')).toHaveCount(0);
     await page.keyboard.press('ControlOrMeta+Shift+z');
-    await expect(chosen).toContainText('PortalSolo.bmp');
+    await expect(chosen).toContainText('PortalSolo.gbaimage');
+    await expect(chosen.locator('.ant-tag')).toHaveText('.gbaimage');
     await save(env);
     await expect.poll(() => openedSprites(env.project).find(s => s.id === peers[1].id)?.filename, { timeout: 40_000 })
       .toBe('PortalSolo.bmp');
@@ -290,7 +293,7 @@ test('shares a source across three sprites and makes an exclusive copy for one',
     await expect(next.getByRole('dialog')).toHaveCount(0);
     await env.view('Sprites');
     for (const [index, sprite] of peers.entries())
-      await expect(row(next, sprite)).toContainText(index === 1 ? 'PortalSolo.bmp' : 'door.bmp');
+      await expect(row(next, sprite)).toContainText(index === 1 ? 'PortalSolo.gbaimage' : 'door.bmp');
     await expect(spriteRows(next, 'door.bmp')).toHaveCount(2);
   } finally { await env.close(); }
 });
