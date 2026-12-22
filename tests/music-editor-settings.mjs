@@ -33,8 +33,8 @@ try {
   await page.addScriptTag({content:bundle.outputFiles.find(file=>file.path.endsWith('.js')).text});
   await page.locator('.gba-music-fx-grid').waitFor();
   const defaults=await page.evaluate(()=>window.currentSettings);
-  await page.getByRole('switch',{name:'Loop',exact:true}).click();
-  await page.getByRole('switch',{name:'Scale snap',exact:true}).click();
+  await page.getByRole('switch',{name:'Loop',exact:true}).press('Space');
+  await page.getByRole('switch',{name:'Scale snap',exact:true}).press('Space');
   await page.getByRole('button',{name:/Ghost Layer:/}).click();
   const zoomHandle=page.locator('.ant-slider-handle[aria-valuemin="12"][aria-valuemax="72"]');
   await zoomHandle.focus(); await page.keyboard.press('ArrowRight');
@@ -45,7 +45,7 @@ try {
     await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name,exact:true})}).locator('.ant-select-selector').click();
     await page.locator('.ant-select-item-option').filter({hasText:new RegExp(`^${option}$`)}).click();
   }
-  await page.getByRole('button',{name:'Eraser: delete notes',exact:true}).click();
+  await page.getByRole('button',{name:'Eraser: delete notes',exact:true}).press('Enter');
   await page.getByText('Keyboard',{exact:true}).click();
   const saved=await page.evaluate(()=>Array.from(window.saveSettings()));
   const expected=await page.evaluate(()=>window.currentSettings);
