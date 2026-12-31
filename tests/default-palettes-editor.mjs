@@ -16,7 +16,9 @@ import {ConfigProvider} from 'antd'; import {I18nProvider} from './i18n/I18n';
 import {ChangeDefaultPalettesEvent} from './components/events/BackgroundEvents';
 function Test() { const [args,setArgs]=useState({paletteIds:[]}); return <ConfigProvider><I18nProvider language="pt_BR"><div style={{padding:24,width:300}}><ChangeDefaultPalettesEvent event={{id:'bb6267c2-aa6b-43da-a8e0-09c5cf162876',args}} onValueChange={(_,value)=>setArgs(value)}/><output>{JSON.stringify(args)}</output></div></I18nProvider></ConfigProvider>; }
 createRoot(document.getElementById('root')).render(<Test/>);`, resolveDir: frontend, loader: 'tsx' },
-    bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic', alias: { '@': frontend }, define: { 'process.env.NODE_ENV': '"production"' },
+    bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic', alias: { '@': frontend },
+    loader: { '.png': 'dataurl', '.css': 'empty' },
+    define: { 'import.meta.url': '"https://gba-editor.test/fixture.js"', 'process.env.NODE_ENV': '"production"' },
     plugins: [{ name: 'fixture-context', setup(bundler) { bundler.onLoad({ filter: /providers[\\/]contexts[\\/]AppContexts\.tsx$/ }, () => ({ contents: `export default function useAppContexts(){return {palettes:{palettes:[{id:'${paletteA}',name:'Red',colors:Array(16).fill('#f00')},{id:'${paletteB}',name:'Blue',colors:Array(16).fill('#00f')}]},settings:{colorPaletteIds:['${paletteA}','${paletteB}']}}}`, loader: 'tsx' })); } }] });
   fs.writeFileSync(path.join(temp, 'app.js'), bundle.outputFiles[0].text);
   fs.writeFileSync(path.join(temp, 'index.html'), '<meta charset="utf-8"><div id="root"></div><script src="app.js"></script>');

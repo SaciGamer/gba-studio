@@ -7640,6 +7640,101 @@ test('renders only visible ghost notes and keeps dense scrolling responsive whil
   }
 });
 
+const withTrackerSelection = async run => {
+  test.setTimeout(100_000);
+  fs.mkdirSync(fixtureRoot, { recursive: true });
+  const directory = fs.mkdtempSync(path.join(fixtureRoot, 'tracker-selection-'));
+  const project = path.join(directory, 'sample_project.gbaproj');
+  const source = path.join(repositoryRoot, 'templateEngineGame', 'sample_project_example');
+  let app;
+  const launch = async () => {
+    if (app) await closeTestElectronApp(app);
+    app = await electron.launch({ args: [electronEntryPoint, project] });
+    return openMusicLibrary(app, { expectBeatEditor: false });
+  };
+  try {
+    fs.cpSync(source, directory, { recursive: true, filter: file => path.basename(file) !== 'build' });
+    const mod = createModLoopFixture();
+    mod.fill(0, 1084, 1088);
+    for (const row of [2, 5, 8]) mod.set([1, 0xac, 0x10, 0], 1084 + 16 * row);
+    fs.writeFileSync(path.join(directory, 'assets', 'musics', 'selection.mod'), mod);
+    const engine = await launch();
+    await engine.getByRole('listitem').getByText('selection.mod', { exact: true }).click({ timeout: 15_000 });
+    await run(engine, await importOriginalForEditingAndGetProject(engine), launch);
+  } finally {
+    if (app) await closeTestElectronApp(app);
+    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 6 });
+  }
+};
+
+test('tracker selection imports a generated project sound as WAV in the selected instrument', async () => {
+  await withTrackerSelection(async (engine, { editor, filename }, reopen) => {
+    await engine.evaluate(() => {
+      window.addEventListener('gba-studio:music-editor-import-audio', async ({ detail }) => {
+        const bytes = await detail.file.slice(0, 12).arrayBuffer();
+        const header = new TextDecoder().decode(bytes);
+        window.importedWav = [detail.file.name, detail.file.type, header.slice(0,4), header.slice(8), detail.replaceSelected];
+      }, { once: true });
+    });
+    await selectMusicInstrument(engine);
+    await engine.getByRole('menuitem', { name: 'Use GBA SFX project as sample' }).hover();
+    await engine.getByRole('menuitem', { name: /^new_effect(\.gbasfx)?$/ }).click();
+    await expect.poll(() => engine.evaluate(() => window.importedWav)).toEqual(['new_effect.wav','audio/wav','RIFF','WAVE',true]);
+    await engine.getByRole('dialog').getByRole('button', { name: /Replace selected sample/ }).click();
+    await expect(engine.getByRole('button', { name: /01: new_effect/ })).toBeVisible();
+    await engine.evaluate(installBrowserPreviewAudioTap);
+    await clickQuickPreviewAfterLoopHintDismissed(engine, editor);
+    await expect.poll(() => engine.evaluate(() => window.__musicPreviewCapture?.chunks.length ?? 0), { timeout: 10_000 }).toBeGreaterThan(0);
+    await engine.waitForTimeout(1000);
+    expect((await engine.evaluate(finishAudioCapture)).rms).toBeGreaterThan(0.0001);
+    await editor.getByRole('button', { name: /Save/ }).click();
+    await expect(engine.getByText('Music saved.')).toBeVisible();
+    const next = await reopen();
+
+    await next.getByRole('listitem').getByText(path.basename(filename), { exact: true }).click();
+    await expect(next.getByRole('button', { name: /01: new_effect/ })).toBeVisible();
+  });
+});
+
+test('tracker selection moves one note or a group without changing pitch or channel', async () => {
+  await withTrackerSelection(async (engine, { editor }) => {
+    await engine.getByRole('radiogroup', { name: 'Music editor view' }).getByText('Tracker', { exact: true }).click();
+    await editor.getByRole('button', { name: /^Select: drag across notes/ }).click();
+    const cell = (row, channel = 0) => editor.locator('[data-tracker-row="' + row + '"]').nth(channel);
+    const pitch = (row, channel) => cell(row, channel).locator('span').first();
+    const note = await pitch(2).textContent();
+    const empty = await pitch(1).textContent();
+    expect(note).not.toEqual(empty);
+    const move = async (cancel = false) => {
+      await cell(2).hover();
+      await engine.mouse.down();
+      await cell(1).hover({ force: true });
+      await expect(cell(1)).toHaveClass(/group-preview/);
+      if (cancel) await cell(2).dispatchEvent('pointercancel', { pointerId: 1, bubbles: true });
+      await engine.mouse.up();
+    };
+    await cell(2).click();
+    await expect(cell(2)).toHaveClass(/selected/);
+    await move();
+
+    await expect(pitch(1)).toHaveText(note);
+    await expect(pitch(2)).toHaveText(empty);
+    await engine.keyboard.press('Control+z');
+    await expect(pitch(2)).toHaveText(note);
+    await cell(2).click();
+    await cell(5).click({ modifiers: ['Control'] });
+    await expect(editor.locator('.gba-tracker-cell.selected')).toHaveCount(2);
+    await move(true);
+    await expect(editor.locator('.gba-tracker-cell.selected')).toHaveCount(2);
+    await expect(pitch(1)).toHaveText(empty);
+    await move();
+    for (const row of [1, 4]) {
+      await expect(pitch(row)).toHaveText(note);
+      await expect(pitch(row, 1)).toHaveText(empty);
+    }
+  });
+});
+
 test('supports live note dragging and a draggable playback start marker', async () => {
   test.setTimeout(60_000);
   fs.mkdirSync(fixtureRoot, { recursive: true });
@@ -8156,13 +8251,12 @@ test('plays one prepared PCM take in MOD, XM, S3M, and IT preview and ROM paths'
       await expect(editor).toBeVisible();
       await expect(engine.getByTestId('right-panel-scroll').getByText(format, { exact: true })).toBeVisible();
       await engine.evaluate(installBrowserPreviewAudioTap);
-      const quickPreview = editor.locator('.gba-beat-toolbar-actions button').first();
-      await quickPreview.click();
+      await clickQuickPreviewAfterLoopHintDismissed(engine, editor);
       await engine.waitForTimeout(1_500);
       const preview = await engine.evaluate(finishAudioCapture, 'preview');
       expect(preview.rms, `${format} preview should play the shared PCM take.`).toBeGreaterThan(0.0001);
       expect(preview.activeRms, `${format} preview should produce measurable active audio.`).toBeGreaterThan(0.001);
-      await quickPreview.click();
+      await editor.getByRole('button', { name: 'Stop', exact: true }).press('Enter');
 
       await editor.getByRole('button', { name: /Play in ROM|Play ROM|Reproduzir na ROM|Reproducir en la ROM|Lire dans la ROM/ }).click();
       await expect.poll(() => electronApp.windows().filter(page => page.url().includes('#emulator')).length, { timeout: 45_000 }).toBe(1);

@@ -5,11 +5,11 @@ import { IProjectSettings } from "./contexts/interfaces/IProjectElement";
 import { IMainSettings } from "./contexts/interfaces/ISettingElement";
 import { ISettingUtils } from "./contexts/interfaces/ISettingUtils";
 import { IUserSettings } from "./contexts/interfaces/IUserSettings";
-import { IVariablesSettings } from "./contexts/interfaces/IVariablesElement";
+import { IVariableDefinition, IVariablesSettings } from "./contexts/interfaces/IVariablesElement";
 import { ISpriteSettings } from './contexts/interfaces/ISpriteElement';
-import { IScriptsSettings } from './contexts/interfaces/IScriptElement';
+import { IScriptDefinition, IScriptsSettings } from './contexts/interfaces/IScriptElement';
 import { IPalettesSettings } from './contexts/interfaces/IPalettesElement';
-import { createEmptyPrefabs, IPrefabsSettings } from './contexts/interfaces/IPrefabElement';
+import { createEmptyPrefabs, IPrefabDefinition, IPrefabsSettings } from './contexts/interfaces/IPrefabElement';
 
 type GameElementSettingUtils = Pick<ISettingUtils,
     'activeButton' | 'activeSubButton' | 'autoTileSlotHover' | 'collisionBrushSize' | 'collisionSide' |
@@ -79,7 +79,13 @@ export const { Context: SceneContext, SetterContext: SceneSetterContext, Provide
     { valueName: "scenes", setValueName: "setScenes", ignoredFields: ["_saved"] }
 );
 
-export const { Context: ElementContext, SetterContext: ElementSetterContext, Provider: ElementProvider } = createProvider<any | null>(
+export type SelectedElement =
+    | (ISceneSettings & { _recenter?: boolean; _recenterTarget?: { type: 'actor' | 'trigger'; id: string } })
+    | (IScriptDefinition & { _resourceType: 'script'; script?: IScriptDefinition['events'] })
+    | (IVariableDefinition & { _resourceType: 'variables' })
+    | (IPrefabDefinition & { _resourceType: 'prefab' });
+
+export const { Context: ElementContext, SetterContext: ElementSetterContext, Provider: ElementProvider } = createProvider<SelectedElement | null, "elementSelected", "setElementSelected">(
     null, 
     { valueName: "elementSelected", setValueName: "setElementSelected", ignoredFields: ["_saved"] }
 );
@@ -119,11 +125,11 @@ export const { Context: PrefabsContext, Provider: PrefabsProvider } = createProv
 );
 
 // Função genérica para criar providers com nomes personalizados para value e setValue
-function createProvider<T>(
+function createProvider<T, ValueName extends string = string, SetterName extends string = string>(
     defaultValue: T,
     customNames: { 
-        valueName: string; 
-        setValueName: string; 
+        valueName: ValueName;
+        setValueName: SetterName;
         ignoredFields?: Array<T extends Array<infer U> ? keyof U : keyof T>; 
     }
 ) {

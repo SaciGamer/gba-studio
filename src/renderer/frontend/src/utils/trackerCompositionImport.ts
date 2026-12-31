@@ -2,7 +2,7 @@ import { createMusicCompositionFromImportedModule, ImportedCompositionData, Musi
 import { parseModModule } from './modPlayer';
 import {
   getMusicModuleFingerprint, parseItPatternRows, parseItSamples, parseS3mPatternRows, parseS3mSamples,
-  parseTrackerCompatibilityWarnings, parseTrackerModule, parseTrackerOrderTable, parseXmPatternRows, parseXmSamples, TrackerSample,
+  parseTrackerCompatibilityWarnings, parseTrackerModule, parseTrackerOrderTable, parseXmPatternRows, parseXmSamples, TrackerSample, type TrackerPatternEvent,
 } from './trackerModule';
 import { trackerPeriodToPitch } from './trackerPianoRollModel';
 
@@ -58,14 +58,14 @@ export function importTrackerModuleComposition(bytes: ArrayBuffer, fileName: str
   }
   let patterns: ImportedCompositionData['patterns'] = [];
   for (let pattern = 0; pattern < info.patterns && pattern < 256; pattern += 1) {
-    const rows = format === 'MOD'
+    const rows: TrackerPatternEvent[][] = format === 'MOD'
       ? (mod?.patterns[pattern] ?? []).map(row => row.map(event => ({ note: event.period ? trackerPeriodToPitch(event.period) : event.effect === 14 && (event.parameter >> 4) === 12 ? 97 : 0, instrument: event.sample, volume: 0, effect: event.effect, parameter: event.parameter })))
       : format === 'XM' ? parseXmPatternRows(bytes, pattern, 256)
         : format === 'S3M' ? parseS3mPatternRows(bytes, pattern, 64)
           : parseItPatternRows(bytes, pattern, 256);
     const patternRows = Math.max(1, rows.length);
     const events = rows.flatMap((row, rowIndex) => row.flatMap((event, channel) => {
-      if (!event || (!event.note && !event.instrument && !event.volumePresent && !event.effect && !event.parameter)) return [];
+      if (!event || (!event.notePresent && !event.note && !event.instrumentPresent && !event.instrument && !event.volumePresent && !event.volume && !event.effect && !event.parameter)) return [];
       let note = event.note;
       if (format === 'IT' && event.notePresent) {
         note = event.note < 96 ? event.note + 1

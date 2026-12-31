@@ -8,6 +8,7 @@ const viewer = fs.readFileSync(path.join(root, 'src/renderer/frontend/src/compon
 const mixerState = fs.readFileSync(path.join(root, 'src/renderer/frontend/src/utils/trackerMixerState.ts'), 'utf8');
 const library = fs.readFileSync(path.join(root, 'src/renderer/frontend/src/components/resourceEditors/AssetLibraryEditor.tsx'), 'utf8');
 const compositionImporter = fs.readFileSync(path.join(root, 'src/renderer/frontend/src/utils/trackerCompositionImport.ts'), 'utf8');
+const cache = fs.readFileSync(path.join(root, 'src/renderer/frontend/src/utils/projectAssetCache.ts'), 'utf8');
 const eventPanel = fs.readFileSync(path.join(root, 'src/renderer/frontend/src/components/events/RuntimeEventPanel.tsx'), 'utf8');
 const assetBuilder = fs.readFileSync(path.join(root, 'src/main/utils/builders/AssetBuilder.ts'), 'utf8');
 const transcoder = fs.readFileSync(path.join(root, 'src/main/utils/projectTranscoder/transcode-project.ts'), 'utf8');
@@ -28,15 +29,16 @@ if (!viewer.includes('importedAudioSources,')) throw new Error('Saved Music Edit
 if (!viewer.includes('composition: canonicalComposition') || !library.includes('importTrackerModuleComposition(') || !compositionImporter.includes('createMusicCompositionFromImportedModule')) throw new Error('Imported and saved tracker projects must contain the normalized canonical composition and exact source module');
 if (!viewer.includes("Object.hasOwn(project, 'format')") || !viewer.includes("Object.hasOwn(project, 'moduleData')")
   || !viewer.includes("Object.hasOwn(project, 'originalModuleData')") || !viewer.includes("Object.hasOwn(project, 'moduleFingerprint')")) throw new Error('The editor must reject legacy root-level target and module-cache fields');
-if (!viewer.includes('exportMusicComposition(composition, moduleFormat).moduleData') || viewer.includes('project.moduleData')) throw new Error('The editor must materialize its active tracker module from canonical composition data');
+if (!viewer.includes('exportMusicComposition(composition, composition.targetFormat).moduleData') || viewer.includes('project.moduleData')) throw new Error('The editor must materialize its active tracker module from canonical composition data');
 
-if (!library.includes("await window.electronAPI.fetchImages('musics')")) throw new Error('Music library must load original music assets');
+if (!library.includes("await fetchCachedProjectImages('musics',")) throw new Error('Music library must load original music assets');
 if (!library.includes("musicRole: kind === 'music' ? 'project'")) throw new Error('Music library must keep Music Projects grouped separately from Originals');
 if (library.includes('music-exported') || library.includes('music.library.authored') || library.includes('Export to assets')) throw new Error('Manual export folder and authored classification must be removed');
-if (!eventPanel.includes('window.electronAPI.listTrackerProjects()') || !eventPanel.includes('project.id')) throw new Error('Music events must offer .gbatracker projects by UUID');
-if (!eventPanel.includes("window.electronAPI.fetchImages('musics')") || !eventPanel.includes("window.electronAPI.fetchImages('sounds')")) throw new Error('Music and SFX event choices must remain separated by asset type');
+if (!eventPanel.includes('loadTrackerMusicProjects(scope)') || !cache.includes('window.electronAPI.listTrackerProjects()') || !eventPanel.includes('project.id')) throw new Error('Music events must offer .gbatracker projects by UUID');
+if (!eventPanel.includes('loadMusicAssets(scope)') || !eventPanel.includes('loadSoundAssets(')
+  || !cache.includes('window.electronAPI.listMusicAssets()') || !cache.includes('window.electronAPI.listSoundAssets()')) throw new Error('Music and SFX event choices must remain separated by asset type');
 if (!assetBuilder.includes('materializeTrackerProjects') || !assetBuilder.includes('`${musicAssetSymbol(project.id)}.${extension}`')) throw new Error('Tracker project build must materialize target-format audio under its Butano-safe UUID symbol');
-if (!transcoder.includes("assetBuilder.materializeTrackerProjects(path.join(projectDir, 'project', 'musics'))")) throw new Error('Project transcode must prepare .gbatracker modules for the Butano build');
+if (!transcoder.includes("assetBuilder.materializeTrackerProjects(path.join(projectDir, 'project', 'musics'), assetUsage.music)")) throw new Error('Project transcode must prepare .gbatracker modules for the Butano build');
 if (main.includes('music-exported') || preload.includes('music-exported')) throw new Error('The removed music-exported folder must not remain in the app contract');
 
 console.log('Tracker project build and music event contract passed.');

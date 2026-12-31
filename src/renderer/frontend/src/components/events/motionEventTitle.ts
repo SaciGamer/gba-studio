@@ -1,16 +1,18 @@
-import { formatNumericValue, type NumericValue } from '../../../../../shared/numericValues';
+import { NUMERIC_MAX_DEPTH, NUMERIC_OPERATIONS, formatNumericValue, type NumericValue } from '../../../../../shared/numericValues';
 import type { IScriptsElement } from '@/providers/contexts/interfaces/ISceneElement';
 
-function formatMotionValue(value: unknown, actorName: (id: string) => string): string {
+function formatMotionValue(value: unknown, actorName: (id: string) => string, depth = 0): string {
+  if (depth > NUMERIC_MAX_DEPTH) return '…';
   if (value && typeof value === 'object') {
     const node = value as NumericValue;
     if (node.kind === 'property') return `${node.actorId === '__SELF__' ? 'self' : actorName(node.actorId)}.${node.property}`;
     if (node.kind === 'expression') {
-      const symbol = { add: '+', subtract: '−', multiply: '×', divide: '÷', min: 'min', max: 'max', abs: 'abs' }[node.operation];
-      const left = formatMotionValue(node.left, actorName);
-      return node.right
-        ? `(${left} ${symbol ?? '?'} ${formatMotionValue(node.right, actorName)})`
-        : `${symbol ?? '?'}(${left})`;
+      const operation = NUMERIC_OPERATIONS[node.operation];
+      if (!operation) return '?';
+      const symbol = operation.symbol.replace('-', '−').replace('*', '×').replace('/', '÷');
+      const left = formatMotionValue(node.left, actorName, depth + 1);
+      return operation.arity === 1 ? `${symbol}(${left})`
+        : `(${left} ${symbol} ${node.right ? formatMotionValue(node.right, actorName, depth + 1) : '?'})`;
     }
   }
   return formatNumericValue(value);
@@ -30,7 +32,7 @@ export function motionEventTitle(
     return actorAnimationTitle?.(actorId) ?? `Actor ${actorName(actorId)} Animation`;
   }
   if (!['EVENT_PAN_CAMERA', 'EVENT_MOVE_ACTOR'].includes(command)) return label(event.command);
-  const args = event.args as any;
+  const args = event.args;
   const animated = args?.animated ?? Boolean(aliases[event.command]);
   return label(command) + (animated ? ` → {${formatMotionValue(args?.x ?? 0, actorName)}, ${formatMotionValue(args?.y ?? 0, actorName)}}` : '');
 }

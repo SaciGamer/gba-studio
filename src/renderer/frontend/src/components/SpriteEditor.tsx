@@ -1,7 +1,12 @@
 import { normalizeCursorAnimation } from '../../../../shared/cursorAnimation';
-import { fetchCachedProjectImages, projectAssetRevision } from '@/utils/projectAssetCache';
+import { fetchCachedProjectImages, projectAssetRevision, projectImageUrl } from '@/utils/projectAssetCache';
 import { localizeEditorOptions } from '@/i18n/editorUi';
 import EditImageButton from './EditImageButton';
+import { ImageContext, requestImage } from './resourceEditors/image/ImageContext';
+import type { ImageOrigin } from './resourceEditors/image/ImageSession';
+import { IconButton } from './resourceEditors/image/controls';
+import { Plus } from 'lucide-react';
+import { imageAssetFilename, imageAssetStem, type ImageAssetIdentity } from '../../../../shared/imageAssetIdentity';
 import PointerSlider from './PointerSlider';
 import { ScissorOutlined, SnippetsOutlined } from '@/components/common/EditorIcons';
 import { useMemo as useEditorOptionsMemo } from 'react';
@@ -16,7 +21,7 @@ import { getLanguageDirection, useI18n } from '@/i18n/I18n';
 import { IMainSettings, ISpriteAnimation, ISpriteAnimationState, ISpriteCanvasFrame, ISpriteFramePiece } from '@/providers/contexts/interfaces/ISettingElement';
 import { ISpriteSettings } from '@/providers/contexts/interfaces/ISpriteElement';
 import { AimOutlined, ArrowDownOutlined, ArrowUpOutlined, BorderInnerOutlined, CaretRightOutlined, CopyOutlined, DeleteOutlined, PlusOutlined, SearchOutlined, TableOutlined, VerticalAlignBottomOutlined, VerticalAlignTopOutlined, ZoomInOutlined, ZoomOutOutlined } from '@/components/common/EditorIcons';
-import { App, Button, Checkbox, Tree, Divider, Empty, Flex, Input, List, Popconfirm, Select, Space, Spin, Splitter, theme, Tooltip, Typography } from 'antd';
+import { App, Button, Checkbox, Tree, Divider, Empty, Flex, Input, List, Popconfirm, Select, Space, Spin, Splitter, Tag, theme, Tooltip, Typography } from 'antd';
 import StepInputNumber, { InputNumber } from './StepInputNumber';
 import { PauseOutlined, PlaySquareOutlined, StepBackwardOutlined, StepForwardOutlined } from '@/components/common/EditorIcons';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -24,7 +29,7 @@ import { loadPaletteTransparentImage, clearPaletteTransparentImageCache, getPale
 import { composeAnimationCanvas, getAnimationCanvasFrameSize } from '@/utils/spriteAnimationCanvas';
 import { getNextZoomStep } from '@/utils/zoom';
 import { NAVIGATION_HEADER_HEIGHT } from '@/utils/workspaceLayout';
-import type { SpriteCenterLayout } from '@/providers/contexts/interfaces/IUserSettings';
+import type { SpriteCenterLayout, IUserSettings } from '@/providers/contexts/interfaces/IUserSettings';
 import ResourceDropSurface from './resourceEditors/ResourceDropSurface';
 import ResourceEditorShell from './resourceEditors/ResourceEditorShell';
 import NameInput from './NameHover';
@@ -50,7 +55,9 @@ const SPRITE_LIBRARY_GROUPS = [
 ] as const;
 
 interface SpriteAsset {
+  layeredId?: string;
   folder: typeof SPRITE_LIBRARY_GROUPS[number]['folder'];
+  resourceName?: string;
   id: string;
   name: string;
   path: string;
@@ -132,6 +139,7 @@ const animationsForType = (type: string, existing: ISpriteAnimation[] = [], flip
 };
 
 const SpriteEditor: React.FC = () => {
+  const imageSession = React.useContext(ImageContext);
   const { message, modal } = App.useApp();
   const { t, language } = useI18n();
   const tooltipSide = getLanguageDirection(language) === 'rtl' ? 'left' : 'right';
@@ -148,13 +156,14 @@ const SpriteEditor: React.FC = () => {
   ), [palettes?.palettes, settings?.colorPaletteIds]);
   const discoveredSpriteIds = useRef(new Map<string, string>());
   const assetReloadOrigin = useRef(uuidv4());
-  const currentSpriteResources = useRef(spriteResources);
+  const currentSpriteResources = useRef<ISpriteSettings[]>(spriteResources);
   currentSpriteResources.current = spriteResources;
   const [sprites, setSprites] = useState<SpriteAsset[]>([]);
   const assetRequest = useRef(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const sourceFolder = sprites.find(sprite => sprite.id === selectedId)?.folder ?? 'sprites';
   const explicitSelectionProject = useRef<string | null>(null);
+  const pendingSpriteSelection = useRef<string | null>(null);
   const [tilePreviews, setTilePreviews] = useState<string[]>([]);
   const minimumSelectionHeight = sourceFolder === 'emotes' ? 8 : 16;
   const [sourceSelection, setSourceSelection] = useState<SpriteSourceSelection | null>(null);
@@ -198,6 +207,12 @@ const SpriteEditor: React.FC = () => {
   const [sidebarSizes, setSidebarSizes] = useState<Array<number | string>>(savedSidebar?.sizes ?? ['48%', '52%']);
   const sidebarRef = useRef<HTMLDivElement>(null);
   const spriteNavigationProjectId = encodeURIComponent((settingUtils?.projectId || settingUtils?.projectPathFile || 'unsaved-project').replace(/\\/g, '/').toLowerCase());
+  type SpriteNavigation = {
+    layout?: IUserSettings['spriteSidebarLayout'];
+    expandedStates?: IUserSettings['spriteStateExpandedKeys'];
+    centerLayout?: SpriteCenterLayout;
+    selectedSpriteId?: string | null;
+  };
   const persistSpriteNavigation = (patch: { layout?: { sizes: [number, number]; sections: typeof sidebarSections }; expandedStates?: Record<string, string[]>; centerLayout?: SpriteCenterLayout }) => {
     window.electronAPI?.saveLastPositionSplitters?.({ projectId: spriteNavigationProjectId, spriteNavigation: {
       layout: patch.layout ?? userSettingsRef?.current.spriteSidebarLayout,
@@ -209,11 +224,13 @@ const SpriteEditor: React.FC = () => {
     let cancelled = false;
     setSelectedId(null);
     explicitSelectionProject.current = null;
-    window.electronAPI?.loadLastPositionSplitters?.(spriteNavigationProjectId).then(saved => {
+    pendingSpriteSelection.current = null;
+    window.electronAPI?.loadLastPositionSplitters?.(spriteNavigationProjectId).then((saved: { spriteNavigation?: SpriteNavigation | null } | null) => {
       if (cancelled || !saved?.spriteNavigation) return;
       const { layout, expandedStates, centerLayout, selectedSpriteId } = saved.spriteNavigation;
       if (explicitSelectionProject.current !== spriteNavigationProjectId && typeof selectedSpriteId === 'string') {
         setSelectedId(selectedSpriteId);
+        if (expandedStates?.[selectedSpriteId]) setExpandedStateIds(expandedStates[selectedSpriteId]);
       }
       if (layout) { setSidebarSizes(layout.sizes); setSidebarSections(layout.sections); }
       if (centerLayout?.sizes?.length === 2 && centerLayout.sizes.every((size: number) => Number.isFinite(size) && size >= NAVIGATION_HEADER_HEIGHT)
@@ -225,8 +242,7 @@ const SpriteEditor: React.FC = () => {
         tilesPanelHeightRef.current = centerLayout.expandedSizes[0]; framesPanelHeightRef.current = centerLayout.expandedSizes[1];
       }
       if (setUserSettings) setUserSettings(previous => ({ ...previous, ...(layout ? { spriteSidebarLayout: layout } : {}), ...(expandedStates ? { spriteStateExpandedKeys: expandedStates } : {}), ...(centerLayoutRef.current ? { spriteCenterLayout: centerLayoutRef.current } : {}) }));
-      if (selectedId && expandedStates?.[selectedId]) setExpandedStateIds(expandedStates[selectedId]);
-    }).catch(error => console.error('Failed to load sprite navigation:', error));
+    }).catch((error: unknown) => console.error('Failed to load sprite navigation:', error));
     return () => { cancelled = true; };
   }, [spriteNavigationProjectId]);
   const saveSpriteCenter = (sizes: [number, number], sections: SpriteCenterLayout['sections']) => {
@@ -456,7 +472,13 @@ const SpriteEditor: React.FC = () => {
     [selectedId, sprites]
   );
   useEffect(() => {
-    if (!loading && selectedId && !sprites.some(sprite => sprite.id === selectedId)) {
+    if (loading) return;
+    // A watcher can supersede the first load after applying a new sheet.
+    // Select only when the committed catalog actually contains its sprite.
+    const pending = pendingSpriteSelection.current;
+    if (pending && sprites.some(sprite => sprite.id === pending)) {
+      selectSprite(pending);
+    } else if (selectedId && !sprites.some(sprite => sprite.id === selectedId)) {
       setSelectedId(null);
     }
   }, [loading, selectedId, sprites]);
@@ -465,7 +487,8 @@ const SpriteEditor: React.FC = () => {
     setTilesPanOffset({ x: 0, y: 0 });
   }, [selectedSprite?.id]);
   const filteredSprites = useMemo(
-    () => sprites.filter(sprite => sprite.name.toLowerCase().includes(spriteSearch.trim().toLowerCase())),
+    () => sprites.filter(sprite => [sprite.layeredId ? imageAssetStem(sprite.name) + '.gbaimage' : sprite.name, sprite.resourceName].some(value =>
+      value?.toLowerCase().includes(spriteSearch.trim().toLowerCase()))),
     [spriteSearch, sprites],
   );
   const displayedPreview = selectedCanvasFrame
@@ -543,15 +566,22 @@ const SpriteEditor: React.FC = () => {
           if (result.status !== 'fulfilled' || result.value.status !== 'success' || !Array.isArray(result.value.fileImages)) return [];
           const response = result.value;
           const { folder } = SPRITE_LIBRARY_GROUPS[index];
+          const layered = new Map((response.assets as ImageAssetIdentity[] | undefined)
+            ?.filter(asset => asset.sourceKind === 'gbaimage').map(asset => [imageAssetFilename(asset), asset.id] as const));
           return response.fileImages
           .filter((filename: string) => /\.(png|jpg|jpeg|gif|bmp)$/i.test(filename))
-          .map((filename: string) => {
-            const id = currentSpriteResources.current.find(resource => resource.filename === filename && (resource.sourceFolder ?? 'sprites') === folder && !resource._deleted)?.id ?? (() => {
-              const key = `${settingUtils.projectPathFile}:${folder}:${filename}`;
-              if (!discoveredSpriteIds.current.has(key)) discoveredSpriteIds.current.set(key, createSpriteResource(filename).id);
-              return discoveredSpriteIds.current.get(key)!;
-            })();
-            return { id, folder, name: filename, path: `${response.localPath}/${encodeURIComponent(filename)}?sprite=${id}&revision=${previewRevision}` };
+          .flatMap((filename: string) => {
+            const matches = currentSpriteResources.current.filter(resource => resource.filename === filename &&
+              (resource.sourceFolder ?? 'sprites') === folder && !resource._deleted);
+            const key = [settingUtils.projectPathFile, folder, filename].join(':');
+            if (!matches.length && !discoveredSpriteIds.current.has(key))
+              discoveredSpriteIds.current.set(key, createSpriteResource(filename).id);
+            const ids = matches.length ? matches.map(sprite => sprite.id) : [discoveredSpriteIds.current.get(key)!];
+            return ids.map(id => ({
+              id, folder, name: filename, layeredId: layered.get(filename),
+              resourceName: matches.length > 1 ? matches.find(s => s.id === id)?.name : undefined,
+              path: projectImageUrl(response, filename, previewRevision, id),
+            }));
           });
         }));
       } catch (error) {
@@ -596,7 +626,7 @@ const SpriteEditor: React.FC = () => {
 
   useEffect(() => {
     setSpriteNameInput(selectedSprite?.name.replace(/\.[^/.]+$/, '') ?? '');
-  }, [selectedSprite]);
+  }, [selectedSprite?.id, selectedSprite?.name]);
 
   useEffect(() => {
     if (!isPlaying || animationPreviewFrames.length === 0) return;
@@ -999,6 +1029,8 @@ const SpriteEditor: React.FC = () => {
       ? { ...frame, pieces: frame.pieces.map(piece => {
           if (!selectedIds.has(piece.id)) return piece;
           const updated = { ...piece, ...changes };
+          if (changes.x !== undefined) updated.x = Math.max(0, Math.min(frame.width - piece.width, snapCanvasCoordinate(changes.x)));
+          if (changes.y !== undefined) updated.y = Math.max(0, Math.min(frame.height - piece.height, snapCanvasCoordinate(changes.y)));
           if (updated.paletteSlot === undefined) delete updated.paletteSlot;
           return updated;
         }) }
@@ -1123,7 +1155,7 @@ const SpriteEditor: React.FC = () => {
     window.addEventListener('mouseup', finishPieceDrag, { once: true, capture: true });
   };
 
-  const placeSelectionAtCanvasPosition = (event: React.MouseEvent<HTMLDivElement>) => {
+  const placeSelectionAtCanvasPosition = (event: React.MouseEvent<HTMLElement>) => {
     if (isPlaying || !isPlacingPiece || !selectedCanvasFrame || !sourceSelection || !previewCanvasRef.current) return;
     const bounds = previewCanvasRef.current.getBoundingClientRect();
     const x = snapCanvasCoordinate((event.clientX - bounds.left) * 100 / previewZoom);
@@ -1131,7 +1163,7 @@ const SpriteEditor: React.FC = () => {
     placeSelection(x, y);
   };
 
-  const updateCanvasHoverPosition = (event: React.MouseEvent<HTMLDivElement>) => {
+  const updateCanvasHoverPosition = (event: React.MouseEvent<HTMLElement>) => {
     if (pieceDrag.current && selectedCanvasFrame && previewCanvasRef.current) {
       const bounds = previewCanvasRef.current.getBoundingClientRect();
       const rawDx = ((event.clientX - bounds.left) * 100 / previewZoom) - pieceDrag.current.startX;
@@ -1181,7 +1213,7 @@ const SpriteEditor: React.FC = () => {
 
   const finishPieceMarquee = () => { marqueeStart.current = null; setSelectionMarquee(null); };
 
-  const updatePieceMarquee = (event: React.MouseEvent<HTMLDivElement>) => {
+  const updatePieceMarquee = (event: React.MouseEvent<HTMLElement>) => {
     if (!marqueeStart.current || !selectedCanvasFrame || !previewCanvasRef.current) return;
     const bounds = previewCanvasRef.current.getBoundingClientRect();
     const point = { x: (event.clientX - bounds.left) * 100 / previewZoom, y: (event.clientY - bounds.top) * 100 / previewZoom };
@@ -1280,12 +1312,55 @@ const SpriteEditor: React.FC = () => {
   };
 
   const selectSprite = (id: string | null) => {
+    pendingSpriteSelection.current = null;
     explicitSelectionProject.current = spriteNavigationProjectId;
     setSelectedId(id);
     window.electronAPI?.saveLastPositionSplitters?.({
       projectId: spriteNavigationProjectId, spriteNavigation: { selectedSpriteId: id },
-    }).catch(error => console.error('Failed to save sprite selection:', error));
+    }).catch((error: unknown) => console.error('Failed to save sprite selection:', error));
   };
+
+  const imageOrigin = (target = selectedSpriteResource): ImageOrigin => ({
+    view: 'sprite', spriteId: target?.id, sourceFolder: target?.sourceFolder ?? 'sprites',
+    previewPalette: target && selectedPiece?.paletteSlot !== undefined ? '__slot__:' + selectedPiece.paletteSlot : undefined,
+    frame: target && selectedPiece ? {
+      x: selectedPiece.sourceX, y: selectedPiece.sourceY, width: selectedPiece.width, height: selectedPiece.height,
+    } : { x: 0, y: 0, width: target ? frameWidth : 16, height: target ? frameHeight : 16 },
+    validate(image) {
+      if (!target) return;
+      const sprite = currentSpriteResources.current.find(s => s.id === target.id && !s._deleted);
+      if (!sprite || sprite.filename !== target.filename) throw new Error('pixelImage.staleTarget');
+      const { width, height } = image.document;
+      const animations = [...(sprite.playerAnimations ?? []), ...(sprite.playerAnimationStates ?? []).flatMap(s => s.animations)];
+      if (animations.some(clip => clip.canvasFrames?.some(frame => frame.pieces.some(piece =>
+        piece.sourceX + piece.width > width || piece.sourceY + piece.height > height)) ||
+        clip.frames?.some(index => index >= Math.floor(width / frameWidth) * Math.floor(height / frameHeight))))
+        throw new Error('pixelImage.resizeConflict');
+    },
+    attach(image) {
+      const { width, height, grid } = image.document;
+      const folder = image.folder as SpriteAsset['folder'];
+      const cellWidth = grid?.width ?? frameWidth, cellHeight = grid?.height ?? frameHeight;
+      const base = target ?? createSpriteResource(image.filename);
+      const animations = target ? [] : animationsForType('four-directions-movement', [], true, cellWidth, cellHeight);
+      const next: ISpriteSettings = {
+        ...base, filename: image.filename, imageWidth: width, imageHeight: height, _saved: false,
+        ...(folder !== 'sprites' ? { sourceFolder: folder } : {}),
+        ...(!target && {
+          playerFrameWidth: cellWidth, playerFrameHeight: cellHeight,
+          playerAnimations: animations, playerAnimationStates: [{ id: uuidv4(), name: 'Default',
+            type: 'four-directions-movement', flipRightToCreateLeftFacingFrames: true, animations }],
+        }),
+      };
+      currentSpriteResources.current = target
+        ? currentSpriteResources.current.map(s => s.id === target.id ? { ...s, filename: next.filename,
+          imageWidth: width, imageHeight: height, _saved: false } : s)
+        : [...currentSpriteResources.current, next];
+      setSpriteResources(currentSpriteResources.current);
+      if (!target) pendingSpriteSelection.current = next.id;
+      void loadSprites();
+    },
+  });
 
   const requestDeleteSprite = (sprite: SpriteAsset) => {
     if (isModalOpen()) return;
@@ -1324,7 +1399,8 @@ const SpriteEditor: React.FC = () => {
 
   const renameSelectedSprite = async () => {
     if (!selectedSprite) return;
-    const nextBaseName = spriteNameInput.trim();
+    const nextBaseName = selectedSprite.layeredId
+      ? spriteNameInput.trim().replace(/\.gbaimage$/i, '').trim() : spriteNameInput.trim();
     const extension = selectedSprite.name.match(/\.[^/.]+$/)?.[0] ?? '';
     const currentBaseName = selectedSprite.name.slice(0, selectedSprite.name.length - extension.length);
     if (!nextBaseName || nextBaseName === currentBaseName) {
@@ -1333,6 +1409,17 @@ const SpriteEditor: React.FC = () => {
     }
 
     const nextFilename = `${nextBaseName}${extension}`;
+    if (selectedSprite.layeredId && imageSession) {
+      try {
+        await imageSession.renameLayered(selectedSprite.layeredId, selectedSprite.name, nextFilename);
+        discoveredSpriteIds.current.set(`${settingUtils.projectPathFile}:${sourceFolder}:${nextFilename}`, selectedSprite.id);
+        await loadSprites();
+      } catch (error) {
+        setSpriteNameInput(currentBaseName);
+        imageSession.error(error);
+      }
+      return;
+    }
     const response = await window.electronAPI.renameAsset(sourceFolder, selectedSprite.name, nextFilename);
     if (response?.status !== 'success') {
       console.error('Unable to rename sprite:', response?.message);
@@ -1497,7 +1584,11 @@ const SpriteEditor: React.FC = () => {
           <CaretRightOutlined rotate={sidebarSections.sprites ? 90 : 0} style={{ marginRight: 8 }} />
           <Typography.Text strong style={{ color: '#fff' }}>{t("sprites.interface.sprites")}</Typography.Text>
           </Flex>
-          <Tooltip placement={tooltipSide} title={t("common.search")} color={token.colorBorder}><SearchOutlined style={{ padding: 4, borderRadius: token.borderRadius, backgroundColor: spriteSearchOpen ? token.colorPrimary : 'transparent', cursor: 'pointer' }} onClick={() => { setSpriteSearchOpen(previous => !previous); if (spriteSearchOpen) setSpriteSearch(''); }} /></Tooltip>
+          <Flex align="center" gap={2}>
+            <IconButton size="small" icon={Plus} label={t('pixelImage.new')}
+              onClick={() => requestImage({ create: 'sprites', origin: imageOrigin(null) })} />
+            <Tooltip placement={tooltipSide} title={t("common.search")} color={token.colorBorder}><SearchOutlined style={{ padding: 4, borderRadius: token.borderRadius, backgroundColor: spriteSearchOpen ? token.colorPrimary : 'transparent', cursor: 'pointer' }} onClick={() => { setSpriteSearchOpen(previous => !previous); if (spriteSearchOpen) setSpriteSearch(''); }} /></Tooltip>
+          </Flex>
         </Flex>
         {sidebarSections.sprites && spriteSearchOpen && <Input
           allowClear
@@ -1529,6 +1620,8 @@ const SpriteEditor: React.FC = () => {
               )}
               <List.Item
                 data-sprite-folder={sprite.folder}
+                data-sprite-id={sprite.id}
+                aria-current={sprite.id === selectedId}
                 tabIndex={0}
                 onClick={event => { event.currentTarget.focus(); selectSprite(sprite.id); }}
                 onKeyDown={event => {
@@ -1542,9 +1635,13 @@ const SpriteEditor: React.FC = () => {
                   background: sprite.id === selectedId ? token.colorPrimaryBg : undefined,
                 }}
               >
-                <Space>
-                  <Typography.Text ellipsis style={{ maxWidth: 180, color: token.colorText }}>{sprite.name}</Typography.Text>
-                </Space>
+                <Flex vertical style={{ minWidth: 0, flex: 1 }}>
+                  {sprite.resourceName && <Typography.Text ellipsis strong>{sprite.resourceName}</Typography.Text>}
+                  <Typography.Text ellipsis type={sprite.resourceName ? 'secondary' : undefined}>
+                    {sprite.layeredId ? imageAssetStem(sprite.name) : sprite.name}
+                  </Typography.Text>
+                </Flex>
+                {sprite.layeredId && <Tag color="blue" dir="ltr" style={{ margin: 0, flexShrink: 0 }}>.gbaimage</Tag>}
               </List.Item>
               </React.Fragment>
             )}
@@ -2071,8 +2168,8 @@ const SpriteEditor: React.FC = () => {
           {selectedPieces.length <= 1 && <>
           <Typography.Text type="secondary">{t("sprites.interface.tilePosition")}</Typography.Text>
           <Flex gap={8} style={{ width: '100%' }}>
-            <InputNumber addonBefore="X" min={0} max={Math.max(0, selectedCanvasFrame.width - selectedPiece.width)} step={snapToGrid ? 8 : 1} value={selectedPiece.x} onChange={value => updateSelectedPiece({ x: value ?? 0 })} style={{ flex: 1, minWidth: 0 }} />
-            <InputNumber addonBefore="Y" min={0} max={Math.max(0, selectedCanvasFrame.height - selectedPiece.height)} step={snapToGrid ? 8 : 1} value={selectedPiece.y} onChange={value => updateSelectedPiece({ y: value ?? 0 })} style={{ flex: 1, minWidth: 0 }} />
+            <InputNumber<number> precision={0} addonBefore="X" min={0} max={Math.max(0, selectedCanvasFrame.width - selectedPiece.width)} step={snapToGrid ? 8 : 1} value={selectedPiece.x} onChange={value => updateSelectedPiece({ x: value ?? 0 })} style={{ flex: 1, minWidth: 0 }} />
+            <InputNumber<number> precision={0} addonBefore="Y" min={0} max={Math.max(0, selectedCanvasFrame.height - selectedPiece.height)} step={snapToGrid ? 8 : 1} value={selectedPiece.y} onChange={value => updateSelectedPiece({ y: value ?? 0 })} style={{ flex: 1, minWidth: 0 }} />
           </Flex>
           <Typography.Text type="secondary">{t("sprites.interface.sourceRegion")} {selectedPiece.width} × {selectedPiece.height}</Typography.Text>
           </>}
@@ -2152,13 +2249,13 @@ const SpriteEditor: React.FC = () => {
             </Tooltip>
         <Typography.Text type="secondary">{t("sprites.interface.canvasFrameSize")}</Typography.Text>
         <Flex gap={8} style={{ width: '100%' }}>
-          <InputNumber addonBefore="W" min={8} step={8} value={displayedFrameWidth} onChange={value => value && updateCanvasDimension('width', value)} style={{ flex: 1, minWidth: 0 }} />
-          <InputNumber addonBefore="H" min={minimumSelectionHeight} step={8} value={displayedFrameHeight} onChange={value => value && updateCanvasDimension('height', value)} style={{ flex: 1, minWidth: 0 }} />
+          <InputNumber<number> precision={0} addonBefore="W" min={8} step={8} value={displayedFrameWidth} onChange={value => value && updateCanvasDimension('width', value)} style={{ flex: 1, minWidth: 0 }} />
+          <InputNumber<number> precision={0} addonBefore="H" min={minimumSelectionHeight} step={8} value={displayedFrameHeight} onChange={value => value && updateCanvasDimension('height', value)} style={{ flex: 1, minWidth: 0 }} />
         </Flex>
         <Typography.Text type="secondary">{t("sprites.interface.canvasOrigin")}</Typography.Text>
         <Flex gap={8} style={{ width: '100%' }}>
-          <InputNumber addonBefore="X" value={canvasOriginX} onChange={value => updateSettings({ playerCanvasOriginX: value ?? 0 })} style={{ flex: 1, minWidth: 0 }} />
-          <InputNumber addonBefore="Y" value={canvasOriginY} onChange={value => updateSettings({ playerCanvasOriginY: value ?? 0 })} style={{ flex: 1, minWidth: 0 }} />
+          <InputNumber<number> precision={0} addonBefore="X" value={canvasOriginX} onChange={value => updateSettings({ playerCanvasOriginX: value ?? 0 })} style={{ flex: 1, minWidth: 0 }} />
+          <InputNumber<number> precision={0} addonBefore="Y" value={canvasOriginY} onChange={value => updateSettings({ playerCanvasOriginY: value ?? 0 })} style={{ flex: 1, minWidth: 0 }} />
         </Flex>
         <Divider style={{ margin: '2px 0' }} />
         <Flex
@@ -2169,12 +2266,12 @@ const SpriteEditor: React.FC = () => {
         >
           <Typography.Text type="secondary">{t("sprites.interface.collisionBoundingBox")}</Typography.Text>
           <Flex gap={8} style={{ width: '100%' }}>
-            <InputNumber addonBefore="X" value={collisionX} onChange={value => updateSettings({ playerCollisionX: value ?? 0 })} style={{ flex: 1, minWidth: 0 }} />
-            <InputNumber addonBefore="Y" value={collisionY} onChange={value => updateSettings({ playerCollisionY: value ?? 0 })} style={{ flex: 1, minWidth: 0 }} />
+            <InputNumber<number> precision={0} addonBefore="X" value={collisionX} onChange={value => updateSettings({ playerCollisionX: value ?? 0 })} style={{ flex: 1, minWidth: 0 }} />
+            <InputNumber<number> precision={0} addonBefore="Y" value={collisionY} onChange={value => updateSettings({ playerCollisionY: value ?? 0 })} style={{ flex: 1, minWidth: 0 }} />
           </Flex>
           <Flex gap={8} style={{ width: '100%' }}>
-            <InputNumber addonBefore="W" min={1} value={collisionWidth} onChange={value => updateSettings({ playerCollisionWidth: value ?? 1 })} style={{ flex: 1, minWidth: 0 }} />
-            <InputNumber addonBefore="H" min={1} value={collisionHeight} onChange={value => updateSettings({ playerCollisionHeight: value ?? 1 })} style={{ flex: 1, minWidth: 0 }} />
+            <InputNumber<number> precision={0} addonBefore="W" min={1} value={collisionWidth} onChange={value => updateSettings({ playerCollisionWidth: value ?? 1 })} style={{ flex: 1, minWidth: 0 }} />
+            <InputNumber<number> precision={0} addonBefore="H" min={1} value={collisionHeight} onChange={value => updateSettings({ playerCollisionHeight: value ?? 1 })} style={{ flex: 1, minWidth: 0 }} />
           </Flex>
         </Flex>
         <Divider style={{ margin: '2px 0' }} />
@@ -2207,7 +2304,7 @@ const SpriteEditor: React.FC = () => {
           onChange={changeAnimationType}
         />
         <Divider style={{ margin: '2px 0' }} />
-        <EditImageButton source={selectedSprite.path} />
+        <EditImageButton source={selectedSprite.path} origin={imageOrigin()} />
         {imageSize.width > 0 && (imageSize.width % frameWidth !== 0 || imageSize.height % frameHeight !== 0) && (
           <Typography.Text type="danger">{t('sprites.invalidGrid')}</Typography.Text>
         )}

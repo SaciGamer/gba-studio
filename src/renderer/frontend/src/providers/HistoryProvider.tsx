@@ -1,15 +1,20 @@
+import { flushSync } from 'react-dom';
+import { ImageContext, imageWorkspaceOpen, imageCommand } from '@/components/resourceEditors/image/ImageContext';
+import { ImageSession, type ImageHistory } from '@/components/resourceEditors/image/ImageSession';
 import { isModalOpen } from '@/utils/isModalOpen';
 import { isTextEditingTarget } from '@/utils/isTextEditingTarget';
 import { createHistorySnapshotCache } from './historySnapshot';
-import React, { ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type { IBackgroundSettings } from './contexts/interfaces/IBackgroundElement';
+import React, { ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { v4 as nextId } from 'uuid';
 import { BackgroundContext, ElementContext, PalettesContext, PrefabsContext, ProjectContext, SceneContext, ScriptsContext, SettingsContext, SettingsUtilsContext, SpriteContext, VariablesContext } from './Providers';
 
 type Snapshot = {
+  images: ImageHistory;
   project: unknown;
   settings: unknown;
   scenes: unknown;
-  backgrounds: unknown;
+  backgrounds: IBackgroundSettings[];
   sprites: unknown;
   scripts: unknown;
   palettes: unknown;
@@ -100,6 +105,12 @@ export const HistoryProvider = ({ children }: { children: ReactNode }) => {
   const variables = useContext(VariablesContext)!;
   const element = useContext(ElementContext)!;
   const settingsUtils = useContext(SettingsUtilsContext)!;
+  const [images] = useState(() => {
+    const controller = new ImageSession();
+    controller.group = action => flushSync(action);
+    return controller;
+  });
+  const imageRevisions = useSyncExternalStore(images.subscribe, images.readHistory);
   const [undoStack, setUndoStack] = useState<Snapshot[]>([]);
   const [redoStack, setRedoStack] = useState<Snapshot[]>([]);
   const [limit, setLimit] = useState(50);
@@ -108,6 +119,7 @@ export const HistoryProvider = ({ children }: { children: ReactNode }) => {
   const restoringRef = useRef(false);
 
   const snapshot = useMemo<Snapshot>(() => snapshotCache.capture({
+    images: imageRevisions,
     project: project.project,
     settings: settings.settings,
     scenes: scene.scenes,
@@ -119,7 +131,7 @@ export const HistoryProvider = ({ children }: { children: ReactNode }) => {
     variables: variables.variables,
     selected: element.elementSelected,
     selectedSceneIds: settingsUtils.settingUtils.selectedSceneIds ?? [],
-  }), [snapshotCache, project.project, settings.settings, scene.scenes, backgrounds.backgrounds, sprites.spriteResources, scripts.scripts, palettes.palettes, prefabs.prefabs, variables.variables, element.elementSelected, settingsUtils.settingUtils.selectedSceneIds]);
+  }), [snapshotCache, imageRevisions, project.project, settings.settings, scene.scenes, backgrounds.backgrounds, sprites.spriteResources, scripts.scripts, palettes.palettes, prefabs.prefabs, variables.variables, element.elementSelected, settingsUtils.settingUtils.selectedSceneIds]);
   // Navigation remains undoable, but unchanged resource trees are shared.
 
   useEffect(() => {
@@ -164,10 +176,36 @@ export const HistoryProvider = ({ children }: { children: ReactNode }) => {
       return;
     }
     const previous = previousRef.current;
+    // Discovering a newly published background is part of its creation.
+    // An asynchronous catalog refresh must not consume Undo or clear Redo.
+    // Keep its independent consumer UUID in all revisions of the same sheet.
+    if (previous.images === snapshot.images && previous.backgrounds.length < snapshot.backgrounds.length &&
+        previous.backgrounds.every((bg, i) => bg === snapshot.backgrounds[i])) {
+      const added = snapshot.backgrounds.slice(previous.backgrounds.length);
+      const drawings = new Map([...images.items.values()].filter(item => item.backgroundId)
+        .map(item => [item.backgroundId, item.id]));
+      const ids = added.map(bg => drawings.get(bg.id));
+      if (ids.every(Boolean)) {
+        const adopt = (entry: Snapshot): Snapshot => {
+          const records = added.filter((bg, i) => entry.images[ids[i]!]?.() &&
+            !entry.backgrounds.some(old => old.id === bg.id));
+          if (!records.length) return entry;
+          const backgrounds = entry.backgrounds === previous.backgrounds && records.length === added.length
+            ? snapshot.backgrounds : [...entry.backgrounds, ...records];
+          return { ...entry, backgrounds };
+        };
+        const otherChanges = (Object.keys(snapshot) as (keyof Snapshot)[]).some(key =>
+          key !== 'backgrounds' && previous[key] !== snapshot[key]);
+        setUndoStack(stack => (otherChanges ? [...stack, previous].slice(-limit) : stack).map(adopt));
+        setRedoStack(stack => otherChanges ? [] : stack.map(adopt));
+        previousRef.current = snapshot;
+        return;
+      }
+    }
     setUndoStack(stack => [...stack, previous].slice(-limit));
     setRedoStack([]);
     previousRef.current = snapshot;
-  }, [limit, snapshot]);
+  }, [limit, snapshot, images]);
 
   const restore = useCallback((next: Snapshot) => {
     restoringRef.current = true;
@@ -175,6 +213,7 @@ export const HistoryProvider = ({ children }: { children: ReactNode }) => {
     const restoreField = <K extends keyof Snapshot>(key: K, setter: (value: any) => void) => {
       if (next[key] !== current[key]) setter((value: any) => snapshotCache.restore(next[key], value));
     };
+    if (next.images !== current.images) images.restore(next.images);
     restoreField('project', project.setProject);
     restoreField('settings', settings.setSettings);
     restoreField('scenes', scene.setScenes);
@@ -193,7 +232,7 @@ export const HistoryProvider = ({ children }: { children: ReactNode }) => {
       ...previous,
       selectedSceneIds: snapshotCache.restore(next.selectedSceneIds, previous.selectedSceneIds) as string[],
     }));
-  }, [snapshot, snapshotCache, backgrounds, element, palettes, prefabs, project, scene, scripts, settings, settingsUtils, sprites, variables]);
+  }, [snapshot, snapshotCache, images, backgrounds, element, palettes, prefabs, project, scene, scripts, settings, settingsUtils, sprites, variables]);
 
   const undo = useCallback(() => {
     const previous = undoStack.at(-1);
@@ -245,11 +284,11 @@ export const HistoryProvider = ({ children }: { children: ReactNode }) => {
       copiedObjectRef.current = null;
       const type = String(selected._resourceType);
       const source = type === 'scripts'
-        ? scripts.scripts.find(item => item.id === selected.id)
+        ? scripts.scripts.scripts.find(item => item.id === selected.id)
         : type === 'variables'
-          ? variables.variables.find(item => item.id === selected.id)
+          ? variables.variables.variables.find(item => item.id === selected.id)
           : type === 'palettes'
-            ? palettes.palettes.find(item => item.id === selected.id)
+            ? palettes.palettes.palettes.find(item => item.id === selected.id)
             : type === 'sprites'
               ? sprites.spriteResources.find(item => item.id === selected.id)
               : type === 'backgrounds'
@@ -368,7 +407,7 @@ export const HistoryProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isModalOpen()) return;
+      if (imageWorkspaceOpen() || isModalOpen()) return;
       if (event.key === 'Escape') {
         clearSceneClipboard();
         return;
@@ -441,9 +480,20 @@ export const HistoryProvider = ({ children }: { children: ReactNode }) => {
       else if (key === 'v') { event.preventDefault(); pasteScene(); }
       else if (key === 'x') { event.preventDefault(); cutSelectedScene(); }
     };
-    const onUndo = () => undo();
-    const onRedo = () => redo();
+    const routeHistory = (command: 'undo' | 'redo') => {
+      if (isTextEditingTarget(document.activeElement)) { document.execCommand(command); return; }
+      if (isModalOpen(true)) return;
+      if (imageWorkspaceOpen()) imageCommand(command);
+      else if (command === 'undo') undo();
+      else redo();
+    };
+    const onUndo = () => routeHistory('undo');
+    const onRedo = () => routeHistory('redo');
     const routeMusicCommand = (command: string, fallback: () => void) => {
+      if (imageWorkspaceOpen()) {
+        if (!isModalOpen(true) && !isTextEditingTarget(document.activeElement)) imageCommand(command);
+        return;
+      }
       if (document.querySelector('[data-asset-kind="sprites"]') && ['copy', 'cut', 'paste'].includes(command)) {
         window.dispatchEvent(new CustomEvent('gba-studio:sprite-edit-command', { detail: { command } }));
       } else if (document.querySelector('[data-editor-history="music"]')) {
@@ -455,6 +505,7 @@ export const HistoryProvider = ({ children }: { children: ReactNode }) => {
     const onCut = () => routeMusicCommand('cut', cutSelectedScene);
     const onDuplicate = () => routeMusicCommand('duplicate', () => { copySelectedScene(); pasteScene(); });
     const onDelete = () => {
+      if (imageWorkspaceOpen()) { if (!isModalOpen(true)) imageCommand('delete'); return; }
       if (isModalOpen()) return;
       if (document.querySelector('[data-asset-kind="images"]')) window.dispatchEvent(new CustomEvent('gba-studio:image-delete-request'));
       else if (document.querySelector('[data-asset-kind="palettes"]')) window.dispatchEvent(new CustomEvent('gba-studio:palette-delete-request'));
@@ -493,7 +544,7 @@ export const HistoryProvider = ({ children }: { children: ReactNode }) => {
     };
   }, [clearSceneClipboard, copySelectedScene, cutSelectedScene, pasteScene, redo, settingsUtils.settingUtils.tileEditSceneId, undo]);
 
-  return <HistoryContext.Provider value={{ undo, redo, clearHistory, canUndo: undoStack.length > 0, canRedo: redoStack.length > 0, limit }}>{children}</HistoryContext.Provider>;
+  return <ImageContext.Provider value={images}><HistoryContext.Provider value={{ undo, redo, clearHistory, canUndo: undoStack.length > 0, canRedo: redoStack.length > 0, limit }}>{children}</HistoryContext.Provider></ImageContext.Provider>;
 };
 
 export const useHistory = () => {

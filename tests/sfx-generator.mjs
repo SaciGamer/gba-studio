@@ -60,14 +60,14 @@ try {
   const assetBuilder = new AssetBuilder(root, buildDirectory);
   const copyResult = await assetBuilder.copyAssets(projectAssets, [], { preserveStructure: false });
   assert.equal(copyResult.copiedCount, 1, 'an exported SFX WAV should enter the ordinary project audio asset pipeline');
-  assert.deepEqual(await fs.readFile(path.join(buildDirectory, 'audio', 'generated-sfx.wav')), Buffer.from(exported), 'the soundbank input should use the exact exported preview WAV');
+  assert.deepEqual(await fs.readFile(path.join(buildDirectory, 'audio', 'generated_sfx.wav')), Buffer.from(exported), 'the soundbank input should use the exact exported preview WAV');
   const mmutil = process.platform === 'win32'
     ? path.join(process.env.DEVKITPRO ?? '', 'tools', 'bin', 'mmutil.exe')
     : 'mmutil';
   if (process.platform !== 'win32' || await fs.stat(mmutil).then(() => true, () => false)) {
     const soundbankPath = path.join(buildDirectory, 'bn_audio_soundbank.bin');
     const headerPath = path.join(buildDirectory, 'bn_audio_soundbank.h');
-    const conversion = spawnSync(mmutil, [path.join(buildDirectory, 'audio', 'generated-sfx.wav'), `-o${soundbankPath}`, `-h${headerPath}`], { encoding: 'utf8', windowsHide: true });
+    const conversion = spawnSync(mmutil, [path.join(buildDirectory, 'audio', 'generated_sfx.wav'), `-o${soundbankPath}`, `-h${headerPath}`], { encoding: 'utf8', windowsHide: true });
     assert.equal(conversion.status, 0, `Maxmod mmutil should accept the exported SFX WAV: ${conversion.stderr || conversion.stdout}`);
     assert.ok((await fs.stat(soundbankPath)).size > 0, 'Maxmod should produce a non-empty soundbank for the exported WAV');
     assert.match(await fs.readFile(headerPath, 'utf8'), /SFX_GENERATED_SFX/, 'Maxmod should expose the exported WAV as a sound item');

@@ -1,6 +1,8 @@
 import { normalizeSceneResource } from '../../shared/sceneResource';
-import { mapImageAssetReferences } from '../../shared/imageAssetIdentity';
+import { IMAGE_ASSET_FOLDERS, applyImageAssetRename, imageAssetFilename, mapImageAssetReferences, validImageAssetName } from '../../shared/imageAssetIdentity';
 import { ensureImageAssetCatalog } from './imageAssetCatalog';
+import { imageProject } from './pixelImage/project';
+import { DEFAULT_PALETTES } from '../../shared/defaultPalettes';
 import { pruneDeletedProjectEntries } from '../../shared/projectCollectionEntries';
 import os from 'os';
 import path from 'path';
@@ -22,6 +24,13 @@ const settingsController = SettingsController.getInstance();
 let processingToSaved = false;
 let pendingSaveOptions: SaveOptions | null = null;
 let saveInProgress = false;
+let reviewingImages = false;
+
+/** A loss-of-layers confirmation is user input, not a nonresponsive renderer. */
+export function reviewingImageSave(value: boolean) {
+    reviewingImages = processingToSaved && value === true;
+    if (saveRequestTimeout) saveRequestTimeout.refresh();
+}
 let saveRequestSequence = 0;
 let activeSaveRequestId: number | null = null;
 let saveRequestTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -111,6 +120,10 @@ export function requestSaveChanges(options: SaveOptions = {}) {
         const requestId = activeSaveRequestId;
         saveRequestTimeout = setTimeout(() => {
             if (activeSaveRequestId !== requestId) return;
+            if (reviewingImages && windows.main && !windows.main.isDestroyed()) {
+                saveRequestTimeout?.refresh();
+                return;
+            }
             const failedOptions = pendingSaveOptions || {};
             resetSaveRequest();
             settingsController.setIsSaved(false);
@@ -134,6 +147,10 @@ export function isProjectSavePending(): boolean {
 export function waitForSaveComplete(timeoutMs = 10000): Promise<void> {
     return new Promise((resolve, reject) => {
         const timeout = setTimeout(() => {
+            if (reviewingImages && windows.main && !windows.main.isDestroyed()) {
+                timeout.refresh();
+                return;
+            }
             saveEvents.removeListener('saved', onSaved);
             reject(new Error('Save timeout'));
         }, timeoutMs);
@@ -154,7 +171,6 @@ export function waitForSaveComplete(timeoutMs = 10000): Promise<void> {
 // Response FE para salvar nos arquivos
 export function responseSaveChanges(dataToSave: any, requestId?: number): boolean {
     if (requestId !== undefined && requestId !== activeSaveRequestId) return false;
-    console.log('..: DATA response to save:', dataToSave);
     const saveSucceeded = saveChanges(dataToSave, pendingSaveOptions || {});
     resetSaveRequest();
     return saveSucceeded;
@@ -165,6 +181,7 @@ function resetSaveRequest(): void {
     saveRequestTimeout = null;
     activeSaveRequestId = null;
     processingToSaved = false;
+    reviewingImages = false;
     pendingSaveOptions = null;
     updateSaveProgress(false);
 }
@@ -181,7 +198,8 @@ export function saveChanges(dataToSave: any, options: SaveOptions = {}) {
 
         const settingsUtils = dataToSave.filter((data: any) => data._resourceType === 'setting-utils')
             .reduce((obj: any, item: any) => ({ ...obj, ...item }), {});
-        let filesToSave = dataToSave.filter((data: any) => data._resourceType !== 'setting-utils');
+        const imageBatch = dataToSave.find((data: any) => data._resourceType === 'image-edits');
+        let filesToSave = dataToSave.filter((data: any) => data._resourceType !== 'setting-utils' && data._resourceType !== 'image-edits');
 
         console.log('..: saveChanges settings Datas:', settingsUtils);
         console.log('..: saveChanges all Datas:', filesToSave);
@@ -196,8 +214,20 @@ export function saveChanges(dataToSave: any, options: SaveOptions = {}) {
             return false;
         }
 
-        const imageAssets = ensureImageAssetCatalog(options.persistToOriginal === false ? [activeProjectDirectory] : [originalProjectDirectory, activeProjectDirectory]);
-        filesToSave = mapImageAssetReferences(filesToSave, imageAssets);
+        const workspace = imageProject(activeProjectDirectory);
+        if (imageBatch && !workspace) throw new Error('pixelImage.stale');
+        const roots = options.persistToOriginal === false ? [activeProjectDirectory] : [originalProjectDirectory, activeProjectDirectory];
+        const imageAssets = ensureImageAssetCatalog(roots, undefined, undefined, id => !!workspace?.protected(id));
+        const palettes = filesToSave.find((item: any) => item._resourceType === 'palettes')?.palettes;
+        const prepared = workspace?.prepare(imageBatch, imageAssets, options.source ?? 'save',
+            palettes ? [...palettes, ...DEFAULT_PALETTES] : undefined);
+        filesToSave = mapImageAssetReferences(filesToSave, prepared?.catalog ?? imageAssets);
+        for (const asset of prepared?.catalog ?? []) {
+            const previous = imageAssets.find(a => a.id === asset.id);
+            if (previous && imageAssetFilename(previous) !== imageAssetFilename(asset)) {
+                filesToSave = applyImageAssetRename(filesToSave, asset, imageAssetFilename(previous));
+            }
+        }
         filesToSave.forEach((fileData: any) => {
             if (fileData && Array.isArray(fileData)) {
                 fileData.forEach((subFile: any) => {
@@ -242,9 +272,14 @@ export function saveChanges(dataToSave: any, options: SaveOptions = {}) {
         });
 
         if (options.persistToOriginal === true) {
-            copySandboxToOriginalProject(activeProjectDirectory);
-            syncExplicitResourceChanges(activeProjectDirectory, filesToSave);
-            if (originalProjectDirectory) saveApprovedProjectMigration(originalProjectDirectory, activeProjectDirectory);
+            const persistProject = () => {
+                copySandboxToOriginalProject(activeProjectDirectory);
+                syncExplicitResourceChanges(activeProjectDirectory, filesToSave);
+                if (originalProjectDirectory) saveApprovedProjectMigration(originalProjectDirectory, activeProjectDirectory);
+            };
+            if (workspace && prepared) workspace.persist(prepared.plan,
+                path.basename(settingsUtils.projectPathFile || settingsController.getProjectFile() || 'project.gbaproj'), persistProject);
+            else persistProject();
         }
 
         console.log('..: Finalizando save :..');
@@ -256,6 +291,10 @@ export function saveChanges(dataToSave: any, options: SaveOptions = {}) {
     } catch (error) {
         settingsController.setIsSaved(false);
         console.error('..: Erro ao salvar configurações:', error);
+        if (error instanceof Error && (error.message.startsWith('pixelImage.') || 'image' in error)) {
+            windows.main?.webContents.send('pixel-image-error', { message: error.message,
+                image: 'image' in error ? error.image : undefined, id: 'assetId' in error ? error.assetId : undefined });
+        }
         emitSaveComplete(options, false);
         return false;
     }
@@ -314,7 +353,7 @@ function copySandboxToOriginalProject(activeProjectDirectory: string) {
         return;
     }
 
-    syncDirectoryChanges(normalizedActiveDir, normalizedOriginalDir);
+    syncDirectoryChanges(normalizedActiveDir, normalizedOriginalDir, imageProject(activeProjectDirectory)?.sandbox);
 }
 
 /**
@@ -322,7 +361,7 @@ function copySandboxToOriginalProject(activeProjectDirectory: string) {
  * Absence from a temporary copy never authorizes deletion in the original.
  * Explicit resource deletions/renames are handled separately by resource ID.
  */
-function syncDirectoryChanges(sourceDir: string, targetDir: string): void {
+function syncDirectoryChanges(sourceDir: string, targetDir: string, imageSandbox?: string): void {
     if (!fs.existsSync(sourceDir)) {
         return;
     }
@@ -334,13 +373,21 @@ function syncDirectoryChanges(sourceDir: string, targetDir: string): void {
     for (const entry of sourceEntries) {
         if (entry.name.endsWith('.saving')) continue;
         const sourcePath = path.join(sourceDir, entry.name);
+        if (imageSandbox) {
+            // Image imports and transactions write both roots explicitly.
+            // The sandbox may still contain a stale or externally deleted file.
+            const [section, folder, ...parts] = path.relative(imageSandbox, sourcePath).split(path.sep);
+            if (section === 'project' && folder === 'image-sources') continue;
+            if (section === 'assets' && entry.isFile() && IMAGE_ASSET_FOLDERS.some(value => value === folder)
+                && validImageAssetName(folder, parts.join('/'))) continue;
+        }
         const targetPath = path.join(targetDir, entry.name);
 
         if (entry.isDirectory()) {
             if (fs.existsSync(targetPath) && !fs.statSync(targetPath).isDirectory()) {
                 throw new Error(`Cannot replace original project file with directory: ${targetPath}`);
             }
-            syncDirectoryChanges(sourcePath, targetPath);
+            syncDirectoryChanges(sourcePath, targetPath, imageSandbox);
             continue;
         }
 

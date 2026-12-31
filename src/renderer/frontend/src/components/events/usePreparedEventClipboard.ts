@@ -9,7 +9,8 @@ import { cloneEventTree } from './eventTree';
 import { clearMissingEventReferences, repairCallScriptArguments } from '../../../../../shared/events/sceneReferenceCleanup';
 
 export default function usePreparedEventClipboard() {
-  const { elementSelected, scenes, scripts: scriptResources, variables } = useAppContexts();
+  const { elementSelected: selectedResource, scenes, scripts: scriptResources, variables } = useAppContexts();
+  const elementSelected = selectedResource?._resourceType === 'scene' ? selectedResource : null;
   const parametersInScope = useScriptParameterVariables();
   const clipboard = useEventClipboard();
   const self = useActorSelf();
@@ -18,7 +19,7 @@ export default function usePreparedEventClipboard() {
   // The existing reference repair keeps unavailable fields visible as pending.
   return useMemo(() => {
     if (!clipboard) return null;
-    const actorIds = (elementSelected?.actors ?? []).map((actor: { id: string }) => actor.id);
+    const actorIds = (elementSelected?.actors ?? []).flatMap(actor => actor.id ? [actor.id] : []);
     if (self.actor) actorIds.push('__SELF__');
     actorIds.push('__PLAYER__');
     const triggerIds = (elementSelected?.triggers ?? []).map((trigger: { id: string }) => trigger.id);
@@ -32,9 +33,9 @@ export default function usePreparedEventClipboard() {
     }).value;
     return repairCallScriptArguments(repaired,
       new Map(scriptResources.scripts.map(script => [script.id, script.parameters ?? []])), {
-        actors: actorIds, triggers: triggerIds, scene: elementSelected?._resourceType !== 'script',
+        actors: actorIds, triggers: triggerIds, scene: selectedResource?._resourceType !== 'script',
         variables: new Map(scopeVariables.map(variable => [variable.id, variable.type])),
       }).value;
-  }, [clipboard, elementSelected, scenes, scriptResources, variables, JSON.stringify(parametersInScope), self.actor?.id, triggerSelf?.id]);
+  }, [clipboard, selectedResource, elementSelected, scenes, scriptResources, variables, JSON.stringify(parametersInScope), self.actor?.id, triggerSelf?.id]);
 
 }

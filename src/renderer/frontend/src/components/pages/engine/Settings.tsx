@@ -100,7 +100,7 @@ const siderStyle: React.CSSProperties = {
 };
 
 const Settings: React.FC = () => {
-  const { settings, setSettings, scenes, setScenes, palettes, project, setProject, settingUtils, setSettingUtils, userSettings, setUserSettings, spriteResources } = useAppContexts() as any;
+  const { settings, setSettings, scenes, setScenes, palettes, project, setProject, settingUtils, setSettingUtils, userSettings, setUserSettings, spriteResources } = useAppContexts();
   const { t } = useI18n();
 
   const projectOptionsRef = useRef<HTMLDivElement | null>(null);
@@ -117,10 +117,10 @@ const Settings: React.FC = () => {
   const [cartridgeHover, setCartridgeHover] = useState(false);
   const [cartridgeAssets, setCartridgeAssets] = useState<Array<{ id: string; name: string; source: string }>>([]);
   const [uiImages, setUiImages] = useState<{ id: string; name: string; path: string }[]>([]);
-  const [uiImagesPath, setUiImagesPath] = useState('');
+
   const [pauseImageIds, setPauseImageIds] = useState<Set<string>>(new Set());
   const [fontImages, setFontImages] = useState<{ id: string; name: string; path: string }[]>([]);
-  const [fontImagesPath, setFontImagesPath] = useState('');
+
   const [commonFontImages, setCommonFontImages] = useState<Record<string, string>>({});
   const [fontPreviewImages, setFontPreviewImages] = useState<Record<string, string>>({});
   const [fontPaletteColors, setFontPaletteColors] = useState<Record<string, string>>({});
@@ -161,11 +161,13 @@ const Settings: React.FC = () => {
   }, [project?.cartridgeImage, settingUtils.projectPathFile, assetReloadVersion]);
   useEffect(() => {
     let mounted = true;
+    setFontImages([]);
+    setFontPreviewImages({});
     void fetchCachedProjectImages('ui', settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '').then((response: any) => {
       if (!mounted || response?.status !== 'success') return;
       const images = imageAssetFiles(response);
       setUiImages(images);
-      setUiImagesPath(response.localPath ?? '');
+
       void Promise.all(images.map(async image => {
         const decoded = await loadPaletteTransparentImage(image.path);
         return decoded?.width === 16 && decoded.height === 16 ? image.id : null;
@@ -175,7 +177,7 @@ const Settings: React.FC = () => {
       if (!mounted || response?.status !== 'success') return;
       const images = imageAssetFiles(response);
       setFontImages(images);
-      setFontImagesPath(response.localPath ?? '');
+
     }).catch(() => { if (mounted) setFontImages([]); });
     void fetchCachedProjectImages('cartridge', settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '').then(async (response: any) => {
       if (!mounted || response?.status !== 'success') return;
@@ -185,7 +187,7 @@ const Settings: React.FC = () => {
       })));
       if (mounted) setCartridgeAssets(assets.filter(asset => Boolean(asset.source)) as Array<{ id: string; name: string; source: string }>);
     }).catch(() => { if (mounted) setCartridgeAssets([]); });
-    void loadCachedProjectResource(settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '', 'common-fonts', () => window.electronAPI.getCommonFontImages()).then((response: Record<string, string>) => {
+    void loadCachedProjectResource<Record<string, string>>(settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '', 'common-fonts', () => window.electronAPI.getCommonFontImages()).then(response => {
       if (mounted && response) setCommonFontImages(response);
     }).catch(() => undefined);
     return () => { mounted = false; };
@@ -194,34 +196,35 @@ const Settings: React.FC = () => {
     let mounted = true;
     const sources = [
       ...Object.entries(commonFontImages).map(([name, source]) => [name, source] as const),
-      ...fontImages.map(image => [`custom:${image.name}`, `${fontImagesPath}/${image.name}`] as const),
+      ...fontImages.map(image => [`custom:${image.name}`, image.path] as const),
     ];
-    if (!sources.length) return () => { mounted = false; };
+    if (!sources.length) {
+      setFontPreviewImages({});
+      return () => { mounted = false; };
+    }
 
     void Promise.all(sources.map(async ([key, source]) => {
       const canvas = await loadMappedFontPreview(source);
       return [key, canvas?.toDataURL('image/png')] as const;
     })).then(results => {
       if (!mounted) return;
-      setFontPreviewImages(previous => ({
-        ...previous,
-        ...Object.fromEntries(results.filter(([, image]) => Boolean(image))),
-      }));
+      const previews = results.filter((entry): entry is readonly [string, string] => typeof entry[1] === 'string' && entry[1].length > 0);
+      setFontPreviewImages(Object.fromEntries(previews));
     });
 
     return () => { mounted = false; };
-  }, [commonFontImages, fontImages, fontImagesPath]);
+  }, [commonFontImages, fontImages]);
   useEffect(() => {
     let mounted = true;
     const sources = [
       ...Object.entries(commonFontImages).map(([name, source]) => [name, source] as const),
-      ...fontImages.map(image => [`custom:${image.name}`, `${fontImagesPath}/${image.name}`] as const),
+      ...fontImages.map(image => [`custom:${image.name}`, image.path] as const),
     ];
     void Promise.all(sources.map(async ([key, source]) => [key, await getPaletteIndexZeroColor(source)] as const)).then(results => {
       if (mounted) setFontPaletteColors(Object.fromEntries(results.filter(([, color]) => Boolean(color)) as Array<[string, string]>));
     });
     return () => { mounted = false; };
-  }, [commonFontImages, fontImages, fontImagesPath]);
+  }, [commonFontImages, fontImages]);
   const sectionAttention = getSettingsSectionAttention(settings, palettes.palettes.length ? palettes.palettes : loadPaletteLibrary());
   const menuItems = [
     { key: 'project-options', label: t('settings.projectOptions') },
@@ -241,7 +244,7 @@ const Settings: React.FC = () => {
   const uiImageOptions = uiImages.map(image => ({
     value: image.id,
     title: image.name,
-    label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><img src={`${uiImagesPath}/${image.name}`} alt="" style={{ width: 48, height: 48, objectFit: 'contain', imageRendering: 'pixelated' }} />{image.name}</span>,
+    label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><img src={image.path} alt="" style={{ width: 48, height: 48, objectFit: 'contain', imageRendering: 'pixelated' }} />{image.name}</span>,
   }));
   const pauseImageOptions = uiImageOptions.filter(option => {
     const sprite = (spriteResources as ISpriteSettings[] | undefined)?.find(item =>
@@ -271,6 +274,7 @@ const Settings: React.FC = () => {
   );
 
   const renderMappedFont = (image: string, font: PreviewFontId, text: string, availableWidth = 104, availableHeight = 48) => {
+    if (!image) return null;
     const metrics = PREVIEW_FONTS[font];
     const textWidth = Array.from(text).reduce((total, character) => total + fontCharacterWidth(font, character), 0);
     const scale = Math.max(1, Math.min(4, availableWidth / Math.max(1, textWidth), availableHeight / metrics.glyphHeight));
@@ -280,27 +284,27 @@ const Settings: React.FC = () => {
       {Array.from(text).map((character, index) => {
         // Butano's mapped font sheets are vertical strips: the first glyph
         // is "!", followed by ASCII and the optional mapped accents.
-        const glyph = Math.max(0, fontGlyphIndex(character));
+        const glyph = fontGlyphIndex(character);
         const scaledGlyphWidth = fontCharacterWidth(font, character) * scale;
         const scaledCellWidth = metrics.glyphWidth * scale;
-        return <span key={`${character}-${index}`} style={{ width: scaledGlyphWidth, height: scaledHeight, flex: `0 0 ${scaledGlyphWidth}px`, backgroundImage: `url(${image})`, backgroundRepeat: 'no-repeat', backgroundSize: `${scaledCellWidth}px auto`, backgroundPosition: `0 ${-glyph * scaledHeight}px`, imageRendering: 'pixelated' }} />;
+        return <span key={`${character}-${index}`} style={{ width: scaledGlyphWidth, height: scaledHeight, flex: `0 0 ${scaledGlyphWidth}px`, backgroundImage: glyph < 0 ? undefined : `url(${image})`, backgroundRepeat: 'no-repeat', backgroundSize: `${scaledCellWidth}px auto`, backgroundPosition: `0 ${-glyph * scaledHeight}px`, imageRendering: 'pixelated' }} />;
       })}
       </span>
     </span>;
   };
   const fontImageOptions = (font: PreviewFontId) => fontImages.map(image => ({
     value: image.id,
-    label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 32 }}><span style={{ width: 64, height: 32, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: fontPaletteColors[`custom:${image.name}`] ?? 'transparent', borderRadius: 4, overflow: 'hidden' }}>{renderMappedFont(fontPreviewImages[`custom:${image.name}`] ?? `${fontImagesPath}/${image.name}`, font, 'abc', 56, 24)}</span>{image.name}</span>,
+    label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 32 }}><span style={{ width: 64, height: 32, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: fontPaletteColors[`custom:${image.name}`] ?? 'transparent', borderRadius: 4, overflow: 'hidden' }}>{renderMappedFont(fontPreviewImages[`custom:${image.name}`] ?? image.path, font, 'abc', 56, 24)}</span>{image.name}</span>,
   }));
   const renderFontPicker = (value: string | null | undefined, onChange: (nextValue: string | null) => void, label: string, font: PreviewFontId, previewText: string) => {
     const selectedImage = fontImages.find(image => image.id === value || image.name === value);
     const defaultImage = PREVIEW_FONTS[font].image;
     const image = value
       ? fontPreviewImages[`custom:${selectedImage?.name}`] ?? selectedImage?.path ?? ''
-      : fontPreviewImages[defaultImage] ?? commonFontImages[defaultImage] ?? '/common_variable_8x16_font.png';
+      : fontPreviewImages[defaultImage] ?? '';
     return <Dropdown
       trigger={['click']}
-      menu={{ items: [{ key: '__default', label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 32 }}><span style={{ width: 64, height: 32, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: fontPaletteColors[defaultImage] ?? 'transparent', borderRadius: 4, overflow: 'hidden', opacity: 0.45 }}>{renderMappedFont(commonFontImages[defaultImage] ?? '/common_variable_8x16_font.png', font, 'abc', 56, 24)}</span>{t("settings.interface.useCommonDefault")}</span> }, ...fontImageOptions(font).map(option => ({ key: String(option.value), label: option.label }))], onClick: ({ key }) => onChange(key === '__default' ? null : key) }}
+      menu={{ items: [{ key: '__default', label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 32 }}><span style={{ width: 64, height: 32, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: fontPaletteColors[defaultImage] ?? 'transparent', borderRadius: 4, overflow: 'hidden', opacity: 0.45 }}>{renderMappedFont(fontPreviewImages[defaultImage] ?? '', font, 'abc', 56, 24)}</span>{t("settings.interface.useCommonDefault")}</span> }, ...fontImageOptions(font).map(option => ({ key: String(option.value), label: option.label }))], onClick: ({ key }) => onChange(key === '__default' ? null : key) }}
     >
       <Button aria-label={t('settings.interface.selectAsset', { name: label })} style={{ width: 118, height: 72, minWidth: 118, minHeight: 72, maxHeight: 72, boxSizing: 'border-box', padding: 2, borderRadius: 6, lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
         <span style={{ display: 'flex', width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center', opacity: value ? 1 : 0.45 }}>{renderMappedFont(image, font, previewText)}</span>
@@ -337,7 +341,7 @@ const Settings: React.FC = () => {
 
   const setCartridgeImage = (filename: string | null, preview: string | null) => {
     setCartridgePreview(preview);
-    setProject((previous: any) => previous ? { ...previous, cartridgeImage: filename, _saved: false } : previous);
+    setProject(previous => previous ? { ...previous, cartridgeImage: filename, _saved: false } : previous);
   };
 
   const pickCartridgeImage = async () => {
@@ -463,13 +467,13 @@ const Settings: React.FC = () => {
                     <Input
                       aria-label={t('settings.projectTitle')}
                       value={project?.name ?? ''}
-                      onChange={event => setProject((previous: any) => previous ? { ...previous, name: event.target.value, _saved: false } : previous)}
+                      onChange={event => setProject(previous => previous ? { ...previous, name: event.target.value, _saved: false } : previous)}
                     />
                     <Typography.Text>{t('settings.author')}</Typography.Text>
                     <Input
                       aria-label={t('settings.author')}
                       value={project?.author ?? ''}
-                      onChange={event => setProject((previous: any) => previous ? { ...previous, author: event.target.value, _saved: false } : previous)}
+                      onChange={event => setProject(previous => previous ? { ...previous, author: event.target.value, _saved: false } : previous)}
                     />
                   </Space>
                 </Col>
@@ -553,12 +557,12 @@ const Settings: React.FC = () => {
             <div data-testid="settings-palette-alignment" style={{ display: 'flex', justifyContent: 'flex-start' }}>
             <div data-testid="settings-palette-slots" dir="ltr" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 48px)', gap: 8 }}>
               {Array.from({ length: 16 }, (_, index) => {
-                const paletteIds = Array.isArray((settings as any)?.colorPaletteIds) ? (settings as any).colorPaletteIds : Array(16).fill(undefined);
+                const paletteIds = settings?.colorPaletteIds ?? Array<string | null | undefined>(16).fill(undefined);
                 const availablePalettes = palettes?.palettes?.length ? palettes.palettes : loadPaletteLibrary();
                 const missingPalette = Boolean(paletteIds[index] && !availablePalettes.some(palette => palette.id === paletteIds[index]));
                 const selected = availablePalettes.find(palette => palette.id === paletteIds[index]);
                 const label = `${t('events.defaultPalettes.slot')} ${index}`;
-                return <WarningField key={index} warning={missingPalette} message={t('settings.missingPalette', { id: paletteIds[index] })}><Tooltip title={`${label}: ${selected?.name ?? t('events.defaultPalettes.empty')}`}>
+                return <WarningField key={index} warning={missingPalette} message={t('settings.missingPalette', { id: paletteIds[index] ?? '' })}><Tooltip title={`${label}: ${selected?.name ?? t('events.defaultPalettes.empty')}`}>
                   <Select status={missingPalette ? 'warning' : undefined} className="palette-slot-select" aria-label={label} value={paletteIds[index] ?? '__empty__'} suffixIcon={null}
                     labelRender={() => selected ? <PaletteSwatch colors={selected.colors} /> : <EmptyPaletteSlot index={index} />}
                     onChange={value => { const next = [...paletteIds]; next[index] = value === '__empty__' ? null : value; markUnsaved({ colorPaletteIds: next }); }}

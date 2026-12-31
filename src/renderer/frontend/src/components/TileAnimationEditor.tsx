@@ -1,4 +1,5 @@
 import { useNameHoverStyle } from './NameHover';
+import { useSceneTileAnimationFrames } from '../utils/tileAnimationPreview';
 import { floatingPreviewTop } from '../utils/floatingPreviewPosition';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -16,7 +17,7 @@ interface TileAnimationEditorProps {
   layerId: number;
   onChange: (animations: ITileAnimation[]) => void;
   onSceneChange?: (scene: ISceneSettings) => void;
-  tileset?: { image: HTMLImageElement | HTMLCanvasElement; tileWidth: number; tileHeight: number; columns: number; rows: number; source?: string };
+  tileset?: Omit<AnimationTileset, 'id' | 'name'>;
   tilesetAssets?: Array<{ id: string; name?: string; path: string }>;
   backgroundAssets?: Array<{ id: string; name?: string; path: string }>;
   loadedLayerTilesets?: AnimationTileset[];
@@ -190,6 +191,8 @@ function TileAnimationCard({ animation, index, tileset, hidden, canDuplicate, on
   const { t, language } = useI18n();
   const { token } = theme.useToken();
   const collapsed = animation.collapsed === true;
+  const cardRef = useRef<HTMLDivElement>(null);
+  const [showPreview, setShowPreview] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const nameHoverStyle = useNameHoverStyle();
   const [hoveredFrame, setHoveredFrame] = useState<number | null>(null);
@@ -217,7 +220,8 @@ function TileAnimationCard({ animation, index, tileset, hidden, canDuplicate, on
   const destinationTileset = animation.targetTilesetId
     ? sourceTilesets.find(item => item.id === animation.targetTilesetId)
     : sourceTilesets.find(item => item.id === defaultTilesetId) ?? tileset;
-  return <div data-testid={`tile-animation-${index}`} style={{ width: '100%', boxSizing: 'border-box', padding: 8, border: `1px solid ${token.colorBorder}`, borderRadius: token.borderRadius }}>
+  return <div ref={cardRef} onMouseEnter={() => setShowPreview(true)} onMouseLeave={() => setShowPreview(false)}
+    data-testid={`tile-animation-${index}`} style={{ width: '100%', boxSizing: 'border-box', padding: 8, border: `1px solid ${token.colorBorder}`, borderRadius: token.borderRadius }}>
     <Flex align="center" gap={4}>
       <Button type="text" size="small" style={{ flex: '0 0 28px', paddingInline: 4 }} aria-expanded={!collapsed} aria-label={displayName}
         icon={collapsed ? (getLanguageDirection(language) === 'rtl' ? <LeftOutlined /> : <RightOutlined />) : <DownOutlined />} onClick={onToggleCollapsed} />
@@ -237,6 +241,10 @@ function TileAnimationCard({ animation, index, tileset, hidden, canDuplicate, on
       <Button type="text" size="small" icon={<CopyOutlined />} disabled={!canDuplicate} aria-label={t('tileAnimations.copyAnimation', { name: displayName })} title={t('tileAnimations.copyAnimation', { name: displayName })} onClick={onDuplicate} />
       <Button type="text" danger size="small" icon={<DeleteOutlined />} aria-label={t('tileAnimations.removeAnimation', { name: displayName })} title={t('tileAnimations.removeAnimation', { name: displayName })} onClick={onRemove} />
     </Flex>
+    {!collapsed && showPreview && draggedFrame === null && animation.frameTileIndices.length > 0 &&
+      <FloatingAnimationPreview anchorRef={cardRef}>
+        <AnimationFramePreview animation={animation} defaultTilesetId={defaultTilesetId} tilesets={sourceTilesets} fallback={tileset} />
+      </FloatingAnimationPreview>}
     {!collapsed && <Space direction="vertical" size={8} style={{ width: '100%', marginTop: 8 }}>
       <Flex gap={8} style={{ width: '100%' }}>
         <TileIndexField label={t('tileAnimations.destination')} value={animation.targetTileIndex}
@@ -294,12 +302,23 @@ function TileAnimationCard({ animation, index, tileset, hidden, canDuplicate, on
   </div>;
 }
 
-function TileIndexField({ label, value, tileset, onChange, onPick }: { label: string; value: number; tileset?: AnimationTileset; onChange: (tile: number) => void; onPick: PickTile }) {
+function TileIndexField({ label, value, tileset, onChange, onPick }: { label: string; value: number; tileset?: TileAnimationEditorProps['tileset']; onChange: (tile: number) => void; onPick: PickTile }) {
   const { t } = useI18n();
   return <Flex gap={4} style={{ flex: 1, minWidth: 0 }}>
     <InputNumber aria-label={label} min={0} max={1023} value={value} onChange={next => onChange(Number(next ?? 0))} addonBefore={<Tooltip title={label}><span>{t("backgrounds.interface.tile")}</span></Tooltip>} style={numericStyle} />
     <Tooltip title={label}><Button aria-label={t('tileAnimations.selectTile', { label })} disabled={!tileset?.columns || !tileset.rows} style={{ width: 32, height: 32, padding: 2 }}
       onClick={() => onPick(value, label, onChange)}>{tileset?.columns ? <TilePreview {...tileset} tileIndex={value} size={24} /> : <PictureOutlined />}</Button></Tooltip>
+  </Flex>;
+}
+
+function AnimationFramePreview({ animation, defaultTilesetId, tilesets, fallback }: {
+  animation: ITileAnimation; defaultTilesetId: string; tilesets: AnimationTileset[]; fallback?: TileAnimationEditorProps['tileset'];
+}) {
+  const [frame] = useSceneTileAnimationFrames('preview', [animation], [], true, { [animation.layerId]: defaultTilesetId });
+  if (!frame) return null;
+  const source = tilesets.find(item => item.id === frame.tilesetId) ?? (frame.tilesetId === defaultTilesetId ? fallback : undefined);
+  return <Flex justify="center">
+    {source ? <TilePreview {...source} tileIndex={frame.frame} size={96} /> : <PictureOutlined />}
   </Flex>;
 }
 

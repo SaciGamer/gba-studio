@@ -181,6 +181,8 @@ export interface IScriptGraph {
 }
 
 export interface ISceneActor extends IPosAndWidth {
+    /** Older actors use the top-left origin when no anchor was saved. */
+    anchor?: 'center';
     prefabParametersEnabled?: boolean;
     prefabEventOverrides?: import('../../../../../../shared/prefabInstances').PrefabEventOverrides;
     showCollider?: boolean;
@@ -212,6 +214,7 @@ interface ICameraSettings {
     showCamera?: boolean;
 }
 export interface ISceneSettings extends IResourceSettings, ICameraSettings {
+  _resourceType: 'scene';
     _index: number;
     background?: string;    // Made optional
     backgrounds?: IBackgroundElement[];
@@ -258,7 +261,6 @@ export interface ITileAnimation {
     targetTileIndex: number;
     targetTilesetId?: string;
     frameTileIndices: number[];
-    frameTilesetIds?: string[];
     /** Source tileset ID for each frame tile; omitted legacy entries use the layer's selected tileset. */
     frameTilesetIds?: string[];
     /** Editor-only state: whether this animation card is collapsed. */

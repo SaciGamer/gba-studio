@@ -11,7 +11,7 @@ import { ModEventUpdate, parseModModule, ParsedMod, replaceModSamplePcm, updateM
 import { TrackerPreviewPlayer } from '@/utils/trackerPreviewPlayer';
 import { estimateTrackerSampleModuleSize } from '@/utils/trackerSampleEstimate';
 import { createModPlaybackSequence } from '@/utils/trackerModPlaybackFlow';
-import { buildTrackerPianoEdit, trackerPeriodToPitch, trackerPitchToPeriod, trackerPitchToStoredNote, trackerStoredNoteToPitch, TrackerRollFormat, TrackerRollNote } from '@/utils/trackerPianoRollModel';
+import { buildTrackerPianoEdit, trackerPeriodToPitch, trackerPitchToPeriod, trackerPitchToStoredNote, trackerStoredNoteToPitch, TrackerRollNote } from '@/utils/trackerPianoRollModel';
 import { trackerScoreDeletion } from '@/utils/trackerScoreDeletion';
 import { trackerScoreTiming } from '@/utils/trackerScore';
 import GBABeatEditor from './GBABeatEditor';
@@ -816,7 +816,7 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
         }
         musicProjectOrigin.current = project.origin!;
         moduleFormat = composition.targetFormat;
-        let cachedModule = new Uint8Array(exportMusicComposition(composition, moduleFormat).moduleData);
+        let cachedModule = new Uint8Array(exportMusicComposition(composition, composition.targetFormat).moduleData);
         if (!repairedStarterLoops && moduleFormat === 'XM' && isMusicEditorSourceDocument(project.sourceDocument) && project.sourceDocument.origin === 'scratch') {
           const sourceModule = new Uint8Array(compileMusicEditorSourceDocument(project.sourceDocument));
           if (getMusicModuleFingerprint(sourceModule.buffer) === project.sourceDocument.moduleFingerprint) cachedModule = sourceModule;
@@ -850,6 +850,13 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
         setResolvedFormat(moduleFormat);
       }
       if (!cancelled) {
+        const parsedInfo = parseTrackerModule(bytes, moduleFormat);
+        if (parsedInfo.format === 'unknown') {
+          setInfo(parsedInfo);
+          setModuleBytes(null);
+          return;
+        }
+        moduleFormat = parsedInfo.format;
         loadedModuleUrl.current = url;
         let sourceMixer: MusicEditorSourceDocument['channelMixer'];
         if (moduleFormat === 'XM') {
@@ -903,10 +910,9 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
           setMusicSource(restoredSource);
         }
         setModuleBytes(bytes);
-        const format = moduleFormat;
+        const format = parsedInfo.format;
         setTrackerSamples(format === 'XM' ? parseXmSamples(bytes) : format === 'S3M' ? parseS3mSamples(bytes) : format === 'IT' ? parseItSamples(bytes) : new Map());
-        setInfo(parseTrackerModule(bytes, moduleFormat));
-        const parsedInfo = parseTrackerModule(bytes, moduleFormat);
+        setInfo(parsedInfo);
         const defaultMixer = {
           muted: Array.from({ length: parsedInfo.channels }, () => false),
           volumes: Array.from({ length: parsedInfo.channels }, () => 1),
@@ -1154,7 +1160,8 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
   </Flex>;
   if (error) return <Alert type="error" showIcon message={t('music.warning.inspectionFailed')} description={error} />;
   if (!info || info.format === 'unknown') return <Empty description={t('music.warning.unknownFormat')} />;
-  const capabilities = getMusicEditorFormatCapabilities(info.format, Boolean(projectPackage));
+  const supportedFormat = info.format;
+  const capabilities = getMusicEditorFormatCapabilities(supportedFormat, Boolean(projectPackage));
 
   const previewExistingNote = async (row: number, channel: number, patternIndex: number, effectEdit?: { row: number; effect: number; parameter: number }) => {
     if (trackerPlaying) return;
@@ -1175,9 +1182,9 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
     const event = sourceRows[row]?.[channel];
     if (!event) return;
     const audition = createTrackerNoteAudition(sourceRows, displayRows, row, channel, info.channels,
-      info.format as MusicExportTarget, info.speed ?? 6, info.tempo ?? 125, activeInstrument, info.globalVolume);
+      supportedFormat, info.speed ?? 6, info.tempo ?? 125, activeInstrument, info.globalVolume);
     try {
-      const duration = await selectedNotePlayer.current.play(audition.rows, info.channels, audition.speed, audition.tempo, [], unifiedSamples, info.format, [], channelPans, undefined, false, audition.globalVolume, projectPackage ? musicProjectOrigin.current === 'scratch' : musicSource?.origin === 'scratch', info.format === 'IT' && Boolean(moduleBytes && (new Uint8Array(moduleBytes)[0x2c] & 0x08)), [], true);
+      const duration = await selectedNotePlayer.current.play(audition.rows, info.channels, audition.speed, audition.tempo, [], unifiedSamples, supportedFormat, [], channelPans, undefined, false, audition.globalVolume, projectPackage ? musicProjectOrigin.current === 'scratch' : musicSource?.origin === 'scratch', info.format === 'IT' && Boolean(moduleBytes && (new Uint8Array(moduleBytes)[0x2c] & 0x08)), [], true);
       if (generation === selectedNoteGeneration.current) selectedNoteTimer.current = window.setTimeout(stopSelectedNotePreview, duration);
     } catch {
       if (generation === selectedNoteGeneration.current) { stopSelectedNotePreview(); message.error(t('music.preview.failed')); }
@@ -1190,7 +1197,7 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
     // The editor already resolved the selected variant. Do not remap it to a
     // different sample or apply instrument-keyboard transposition a second time.
     const samples = new Map<number, TrackerSample>([[1, { ...sample, variants: undefined, noteMap: undefined, noteTranspose: undefined }]]);
-    void trackerPlayer.current.auditionNote(note, 1, samples, info.format, duration);
+    void trackerPlayer.current.auditionNote(note, 1, samples, supportedFormat, duration);
   };
 
   const toggleTrackerPreview = async (startRow = 0, onRow?: (row: number, position?: TrackerPlaybackPosition) => void, rowOverride?: TrackerPatternEvent[][], forceStart = false) => {
@@ -1436,7 +1443,7 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
   const updateCanonicalPatternEffects = (patternIndex: number, updates: Array<{ row: number; channel: number; effect: number; parameter: number }>) => {
     if (!projectPackage || !musicComposition.current) return;
     for (const update of updates) musicComposition.current = setMusicCompositionPatternEffect(
-      musicComposition.current, patternIndex, update.row, update.channel, info.format as MusicExportTarget, update.effect, update.parameter,
+      musicComposition.current, patternIndex, update.row, update.channel, supportedFormat, update.effect, update.parameter,
     );
   };
   const refreshCanonicalCompositionFromModule = (moduleBuffer: ArrayBuffer, authoredPreset?: TrackerInstrumentPresetId) => {
@@ -2499,7 +2506,7 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
       const next = updateModEvents(mod, patternIndex, updates.map(({ row, channel, patch }) => ({
         row,
         channel,
-        patch: { period: patch.note, sample: patch.instrument, effect: patch.effect, parameter: patch.parameter } as Partial<ModEvent>,
+        patch: { period: patch.note, sample: patch.instrument, effect: patch.effect, parameter: patch.parameter },
       } satisfies ModEventUpdate)));
       if (next === mod) return false;
       setModUndo(history => [...history.slice(-31), mod]);
@@ -2548,9 +2555,9 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
     if (projectPackage && musicComposition.current) {
       let composition = musicComposition.current;
       for (const { patternIndex, row, channel, effect, parameter } of updates) {
-        composition = setMusicCompositionPatternEffect(composition, patternIndex, row, channel, info.format as MusicExportTarget, effect, parameter, true);
-        if (isTrackerNotePanEffect(info.format as MusicExportTarget, effect, parameter)) composition = setMusicCompositionNoteProperties(
-          composition, patternIndex, row, channel, { pan: decodeTrackerNotePan(info.format as MusicExportTarget, effect, parameter) });
+        composition = setMusicCompositionPatternEffect(composition, patternIndex, row, channel, supportedFormat, effect, parameter, true);
+        if (isTrackerNotePanEffect(supportedFormat, effect, parameter)) composition = setMusicCompositionNoteProperties(
+          composition, patternIndex, row, channel, { pan: decodeTrackerNotePan(supportedFormat, effect, parameter) });
       }
       commitCanonicalRollEdits([], updates[0].patternIndex, false, undefined, composition);
       return;
@@ -2691,8 +2698,8 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
     if (collisionAdjusted) message.warning(t('music.warning.notesShifted'));
   };
   const editTrackerPianoNote = (oldNote: TrackerRollNote | null, start: number, end: number, pitch: number, instrument: number) => {
-    if (!['MOD', 'S3M', 'IT'].includes(info.format)) return;
-    const result = buildTrackerPianoEdit(info.format as 'MOD' | 'S3M' | 'IT', gridRows, selectedCell.channel, oldNote, start, end, pitch, instrument);
+    if (supportedFormat === 'XM') return;
+    const result = buildTrackerPianoEdit(supportedFormat, gridRows, selectedCell.channel, oldNote, start, end, pitch, instrument);
     if (result.warning) { message.warning(localizeTrackerWarning(result.warning)); return; }
     const updates = result.updates.map(({ row, channel, patch }) => ({ row, channel, patch }));
     if (applyGridUpdates(updates)) {
@@ -2710,11 +2717,11 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
     else if (command === 'paste') pasteTrackerNotes();
     else if (command === 'duplicate') duplicateTrackerNotes();
   };
-  if (!musicWorkspace || String(info.format) === 'unknown') {
+  if (!musicWorkspace || supportedFormat === 'XM') {
     musicInspectorSelectionRef.current = null;
     musicInspectorEditRef.current = () => undefined;
   } else {
-    const format = info.format as TrackerRollFormat;
+    const format = supportedFormat;
     const event = gridRows[selectedCell.row]?.[selectedCell.channel];
     const pitch = format === 'MOD'
       ? event?.note ? trackerPeriodToPitch(event.note) : 0
@@ -2738,24 +2745,12 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
         length: Math.max(1, end - selectedCell.row),
         instrument: Math.max(1, event.instrument || activeInstrument),
         volume: format === 'MOD' ? 100 : Math.round(Math.max(0, Math.min(64, event.volume)) * 100 / 64),
-        pan: (format === 'MOD' || format === 'XM') && event.effect === 14 && (event.parameter >> 4) === 8
-          ? ((event.parameter & 15) <= 8 ? ((event.parameter & 15) - 8) / 8 : ((event.parameter & 15) - 8) / 7)
-          : format === 'XM' && event.effect === 8 ? (event.parameter <= 128 ? (event.parameter - 128) / 128 : (event.parameter - 128) / 127)
-          : format === 'S3M' && event.effect === 24
-            ? (event.parameter <= 128 ? (event.parameter - 128) / 128 : (event.parameter - 128) / 127)
-            : format === 'IT' && event.effect === 24
-              ? (event.parameter <= 128 ? (event.parameter - 128) / 128 : (event.parameter - 128) / 127)
-              : format === 'IT' && event.effect === 19 && (event.parameter >> 4) === 8
-                ? ((event.parameter & 15) <= 8 ? ((event.parameter & 15) - 8) / 8 : ((event.parameter & 15) - 8) / 7) : 0,
+        pan: decodeTrackerNotePan(format, event.effect, event.parameter),
         effect: event.effect,
         parameter: event.parameter,
         count: Math.max(1, selectedCount),
         volumeEditable: getMusicEditorFormatCapabilities(format, Boolean(projectPackage)).noteVolume,
-        panEditable: (event.effect === 0
-          || ((format === 'MOD' || format === 'XM') && event.effect === 14 && (event.parameter >> 4) === 8)
-          || (format === 'XM' && event.effect === 8)
-          || (format === 'S3M' && event.effect === 24)
-          || (format === 'IT' && (event.effect === 24 || (event.effect === 19 && (event.parameter >> 4) === 8)))),
+        panEditable: (!event.effect && !event.parameter) || isTrackerNotePanEffect(format, event.effect, event.parameter),
       };
     }
     musicInspectorEditRef.current = detail => {
@@ -2940,7 +2935,7 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
     }
     if (info.format === 'S3M' && event.note === 254) return 97;
     if (info.format === 'S3M' && (event.note === 255 || event.notePresent === false)) return 0;
-    return trackerStoredNoteToPitch(info.format as TrackerRollFormat, event.note);
+    return supportedFormat === 'XM' ? event.note : trackerStoredNoteToPitch(supportedFormat, event.note);
   };
   const unifiedRows: TrackerPatternEvent[][] = info.format === 'XM'
     ? xmPatternRows
@@ -2953,14 +2948,14 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
     const event = gridRows[row]?.[channel];
     const pitch = info.format === 'MOD'
       ? event?.note ? trackerPeriodToPitch(event.note) : 0
-      : info.format === 'IT' && !itEventHasNote(event) ? 0 : trackerStoredNoteToPitch(info.format as TrackerRollFormat, event?.note ?? 0);
+      : info.format === 'IT' && !itEventHasNote(event) ? 0 : trackerStoredNoteToPitch(info.format, event?.note ?? 0);
     if (!event || !pitch) return null;
     let end = Math.min(gridRows.length, row + 4);
     for (let index = row + 1; index < gridRows.length; index += 1) {
       const next = gridRows[index]?.[channel];
       if (info.format === 'MOD' && next?.effect === 14 && (next.parameter >> 4) === 12) { end = index; break; }
       if (info.format !== 'MOD' && next && (next.note === 254 || info.format === 'IT' && next.note >= 254 || info.format === 'IT' && next.note === 246)) { end = index; break; }
-      if (next && (info.format === 'MOD' ? next.note > 0 : info.format === 'IT' && !itEventHasNote(next) ? false : trackerStoredNoteToPitch(info.format as TrackerRollFormat, next.note) > 0)) { end = index; break; }
+      if (next && (info.format === 'MOD' ? next.note > 0 : info.format === 'IT' && !itEventHasNote(next) ? false : trackerStoredNoteToPitch(info.format, next.note) > 0)) { end = index; break; }
     }
     return { row, channel, pitch, instrument: Math.max(1, event.instrument || activeInstrument), end };
   };
@@ -3000,7 +2995,7 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
     for (const edit of edits) {
       const old = edit.oldRow === undefined ? null : patternRollNote(edit.oldRow, edit.channel);
       if (edit.oldRow !== undefined && (!old || old.pitch !== edit.oldNote)) continue;
-      const result = buildTrackerPianoEdit(info.format as TrackerRollFormat, workingRows, edit.channel, null, edit.start, edit.end, edit.note, edit.instrument);
+      const result = buildTrackerPianoEdit(info.format, workingRows, edit.channel, null, edit.start, edit.end, edit.note, edit.instrument);
       if (result.warning) { message.warning(localizeTrackerWarning(result.warning)); return; }
       for (const update of result.updates) {
         staged.set(`${update.row}:${update.channel}`, update);
@@ -3106,7 +3101,7 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
     const effects = updates.filter(update => update.patch.effect !== undefined).map(update => ({ row: update.row, channel: update.channel, effect: 0, parameter: 0 }));
     if (projectPackage && musicComposition.current) {
       let composition = deleteMusicCompositionNotes(musicComposition.current, targetPattern, notes.map(note => ({ row: note.row, channelIndex: note.channel })));
-      for (const effect of effects) composition = setMusicCompositionPatternEffect(composition, targetPattern, effect.row, effect.channel, info.format as MusicExportTarget, 0, 0, true);
+      for (const effect of effects) composition = setMusicCompositionPatternEffect(composition, targetPattern, effect.row, effect.channel, supportedFormat, 0, 0, true);
       commitCanonicalRollEdits([], targetPattern, false, undefined, composition);
     } else if (info.format === 'XM' ? commitXmEventUpdates(targetPattern, updates) : applyGridUpdates(updates, targetPattern)) {
       deleteCanonicalNoteCells(targetPattern, notes);
@@ -3116,7 +3111,7 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
   if (moduleBytes && ['MOD', 'XM', 'S3M', 'IT'].includes(info.format)) return <GBABeatEditor
     externalWorkspacePanels={Boolean(musicWorkspace)}
     instrumentCount={projectPackage && musicComposition.current ? musicComposition.current.instruments.length : undefined}
-    info={info} format={info.format} capabilities={getMusicEditorFormatCapabilities(info.format, Boolean(projectPackage))} filename={filename} rows={unifiedRows} pattern={selectedPattern} patternRowCount={info.format === 'XM' ? xmPatternLength : gridRows.length} patternCount={info.patterns} order={unifiedOrderTable}
+    info={info} format={supportedFormat} capabilities={getMusicEditorFormatCapabilities(info.format, Boolean(projectPackage))} filename={filename} rows={unifiedRows} pattern={selectedPattern} patternRowCount={info.format === 'XM' ? xmPatternLength : gridRows.length} patternCount={info.patterns} order={unifiedOrderTable}
     selectedOrder={selectedOrder} selectedChannel={selectedChannel} moduleBytes={moduleBytes} samples={unifiedSamples} patternRowsByIndex={patternRowsByIndex}
     patternNames={Array.from({ length: info.patterns }, (_, index) => musicSource?.patterns.find(item => item.index === index)?.name ?? musicComposition.current?.patterns.find(item => item.index === index)?.name ?? `Pattern ${index + 1}`)}
     orderIds={musicSource?.order.map(item => item.id) ?? musicComposition.current?.order.map(item => item.id)}
@@ -3149,7 +3144,7 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
     onPreviewNote={(note, selectedInstrument, durationRows) => {
       stopSelectedNotePreview();
       const duration = durationRows === undefined ? undefined : durationRows * (info.speed ?? 6) * 2.5 / (info.tempo ?? 125);
-      void trackerPlayer.current.auditionNote(note, selectedInstrument, auditionSamples, info.format, duration);
+      void trackerPlayer.current.auditionNote(note, selectedInstrument, auditionSamples, supportedFormat, duration);
     }}
     onPreviewSample={previewEditorSample}
     onStopKeyboardPreview={() => trackerPlayer.current.releaseAudition()}
@@ -3162,7 +3157,7 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
         let composition = editMusicCompositionNotes(musicComposition.current, targetPattern, result.notes.map(note => ({
           start: note.start, end: note.end, pitch: note.note, channelIndex: note.channel, instrumentIndex: note.instrument,
         })));
-        for (const effect of result.effects) composition = setMusicCompositionPatternEffect(composition, targetPattern, effect.row, effect.channel, info.format as MusicExportTarget, effect.effect, effect.parameter, true);
+        for (const effect of result.effects) composition = setMusicCompositionPatternEffect(composition, targetPattern, effect.row, effect.channel, supportedFormat, effect.effect, effect.parameter, true);
         commitCanonicalRollEdits([], targetPattern, false, undefined, composition);
       } else if (info.format === 'XM') drawXmNotes(result.notes, result.effects);
       else applyPatternRollEdits(result.notes, false, result.effects);
@@ -3177,16 +3172,16 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
         let composition = musicComposition.current;
         for (const note of notes) {
           if (patch.effect !== undefined) composition = setMusicCompositionPatternEffect(composition, targetPattern, note.row, note.channel,
-            info.format as MusicExportTarget, patch.effect, patch.parameter ?? 0);
+            supportedFormat, patch.effect, patch.parameter ?? 0);
           if (patch.pan !== undefined) {
             const channelId = composition.channels.find(channel => channel.index === note.channel)?.id;
             const gridPan = composition.patterns.find(pattern => pattern.index === targetPattern)?.commands.some(command => command.gridEffect
               && command.row === note.row && command.channelId === channelId && command.command.startsWith(`${info.format}:effect-`)
-              && isTrackerNotePanEffect(info.format as MusicExportTarget, Number.parseInt(command.command.split('effect-')[1], 16), command.parameter));
+              && isTrackerNotePanEffect(supportedFormat, Number.parseInt(command.command.split('effect-')[1], 16), command.parameter));
             if (gridPan) {
-              const encoded = encodeTrackerNotePan(info.format as MusicExportTarget, patch.pan);
+              const encoded = encodeTrackerNotePan(supportedFormat, patch.pan);
               composition = setMusicCompositionPatternEffect(composition, targetPattern, note.row, note.channel,
-                info.format as MusicExportTarget, encoded.effect, encoded.parameter, true);
+                supportedFormat, encoded.effect, encoded.parameter, true);
             }
           }
           const sourceNote = composition.patterns.find(pattern => pattern.index === targetPattern)?.notes.find(item => {
@@ -3210,24 +3205,25 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
           ...pattern, notes: pattern.notes.map(note => notes.some(target => target.row === note.row && composition.channels.find(channel => channel.index === target.channel)?.id === note.channelId)
             ? { ...note, pitch: note.pitch + patch.transpose! } : note),
         }) };
-        return commitCanonicalRollEdits([], targetPattern, false, undefined, composition);
+        return Boolean(commitCanonicalRollEdits([], targetPattern, false, undefined, composition));
       }
       // A raw module has one effect column; preserve unrelated effects atomically.
+      const effectChanges = [patch.pan, patch.effect, supportedFormat === 'MOD' ? patch.volume : undefined];
+      if (effectChanges.filter(value => value !== undefined).length > 1) return false;
       if (notes.some(note => {
         const event = patternRowsByIndex[targetPattern]?.[note.row]?.[note.channel];
         if (!event || (!event.effect && !event.parameter)) return false;
-        const panEffect = encodeTrackerNotePan(info.format, 0);
-        const isPan = event.effect === panEffect.effect && (info.format === 'MOD' || info.format === 'S3M' ? (event.parameter >> 4) === 8 : true);
+        const isPan = isTrackerNotePanEffect(supportedFormat, event.effect, event.parameter);
         return patch.pan !== undefined && !isPan || patch.volume !== undefined && info.format === 'MOD' && event.effect !== 12;
       })) return false;
       const updates = notes.map(note => {
         const sampleVolume = Math.max(0, Math.min(64, unifiedSamples.get(patch.instrument ?? note.instrument)?.volume ?? 64)) / 64;
         const relativeVolume = patch.volume === undefined ? undefined : sampleVolume > 0 ? Math.min(1, (patch.volume / 100) / sampleVolume) : 0;
         return { row: note.row, channel: note.channel, patch: {
-        ...(patch.transpose ? { note: info.format === 'MOD' ? trackerPitchToPeriod(note.note + patch.transpose) : trackerPitchToStoredNote(info.format as TrackerRollFormat, note.note + patch.transpose) } : {}),
+        ...(patch.transpose ? { note: info.format === 'MOD' ? trackerPitchToPeriod(note.note + patch.transpose) : supportedFormat === 'XM' ? Math.max(1, Math.min(96, note.note + patch.transpose)) : trackerPitchToStoredNote(supportedFormat, note.note + patch.transpose) } : {}),
         ...(patch.instrument === undefined ? {} : { instrument: patch.instrument }),
         ...(relativeVolume === undefined ? {} : info.format === 'MOD' ? { effect: 12, parameter: Math.round(relativeVolume * 64) } : { volume: Math.round(relativeVolume * 64) + (info.format === 'XM' ? 16 : 0) }),
-        ...(patch.pan === undefined ? {} : encodeTrackerNotePan(info.format, patch.pan)),
+        ...(patch.pan === undefined ? {} : encodeTrackerNotePan(supportedFormat, patch.pan)),
         ...(patch.effect === undefined ? {} : { effect: patch.effect, parameter: patch.parameter ?? 0 }),
       } };
       });
@@ -3258,7 +3254,10 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
         }
         musicComposition.current = setMusicCompositionNoteProperties(musicComposition.current, selectedPattern, row, channel, { pan });
       }
-      const patch = encodeTrackerNotePan(info.format, pan);
+      const existing = patternRowsByIndex[selectedPattern]?.[row]?.[channel];
+      if (!projectPackage && existing && (existing.effect || existing.parameter)
+        && !isTrackerNotePanEffect(supportedFormat, existing.effect, existing.parameter)) return;
+      const patch = encodeTrackerNotePan(supportedFormat, pan);
       if (info.format === 'XM') commitXmEventUpdates(selectedPattern, [{ row, channel, patch }]);
       else applyGridUpdates([{ row, channel, patch }]);
     }}
@@ -3295,7 +3294,7 @@ const TrackerModuleViewer: React.FC<TrackerModuleViewerProps> = ({ url, extensio
     }}
     canAddSampleVariant={projectPackage
       ? (musicComposition.current?.instruments.find(item => item.index === activeInstrument - 1)?.sampleIds.length ?? 0)
-        < ({ MOD: 31, XM: 16, S3M: 99, IT: 255 } as const)[info.format as MusicExportTarget]
+        < ({ MOD: 31, XM: 16, S3M: 99, IT: 255 } as const)[supportedFormat]
       : musicSource?.origin === 'scratch'}
     muted={mutedChannels} volumes={channelVolumes} pans={channelPans} onToggleChannel={toggleChannel} onVolumeChange={updateChannelVolume} onPanChange={updateChannelPan}
     onSave={() => void saveEditedTrackerProject()}

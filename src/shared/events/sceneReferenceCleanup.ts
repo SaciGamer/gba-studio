@@ -264,9 +264,12 @@ export function repairCallScriptArguments<T>(value: T, definitions: ReadonlyMap<
     if (node.command !== 'EVENT_CALL_SCRIPT' || !node.args) return result;
     const parameters = definitions.get(node.args.scriptId);
     if (!parameters) return result;
-    const argumentsList = Array.isArray(node.args.arguments) ? node.args.arguments : [];
+    const argumentsList: unknown[] = Array.isArray(node.args.arguments) ? node.args.arguments : [];
     const warnings = { ...getEventReferenceWarnings(node.args) };
-    const next = argumentsList.filter(argument => parameters.some(parameter => parameter.id === argument?.parameterId));
+    const next = argumentsList.filter((argument): argument is { parameterId: string; value: unknown } =>
+      typeof argument === 'object' && argument !== null && !Array.isArray(argument)
+      && 'parameterId' in argument && typeof argument.parameterId === 'string' && 'value' in argument
+      && parameters.some(parameter => parameter.id === argument.parameterId));
     for (const field of Object.keys(warnings)) {
       if (field.startsWith('arguments.') && !parameters.some(parameter => field === `arguments.${parameter.id}`)) delete warnings[field];
     }
@@ -274,8 +277,8 @@ export function repairCallScriptArguments<T>(value: T, definitions: ReadonlyMap<
       const index = next.findIndex(argument => argument.parameterId === parameter.id);
       const argument = next[index];
       try {
-        validateScriptArgument(parameter, argument);
-        if (domain) validateScriptArgumentDomain(argument.value, domain, parameter);
+        const validated = validateScriptArgument(parameter, argument);
+        if (domain) validateScriptArgumentDomain(validated, domain, parameter);
         delete warnings[`arguments.${parameter.id}`];
       } catch {
         const blank = { parameterId: parameter.id, value: { kind: 'variable', variableId: '', ...(parameter.type === 'string' ? { type: 'string' } : {}) } };

@@ -10,7 +10,8 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     trace: 'retain-on-failure',
   },
-  webServer: {
+  // Packaged Image Editor journeys must load their own renderer and resources offline.
+  webServer: process.env.GBA_IMAGE_EXECUTABLE ? undefined : {
     command: 'yarn build:main && yarn workspace @gba-studio/frontend dev --host 127.0.0.1',
     url: 'http://127.0.0.1:5173',
     reuseExistingServer: true,

@@ -6,7 +6,7 @@ type PendingFrame = { canvas: HTMLCanvasElement; previewKey: string; requestId: 
 const worker = new Worker(new URL('./glyphPreview.worker.ts', import.meta.url), { type: 'module' });
 let nextRequestId = 0;
 const pending = new Map<number, PendingFrame>();
-const registeredFonts = new Set<string>();
+const registeredFonts = new Map<PreviewFontId, string>();
 const imageLoads = new Map<string, Promise<HTMLImageElement>>();
 const latestByPreview = new Map<string, number>();
 
@@ -36,7 +36,7 @@ function loadImage(source: string): Promise<HTMLImageElement> {
       image.src = source;
     });
     imageLoads.set(source, request);
-    request.catch(() => imageLoads.delete(source));
+    void request.then(() => imageLoads.delete(source), () => imageLoads.delete(source));
   }
   return request;
 }
@@ -45,14 +45,18 @@ export async function renderGlyphPreview(canvas: HTMLCanvasElement, previewKey: 
   const requestId = ++nextRequestId;
   latestByPreview.set(previewKey, requestId);
   const metrics = PREVIEW_FONTS[font];
-  const fontKey = `${font}:${source}`;
+  // One bitmap per profile. The worker receives a replacement before the next render.
+  const fontKey = font;
   try {
-    if (!registeredFonts.has(fontKey)) {
+    if (registeredFonts.get(fontKey) !== source) {
       const image = await loadImage(source);
       const bitmap = await createImageBitmap(image);
-      if (latestByPreview.get(previewKey) !== requestId || !canvas.isConnected) return () => undefined;
+      if (latestByPreview.get(previewKey) !== requestId || !canvas.isConnected) {
+        bitmap.close();
+        return () => undefined;
+      }
       worker.postMessage({ type: 'font', key: fontKey, bitmap }, [bitmap]);
-      registeredFonts.add(fontKey);
+      registeredFonts.set(fontKey, source);
     }
     if (latestByPreview.get(previewKey) !== requestId || !canvas.isConnected) return () => undefined;
     const uniqueCharacters = new Set(runs.flatMap(run => Array.from(run.text)));

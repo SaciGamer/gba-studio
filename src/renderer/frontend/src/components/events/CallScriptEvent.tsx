@@ -23,15 +23,16 @@ export default function CallScriptEvent({ event, onValueChange }: { event: IScri
   const selectedScript = activeScripts.find(script => script.id === scriptId);
   const argumentsList: ScriptArgument[] = args?.arguments ?? [];
   const declarations = useRef(new Map<string, string>());
-  const textVariables = [...parameterVariables, ...variables.variables].filter(isActiveProjectEntry).filter(variable => variable.type === 'string');
+  const scopeVariables = [...parameterVariables, ...variables.variables.filter(isActiveProjectEntry)];
+  const textVariables = scopeVariables.filter(variable => variable.type === 'string');
   const scene = scenes.find(scene => !scene._deleted && scene.id === elementSelected?.id);
   const owner = settingUtils.activeSceneObject;
-  const domain = { actors: [...self.options.map(option => option.value), ...(scene && !owner ? ['__PLAYER__'] : []), ...(scene?.actors ?? []).filter(actor => !owner || owner.type === 'actor' && actor.id === owner.id).map(actor => actor.id!)],
-    triggers: (scene?.triggers ?? []).filter(trigger => !owner || owner.type === 'trigger' && trigger.id === owner.id).map(trigger => trigger.id!),
-    scene: !!scene && !owner, variables: new Map([...parameterVariables, ...variables.variables].filter(isActiveProjectEntry).map(variable => [variable.id, variable.type])) };
+  const domain = { actors: [...self.options.map(option => option.value), ...(scene && !owner ? ['__PLAYER__'] : []), ...(scene?.actors ?? []).filter(actor => !owner || owner.type === 'actor' && actor.id === owner.id).flatMap(actor => actor.id ? [actor.id] : [])],
+    triggers: (scene?.triggers ?? []).filter(trigger => !owner || owner.type === 'trigger' && trigger.id === owner.id).map(trigger => trigger.id),
+    scene: !!scene && !owner, variables: new Map(scopeVariables.map(variable => [variable.id, variable.type])) };
   const defaultValue = (parameter: ScriptParameter): ScriptArgument['value'] => {
     if(parameter.mode === 'reference') {
-      const variable = [...parameterVariables, ...variables.variables].filter(isActiveProjectEntry).find(variable => variable.type === parameter.type);
+      const variable = scopeVariables.find(variable => variable.type === parameter.type);
       if(variable) return parameter.type === 'string' ? { kind: 'variable', type: 'string', variableId: variable.id } : { kind: 'variable', variableId: variable.id };
       if(parameter.type === 'boolean' && domain.triggers.length) return { kind: 'trigger', triggerId: domain.triggers[0], property: 'enabled' };
       if(parameter.type === 'number' && domain.actors.length) return { kind: 'property', actorId: domain.actors[0], property: 'xPixels' };

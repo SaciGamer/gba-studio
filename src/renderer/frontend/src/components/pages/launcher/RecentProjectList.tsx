@@ -22,8 +22,7 @@ interface RecentProjectListProps {
   handleClearRecentProjects: () => void;
 }
 
-// Keep covers in renderer memory while the launcher switches tabs. The stored
-// filename is the cover revision: changing a project's cover selects a new file.
+// Show the last cover while revalidating it. The same UUID can have new pixels.
 const cartridgeImageCache = new Map<string, { filename: string; source: string }>();
 
 const projectKey = (project: Project) => `${project.path.toLowerCase()}\\${project.title.toLowerCase()}`;
@@ -56,13 +55,13 @@ const RecentProjectList: React.FC<RecentProjectListProps> = ({ projects, handleR
       const existing = cartridgeImageCache.get(key);
       if (existing?.filename === filename) {
         cached[key] = existing.source;
-        return [];
       }
 
       return [window.electronAPI.getCartridgeImage(project.path, filename)
         .then((source: string | null) => {
           if (!mounted) return;
           if (!source) {
+            delete cached[key];
             cartridgeImageCache.delete(key);
             return;
           }

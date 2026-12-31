@@ -7,7 +7,7 @@ const filename = 'src/renderer/frontend/src/components/resourceEditors/GBABeatEd
 const source = fs.readFileSync(filename, 'utf8');
 const ast = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const handlers = new Map();
-const names = new Set(['pasteNote', 'updatePastePlacement', 'positionPasteAtPointer', 'placePastedNotes', 'cancelPaste',
+const names = new Set(['validNoteLocation', 'findExistingNote', 'pasteNote', 'updatePastePlacement', 'positionPasteAtPointer', 'placePastedNotes', 'cancelPaste',
   'beginEraseSelection', 'startPointer', 'startNotePointer', 'movePointer', 'endPointer']);
 const visit = node => {
   if (ts.isVariableDeclaration(node) && names.has(node.name.getText(ast))) handlers.set(node.name.getText(ast), node.initializer.getText(ast));
@@ -91,3 +91,20 @@ assert.equal(state.deleted.length, 1, 'empty Erase marquee must do nothing');
 assert.equal(state.cuts.length, 1, 'empty Erase marquee must not cut notes');
 assert.equal(context.drag.current, null, 'Erase must never start note creation or resize');
 console.log('Piano roll: mouse paste/commit/cancel, group boundaries, Erase preview/commit/cancel and empty drags passed.');
+
+const repeated = { patternIndex: 0, patternRow: 4, row: 4, note: 49, length: 3 };
+context.patternCount = 1;
+context.order = [0, 0];
+context.timelineSegments = [0, 1].map(orderIndex => ({
+  patternIndex: 0, orderIndex, start: 64 * orderIndex, end: 64 * (orderIndex + 1), rows: Array(64),
+}));
+context.existingNotes = [0, 1].map(orderIndex => ({ ...repeated, orderIndex, timelineRow: orderIndex * 64 + 4 }));
+for (const item of context.existingNotes) {
+  context.selectedOrder = item.orderIndex;
+  assert.equal(context.validNoteLocation(item), true);
+  assert.equal(context.findExistingNote({ row: 4, note: 49 }).timelineRow, item.timelineRow);
+}
+for (const patch of [{ orderIndex: undefined }, { orderIndex: 2 }, { patternIndex: 1 }, { patternRow: 68 }]) {
+  assert.equal(context.validNoteLocation({ ...context.existingNotes[1], ...patch }), false);
+}
+assert.equal(context.findExistingNote({row: 68, note: 49}), undefined);

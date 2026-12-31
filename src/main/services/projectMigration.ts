@@ -7,6 +7,9 @@ import { migrateAudioResources } from './migrateAudioResources';
 
 // Project compatibility is independent of the engine and event schema versions.
 export const PROJECT_FORMAT_VERSION = 2;
+// Earlier catalogs archive resources without matching raster files. Only opt
+// into this guard on a deliberate save of an editable image, never on open.
+export const LAYERED_IMAGE_PROJECT_FORMAT = 3;
 
 // Register irreversible resource transformations in ascending release order.
 const migrations: Array<{ version: string; format?: number; apply: (directory: string) => void }> = [
@@ -49,7 +52,7 @@ export function readProjectMetadata(filePath: string): Record<string, unknown> {
 
 export function projectMigrationStatus(project: Record<string, unknown>): 'legacy' | 'current' | 'newer' {
   const version = project.projectFormatVersion;
-  if (version === PROJECT_FORMAT_VERSION) return 'current';
+  if (version === PROJECT_FORMAT_VERSION || version === LAYERED_IMAGE_PROJECT_FORMAT) return 'current';
   if (typeof version === 'number' && version > PROJECT_FORMAT_VERSION) return 'newer';
   return 'legacy';
 }
@@ -60,7 +63,7 @@ export function recordProjectMigration(filePath: string, appVersion?: string): v
   if (status === 'newer') throw new Error('Project format requires a newer GBA Studio');
   const version = appVersion && compareVersions(project._version, appVersion) < 0 ? appVersion : project._version;
   if (status === 'legacy' || version !== project._version) {
-    atomicProjectWrite(filePath, JSON.stringify({ ...project, _version: version, projectFormatVersion: PROJECT_FORMAT_VERSION }, null, 2), true);
+    atomicProjectWrite(filePath, JSON.stringify({ ...project, _version: version, projectFormatVersion: project.projectFormatVersion === LAYERED_IMAGE_PROJECT_FORMAT ? LAYERED_IMAGE_PROJECT_FORMAT : PROJECT_FORMAT_VERSION }, null, 2), true);
   }
 }
 

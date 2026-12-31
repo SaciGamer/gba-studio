@@ -1,7 +1,21 @@
 import type { ImagePaletteTreatment } from './imagePaletteTreatment';
 export const IMAGE_ASSET_FOLDERS = ['tilesets', 'auto-tiles', 'ui', 'fonts', 'avatars', 'emotes', 'cartridge', 'backgrounds', 'backgrounds-hd', 'sprites'] as const;
 export type ImageAssetFolder = typeof IMAGE_ASSET_FOLDERS[number];
-export type ImageAssetIdentity = { id: string; folder: ImageAssetFolder; filename: string; sourceFilename?: string; aliases?: string[]; fingerprint?: string; sourceSize?: number; sourceModifiedAt?: number; sourceFileId?: string; _resourceType?: string; paletteTreatment?: ImagePaletteTreatment };
+export type ImageAssetIdentity = {
+  /** An absent discriminator is the original, flat-file layout. */
+  sourceKind?: 'raster' | 'gbaimage';
+  /** Imported non-BMP original retained when a layered document supersedes it. */
+  originalFilename?: string;
+  /** Allows undo of a conversion only while the retained file is unchanged. */
+  originalFingerprint?: string;
+  id: string; folder: ImageAssetFolder; filename: string; sourceFilename?: string; aliases?: string[]; fingerprint?: string; sourceSize?: number; sourceModifiedAt?: number; sourceFileId?: string; _resourceType?: string; paletteTreatment?: ImagePaletteTreatment };
+/** Only sprite sheets may live in subdirectories. Store separators portably. */
+export function validImageAssetName(folder: string, name: unknown): name is string {
+  if (typeof name !== 'string' || !name || name.includes('\\') || (folder !== 'sprites' && name.includes('/'))) return false;
+  return name.split('/').every(part => part !== '' && part !== '.' && part !== '..' && !/[<>:"|?*\x00-\x1f]/.test(part))
+    && /\.(png|bmp|gif|jpe?g|webp)$/i.test(name);
+}
+
 export const imageAssetFilename = (asset: ImageAssetIdentity) => asset.sourceFilename ?? asset.filename;
 const key = (value: string) => value.replace(/\\/g, '/').toLowerCase();
 export const imageAssetStem = (value: string) => value.replace(/\.[^/.]+$/, '');
@@ -24,7 +38,10 @@ export function imageAssetFiles(response: any): Array<{ id: string; name: string
   if (response?.status !== 'success') return [];
   return (response.fileImages ?? []).map((name: string) => {
     const asset = (response.assets ?? []).find((item: ImageAssetIdentity) => imageAssetFilename(item) === name);
-    return { id: asset?.id ?? name, name, path: `${String(response.localPath ?? '').replace(/[\\/]+$/, '')}/${encodeURIComponent(name)}`, ...(asset?.aliases ? { aliases: asset.aliases } : {}) };
+    const descriptor = response.descriptors?.find((entry: { filename: string }) => entry.filename === name);
+    const encoded = name.split('/').map(encodeURIComponent).join('/');
+    const path = descriptor?.source ?? String(response.localPath ?? '').replace(/[\\/]+$/, '') + '/' + encoded;
+    return { id: asset?.id ?? name, name, path, ...(asset?.aliases ? { aliases: asset.aliases } : {}) };
   });
 }
 
@@ -41,7 +58,8 @@ const referenceFolders: Record<string, ImageAssetFolder> = {
   avatarImage: 'avatars', avatarId: 'avatars', emoteId: 'emotes', cartridgeImage: 'cartridge',
 };
 
-/** Resolve only declared asset-reference fields. Visible text, entity IDs and filenames are never rewritten. */
+/** Resolve declared image references. Only sprites and backgrounds store
+ * their source as a filename, independently of their own resource UUID. */
 export function mapImageAssetReferences<T>(input: T, assets: readonly ImageAssetIdentity[], target: 'uuid' | 'filename' = 'uuid'): T {
   const reference = (value: any, folder: ImageAssetFolder): any => {
     if (typeof value !== 'string' || !value) return value;
@@ -66,8 +84,13 @@ export function mapImageAssetReferences<T>(input: T, assets: readonly ImageAsset
     }
     let changed = false;
     const next: Record<string, any> = {};
+    const folder = value._resourceType === 'sprite' ? value.sourceFolder ?? 'sprites' :
+      value._resourceType === 'background' ? value.hd ? 'backgrounds-hd' : 'backgrounds' : undefined;
     for (const [field, child] of Object.entries(value)) {
-      const updated = referenceFolders[field] ? reference(child, referenceFolders[field])
+      const source = field === 'filename' && folder && typeof child === 'string' && child
+        ? findImageAsset(assets, folder, child) : undefined;
+      const updated = source ? imageAssetFilename(source)
+        : Object.prototype.hasOwnProperty.call(referenceFolders, field) ? reference(child, referenceFolders[field])
         : field === 'tileMapTilesetIds' || field === 'frameTilesetIds' ? list(child)
         : field === 'tilesetViews' && child && typeof child === 'object' ? (() => { const entries = Object.entries(child); return entries.some(([id]) => reference(id, 'tilesets') !== id) ? Object.fromEntries(entries.map(([id, view]) => [reference(id, 'tilesets'), view])) : child; })()
         : visit(child);

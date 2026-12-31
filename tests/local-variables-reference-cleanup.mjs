@@ -5,6 +5,7 @@ const start=engine.indexOf('    const activeScenes = scenes.filter');const end=e
 const bundle=await build({stdin:{resolveDir:process.cwd(),loader:'ts',contents:`
 import {LOCAL_VARIABLES} from './src/shared/localVariables';
 import {clearMissingEventReferences,clearMissingAssetReferences,repairCallScriptArguments} from './src/shared/events/sceneReferenceCleanup';
+${engine.slice(engine.indexOf('const hasActorIdentity ='),engine.indexOf('const backgroundRecord ='))}
 export function reconcile(scenes, prefabs){let output=scenes;let prefabOutput=prefabs;
 const scripts={scripts:[]},variables={variables:[]},availableMusic=new Set(),musicCatalog=undefined,backgrounds=[],spriteResources=[],settings={},settingUtils={projectPathFile:''};
 const setScenes=value=>output=value,setElementSelected=()=>{},setScripts=()=>{},setPrefabs=value=>prefabOutput=value,setSettings=()=>{};
@@ -22,6 +23,8 @@ for(const slot of 'ABCDEFGH'){
  const trigger={id:'9bb7ff1b-caa0-48cc-b8b6-8b05c461ebd4',onEnterScript:[event(local)]};
  const scene={id:'965a1739-2c74-4f71-bb85-986a3b56de2c',_resourceType:'scene',actors:[actor],triggers:[trigger],script:[]};
  const prefabs={prefabs:[{type:'actor',actor}]};
+ const draft={...scene,actors:[{...actor,id:undefined}],script:[{command:'EVENT_ACTOR_MOVE',args:{actorId:actor.id}}]};
+ assert.equal(reconcile([draft],prefabs).scenes[0],draft,'Do not erase references until actor identity is available');
  const result=reconcile([scene],prefabs);
  assert.equal(result.scenes[0].actors[0].onInitScript[0].args.variableId,local);
  assert.equal(result.scenes[0].actors[0].onUpdateScript[0].args.variableId,local);

@@ -1,3 +1,6 @@
+import type { ISceneSettings, IScriptsElement } from '@/providers/contexts/interfaces/ISceneElement';
+import type { IScriptDefinition } from '@/providers/contexts/interfaces/IScriptElement';
+import type { IVariableDefinition } from '@/providers/contexts/interfaces/IVariablesElement';
 import { WarningField } from './WarningIndicator';
 import { getEditorAttention } from '@/utils/editorAttention';
 import { loadPaletteLibrary } from './resourceEditors/paletteLibrary';
@@ -17,14 +20,20 @@ interface TopBarProps {
   setContentView: (id: number) => void;
 }
 
-interface SearchResult {
+type SearchResult = {
   key: string;
   label: string;
   detail: string;
   view: number;
-  type: 'scene' | 'actor' | 'trigger' | 'script' | 'variable' | 'palette' | 'sprite' | 'asset' | 'dialogue';
-  value: any;
-}
+} & (
+  | { type: 'scene' | 'dialogue'; value: ISceneSettings }
+  | { type: 'actor' | 'trigger'; value: { scene: ISceneSettings; objectId: string } }
+  | { type: 'script'; value: IScriptDefinition }
+  | { type: 'variable'; value: IVariableDefinition }
+  | { type: 'palette'; value: { id: string } }
+  | { type: 'sprite'; value: { name: string } }
+  | { type: 'asset'; value: { folder: string; filename: string } }
+);
 
 const TopBar: React.FC<TopBarProps> = ({ contenView, setContentView: controllerView }) => {
   const { token } = AntdToken();
@@ -143,7 +152,7 @@ const TopBar: React.FC<TopBarProps> = ({ contenView, setContentView: controllerV
 
   const searchResults = useMemo<SearchResult[]>(() => {
     const results: SearchResult[] = [];
-    const addDialogue = (events: any[] | undefined, scene: any, owner: string) => (events ?? []).forEach(event => {
+    const addDialogue = (events: IScriptsElement[] | undefined, scene: ISceneSettings, owner: string) => (events ?? []).forEach(event => {
       const text = String(event.args?.text ?? event.args?.message ?? '');
       if (text) results.push({ key: `dialogue:${scene.id}:${event.id}`, label: text.slice(0, 72), detail: `Dialogue in ${scene.name} · ${owner}`, view: 8, type: 'dialogue', value: scene });
       addDialogue(event.children?.then, scene, owner);
@@ -151,8 +160,8 @@ const TopBar: React.FC<TopBarProps> = ({ contenView, setContentView: controllerV
     });
     scenes.filter(scene => !scene._deleted).forEach(scene => {
       results.push({ key: `scene:${scene.id}`, label: scene.name, detail: 'Scene', view: 1, type: 'scene', value: scene });
-      (scene.actors ?? []).forEach(actor => results.push({ key: `actor:${scene.id}:${actor.id}`, label: actor.name || 'Actor', detail: `Actor in ${scene.name}`, view: 1, type: 'actor', value: { scene, actor } }));
-      (scene.triggers ?? []).forEach(trigger => results.push({ key: `trigger:${scene.id}:${trigger.id}`, label: trigger.name || 'Trigger', detail: `Trigger in ${scene.name}`, view: 1, type: 'trigger', value: { scene, trigger } }));
+      (scene.actors ?? []).forEach(actor => actor.id?.trim() && results.push({ key: `actor:${scene.id}:${actor.id}`, label: actor.name || 'Actor', detail: `Actor in ${scene.name}`, view: 1, type: 'actor', value: { scene, objectId: actor.id } }));
+      (scene.triggers ?? []).forEach(trigger => results.push({ key: `trigger:${scene.id}:${trigger.id}`, label: trigger.name || 'Trigger', detail: `Trigger in ${scene.name}`, view: 1, type: 'trigger', value: { scene, objectId: trigger.id } }));
       addDialogue(scene.script, scene, 'On Init');
       addDialogue(scene.playerHit1Script, scene, 'Player Hit 1');
       addDialogue(scene.playerHit2Script, scene, 'Player Hit 2');
@@ -179,11 +188,12 @@ const TopBar: React.FC<TopBarProps> = ({ contenView, setContentView: controllerV
       setElementSelected({ ...result.value, _recenter: true });
       setSettingUtils(previous => ({ ...previous, worldSceneSearch: sceneSearchAfterSelection(previous.worldSceneSearch, result.value), selectedSceneIds: [result.value.id], activeSceneObject: null, activeTriggerId: null }));
     } else if (result.type === 'actor' || result.type === 'trigger') {
-      const { scene, [result.type]: object } = result.value;
-      setElementSelected({ ...scene, _recenter: true, _recenterTarget: { type: result.type, id: object.id } });
-      setSettingUtils(previous => ({ ...previous, worldSceneSearch: sceneSearchAfterSelection(previous.worldSceneSearch, scene), selectedSceneIds: [scene.id], tileEditSceneId: scene.id, tileEditLayerId: 4, activeSceneObject: { sceneId: scene.id, type: result.type, id: object.id }, activeTriggerId: result.type === 'trigger' ? object.id : null }));
+      const type = result.type;
+      const { scene, objectId } = result.value;
+      setElementSelected({ ...scene, _recenter: true, _recenterTarget: { type, id: objectId } });
+      setSettingUtils(previous => ({ ...previous, worldSceneSearch: sceneSearchAfterSelection(previous.worldSceneSearch, scene), selectedSceneIds: [scene.id], tileEditSceneId: scene.id, tileEditLayerId: 4, activeSceneObject: { sceneId: scene.id, type, id: objectId }, activeTriggerId: type === 'trigger' ? objectId : null }));
     } else if (result.type === 'script' || result.type === 'variable') {
-      setElementSelected({ ...result.value, _resourceType: result.type === 'script' ? 'script' : 'variables' } as any);
+      setElementSelected(result.type === 'script' ? { ...result.value, _resourceType: 'script' } : { ...result.value, _resourceType: 'variables' });
       setSettingUtils(previous => ({ ...previous, selectedSceneIds: [], tileEditSceneId: null, tileEditLayerId: null, activeSceneObject: null, activeTriggerId: null }));
     } else if (result.type === 'sprite') {
       window.setTimeout(() => window.dispatchEvent(new CustomEvent('gba-studio:asset-search-select', { detail: { folder: 'sprites', filename: result.value.name } })), 0);
@@ -196,13 +206,12 @@ const TopBar: React.FC<TopBarProps> = ({ contenView, setContentView: controllerV
     }
   };
 
-  const handleMenuClick = (item: any) => {
+  const handleMenuClick = (item: { key: string } | undefined) => {
+    if (!item) return;
     setEditorMenuOpen(false);
-    setSelectedKey(item.key);
-   
-    controllerView(item.key);
-    console.log('..: selectedKey %s, menuName', item.key, item.label);
-  }
+    setSelectedKey(Number(item.key));
+    controllerView(Number(item.key));
+  };
 
   const handleProjectFolder = () => {
     console.log('..:: Open Project Folder ::..') ;
@@ -231,8 +240,8 @@ const TopBar: React.FC<TopBarProps> = ({ contenView, setContentView: controllerV
   const menu = {
     items: menuItems,
     defaultActiveFirst: false,
-    onClick: (event: any) => { handleMenuClick(menu.items.find(item => item.key == event.key)), console.log('..: handleMenuClick dropdown'); },
-  } as any;
+    onClick: ({ key }: { key: string }) => handleMenuClick(menuItems.find(item => item.key === key)),
+  };
 
   useEffect(() => {
     const menuItem = menu.items.find(item => item.key === contenView.toString());

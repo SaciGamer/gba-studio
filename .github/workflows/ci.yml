@@ -42,6 +42,9 @@ jobs:
           yarn build:main
           yarn build:renderer
 
+      - name: Check frontend and shared TypeScript
+        run: yarn typecheck:frontend
+
       - name: Run deterministic contract tests
         run: |
           node tests/actor-manager-contract.mjs

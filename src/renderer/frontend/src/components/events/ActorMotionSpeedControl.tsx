@@ -25,7 +25,7 @@ export default function ActorMotionSpeedControl({ enabled, speed, animationSpeed
     {enabled && <Flex gap={8} align="flex-start">
       <Form.Item label={t('settings.movementSpeed')} style={{ flex: 1, minWidth: 0, textAlign: 'center' }}>
         {isCustom ? <StepInputNumber aria-label={t('settings.movementSpeed')} min={0.0625} max={maxSpeed} step={0.0625} precision={4} value={speed} style={{ width: '100%' }} onChange={value => onChange({ speed: Number(value) || 1 })} onBlur={() => setCustom(false)} />
-          : <Select aria-label={t('settings.movementSpeed')} value={speed} showSearch optionFilterProp="label" onOpenChange={setMovementOpen} onChange={value => {
+          : <Select<number | 'custom'> aria-label={t('settings.movementSpeed')} value={speed} showSearch optionFilterProp="label" onOpenChange={setMovementOpen} onChange={value => {
             if (value === 'custom') setCustom(true); else onChange({ speed: Number(value) });
           }} options={[
             ...MOVEMENT_SPEED_OPTIONS.map(option => ({ value: option.value, label: `${optionLabel(option.value)} ${option.ppf}`, display: optionLabel(option.value), rate: option.ppf })),

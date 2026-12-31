@@ -1,6 +1,8 @@
 import type { BuildCancellation } from '../../services/BuildCancellation';
 import { readProjectIdentity } from '../../services/projectIdentity';
 import { restoreAutomaticBackgrounds, prepareAutomaticBackgrounds, emitAutomaticBackgrounds, configureBackgroundTileUploads } from '../builders/automaticBackgrounds';
+import { ImageBuild } from '../../services/pixelImage/build';
+import { imageProject } from '../../services/pixelImage/project';
 import { readImageAssetCatalog } from '../../services/imageAssetCatalog';
 import { mapImageAssetReferences } from '../../../shared/imageAssetIdentity';
 import { prepareBackgroundAnimationSheets } from '../builders/BackgroundAnimationAssets';
@@ -73,6 +75,7 @@ const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
  */
 export async function transcodeProject(options: TranscodeOptions): Promise<TranscodeResult> {
   const timings = new BuildTimings();
+  let imageBuild: ImageBuild | undefined;
   let describeFailure = (error: unknown) => String(error);
   const checkCancelled = () => { if (options.shouldCancel?.()) throw Object.assign(new Error('Build cancelled'), { name: 'BuildCancelledError' }); };
   const progress = async (message: string, key: string, params?: Record<string, string | number>) => {
@@ -97,7 +100,9 @@ export async function transcodeProject(options: TranscodeOptions): Promise<Trans
 
     // Setup paths
     const projectDir = options.projectDir;
-    const imageAssets = readImageAssetCatalog(projectDir);
+    const currentImages = imageProject(projectDir)?.takeBuild();
+    const imageAssets = currentImages?.catalog ?? readImageAssetCatalog(projectDir);
+    imageBuild = new ImageBuild(projectDir, imageAssets, currentImages);
     const outputDir = options.outputDir || path.join(os.tmpdir(), 'gba-studio-temp', 'gba-studio-build');
     const includeAssets = options.includeAssets !== false;
 
@@ -126,6 +131,24 @@ export async function transcodeProject(options: TranscodeOptions): Promise<Trans
     const distribution = path.resolve(__dirname, '..', '..', '..');
     const projectTransitionDir = path.join(projectDir, 'assets', 'transitions');
     const transitionAssetDir = path.resolve(options.transitionAssetDir ?? projectTransitionDir);
+    const resourceBuilder = new ResourceBuilder(outputDir, templateDir, options.cancellation);
+    describeFailure = error => resourceBuilder.describeEventFailure(error);
+    const readResources = async () => {
+      const projectResourceDir = path.join(projectDir, 'project');
+      await progress('Lendo recursos e preparando headers de cenas, scripts e configurações...', 'resources');
+      const records = fs.existsSync(projectResourceDir) ? await resourceBuilder.processResourceFiles(projectResourceDir) : [];
+      const files = records.map(file => file.jsonContent
+        ? { ...file, jsonContent: mapImageAssetReferences(imageBuild!.remap(file.jsonContent), imageAssets, 'filename') } : file);
+      preparePrefabSpawns(files);
+      return collectRomAssetUsage(files);
+    };
+    // Linked files and in-memory edits may have changed without touching the project.
+    // Capture them before accepting a cached build. Keep the flat-project fast path.
+    const earlyUsage = includeAssets && imageBuild.needed ? await readResources() : undefined;
+    if (earlyUsage) imageBuild.capture(earlyUsage, (image, source) => {
+      options.onProgress?.('>> ' + image + ': ' + source + ' (embedded pixels)\n',
+        'compiler.imageFallback', { image, source });
+    }, checkCancelled);
     const signature = preparationFingerprint([
       path.join(projectDir, 'project'), path.join(projectDir, 'assets'),
       ...(transitionAssetDir === path.resolve(projectTransitionDir) ? [] : [transitionAssetDir]),
@@ -135,7 +158,9 @@ export async function transcodeProject(options: TranscodeOptions): Promise<Trans
       path.join(distribution, 'renderer', 'frontend', 'src', 'utils'),
       path.join(toolsRoot, '..', 'image-magick'), path.resolve(__dirname, '..', '..', '..', '..', 'bin', 'image-magick'), packageJsonPath,
       path.resolve(__dirname, '..', '..', '..', '..', 'src', 'renderer', 'frontend', 'src', 'img'),
-    ], { version: 3, projectDir: projectId || path.resolve(projectDir), outputDir: path.resolve(outputDir), projectName, includeAssets, runtimeMode: options.runtimeMode, python: process.env.PYTHON }, path.join(outputDir, '.build-input-fingerprints.json'), projectId ? projectDir : undefined);
+    ], { version: 5, images: imageBuild.signature, projectDir: projectId || path.resolve(projectDir), outputDir: path.resolve(outputDir), projectName, includeAssets, runtimeMode: options.runtimeMode, python: process.env.PYTHON },
+      path.join(outputDir, '.build-input-fingerprints.json'), projectId ? projectDir : undefined,
+      earlyUsage ? location => imageBuild!.preparationInput(location) : undefined);
     const cachedPreparation = restoreBuildPreparation(outputDir, signature);
     if (cachedPreparation) {
       console.log('..: Reusing verified build preparation from disk; project inputs unchanged');
@@ -165,10 +190,6 @@ export async function transcodeProject(options: TranscodeOptions): Promise<Trans
     restoreAutomaticBackgrounds(outputDir);
     console.log('..: Template build directory initialized');
 
-    // Process resources (.gbasres files)
-    const resourceBuilder = new ResourceBuilder(outputDir, templateDir, options.cancellation);
-    describeFailure = error => resourceBuilder.describeEventFailure(error);
-    const projectResourceDir = path.join(projectDir, 'project');
     const gameConfig: GameConfig = {
       projectName: projectName,
       authorName: 'GBA Studio',
@@ -178,18 +199,8 @@ export async function transcodeProject(options: TranscodeOptions): Promise<Trans
       useGraphics: true,  // Include graphics support by default
     };
 
-    let resourceFiles: ResourceFile[] = [];
-    if (fs.existsSync(projectResourceDir)) {
-      await progress('Lendo recursos e preparando headers de cenas, scripts e configurações...', 'resources');
-      resourceFiles = await resourceBuilder.processResourceFiles(projectResourceDir);
-      console.log('..: Processed', resourceFiles.length, 'resource files');
-
-    }
-
-    resourceFiles = resourceFiles.map(file => file.jsonContent ? { ...file, jsonContent: mapImageAssetReferences(file.jsonContent, imageAssets, 'filename') } : file);
-    preparePrefabSpawns(resourceFiles);
-    const assetUsage = collectRomAssetUsage(resourceFiles);
-    resourceFiles = assetUsage.resources;
+    const assetUsage = earlyUsage ?? await readResources();
+    let resourceFiles = assetUsage.resources;
     prepareBackgroundAnimationSheets(resourceFiles);
 
     // Copy assets if enabled
@@ -206,6 +217,7 @@ export async function transcodeProject(options: TranscodeOptions): Promise<Trans
 
       assetStats = await assetBuilder.copyAssets(projectAssetsDir, resourceFiles, {
         usage: assetUsage,
+        images: imageBuild.materialize(checkCancelled),
         overwrite: true,
         preserveStructure: false,
         onProgress: (message, key, name) => { checkCancelled(); options.onProgress?.(message, `compiler.${key}`, { name }); },
@@ -364,6 +376,8 @@ export async function transcodeProject(options: TranscodeOptions): Promise<Trans
       message: describeFailure(err),
       outputDir: options.outputDir,
     };
+  } finally {
+    imageBuild?.cleanup();
   }
 }
 
@@ -479,7 +493,9 @@ async function generateButanoAssetHeaders(buildDir: string, outputBuildDir: stri
     '--audio_tool', audioToolExecutable,
     '--dmg_audio', 'dmg_audio',
     '--dmg_audio_backend', 'default',
-    '--graphics', 'graphics',
+    // Match the Makefile. Leaving common/graphics to Make would capture
+    // last build's font headers in the preparation cache after a glyph edit.
+    '--graphics', 'graphics common/graphics build/graphics',
     '--build', outputBuildDir,
   ];
 

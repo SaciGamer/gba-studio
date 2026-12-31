@@ -13,9 +13,14 @@ const loadUtility = async filename => {
   });
   return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`);
 };
-const [composition, exporter, tracker, modulePlayer, { TrackerPreviewPlayer }] = await Promise.all([
-  'trackerComposition.ts', 'trackerCompositionExport.ts', 'trackerModule.ts', 'modPlayer.ts', 'trackerPreviewPlayer.ts',
+const [composition, exporter, tracker, modulePlayer, { TrackerPreviewPlayer }, { importTrackerModuleComposition }] = await Promise.all([
+  'trackerComposition.ts', 'trackerCompositionExport.ts', 'trackerModule.ts', 'modPlayer.ts', 'trackerPreviewPlayer.ts', 'trackerCompositionImport.ts',
 ].map(loadUtility));
+
+const invalid = new ArrayBuffer(1100);
+assert.equal(tracker.parseTrackerModule(invalid, 'mod').format, 'unknown');
+assert.throws(() => importTrackerModuleComposition(invalid, 'invalid.mod'), /not a supported tracker module/);
+assert.deepEqual(new Uint8Array(invalid), new Uint8Array(1100));
 
 for (const format of ['MOD', 'XM', 'S3M', 'IT']) {
   let boundaryProject = composition.createMusicCompositionForTarget(format, 'Finite pattern boundary');
@@ -31,6 +36,9 @@ for (const format of ['MOD', 'XM', 'S3M', 'IT']) {
   boundaryProject.order.push({ id: crypto.randomUUID(), index: 1, patternId: next.id });
   const snapshot = JSON.stringify(boundaryProject);
   const bytes = exporter.exportMusicComposition(boundaryProject, format).moduleData;
+  const roundTrip = importTrackerModuleComposition(bytes, 'test.' + format.toLowerCase());
+  assert.equal(roundTrip.targetFormat, format);
+  assert.ok(roundTrip.patterns[0].notes.some(note => note.row === 60));
   const parseRows = (data, index) => format === 'XM' ? tracker.parseXmPatternRows(data, index, 64)
     : format === 'S3M' ? tracker.parseS3mPatternRows(data, index, 64)
       : format === 'IT' ? tracker.parseItPatternRows(data, index, 64)

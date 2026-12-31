@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { DeleteOutlined } from '@/components/common/EditorIcons';
 import { Button, Flex, Input, Modal, Popconfirm, Select, Space, Tabs, Timeline, Tooltip, Typography, theme } from 'antd';
 import { useI18n } from '@/i18n/I18n';
-import { joinLocalAssetPath } from '@/utils/localAssetUrl';
+import { projectImageUrl } from '@/utils/projectAssetCache';
 import { loadPaletteTransparentImage } from '@/utils/paletteTransparency';
 import { BLOB47_HOLE_PREVIEW_PARTS, BLOB47_MASK_INDEX, BLOB47_MASKS, BLOB47_PART_GROUPS, getBlob47Mask } from '@/utils/blobAutoTile';
 
@@ -369,7 +369,7 @@ const TilesetAutoTileView: React.FC<TilesetAutoTileViewProps> = ({ slots, autoTi
       if (autoTileData.status !== 'success' || !autoTileData.fileImages) return null;
       const filename = autoTileData.fileImages.find((file: string) => file.replace(/\.[^/.]+$/, '') === autoTileId);
       if (!filename) return null;
-      const source = joinLocalAssetPath(autoTileData.localPath, filename);
+      const source = projectImageUrl(autoTileData, filename);
       const imageElement = new Image();
       await new Promise<void>((resolve, reject) => {
         imageElement.onload = () => resolve();

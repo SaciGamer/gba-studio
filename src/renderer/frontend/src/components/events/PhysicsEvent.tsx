@@ -14,7 +14,8 @@ export default function PhysicsEvent({ event, onValueChange }: {
   onValueChange: (eventId: string, eventArgs: IArgs) => void;
 }) {
   const { t } = useI18n();
-  const { elementSelected } = useAppContexts();
+  const { elementSelected: selectedResource } = useAppContexts();
+  const elementSelected = selectedResource?._resourceType === 'scene' ? selectedResource : null;
   const self = useActorSelf();
   const args: any = { ...(EVENT_DEFAULTS[event.command] as Record<string, unknown> | undefined), ...event.args };
   const setting = PHYSICS_SETTING_EVENTS[event.command];

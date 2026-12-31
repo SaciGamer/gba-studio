@@ -1,3 +1,4 @@
+import { joinLocalAssetPath } from './localAssetUrl';
 import { loadPaletteTransparentImage } from './paletteTransparency';
 import { loadTilesetAssets } from './tilesetAssets';
 import { loadAutoTileAssets, toAutoTileSourceKey } from './autoTileAssets';
@@ -6,7 +7,7 @@ import { backgroundSheetGeometry } from '../../../../shared/events/backgroundShe
 import { loadCachedImage } from './imageCache';
 
 export async function inspectBackgroundAnimation(image: any, context: any, args: any, affine: boolean, bitmap = false): Promise<number> {
-  const path = `${image.hd ? context.settingUtils.localImagePathHD : context.settingUtils.localImagePath}/${image.filename}`;
+  const path = joinLocalAssetPath(image.hd ? context.settingUtils.localImagePathHD : context.settingUtils.localImagePath, image.filename);
   const source = image.hd ? await loadCachedImage(path) : await loadPaletteTransparentImage(path);
   if (!source) throw new Error('Image unavailable');
   const geometry = backgroundSheetGeometry(args, { ...image, imageWidth: source.width, imageHeight: source.height });
@@ -54,7 +55,7 @@ export async function inspectAffineLayer(scene: any, layer: any, background: any
   const { settingUtils, palettes } = context;
   const sources = new Map<string, HTMLCanvasElement>();
   const sourcePaths = new Map<string, string>();
-  const imagePath = background ? `${background.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath}/${background.filename}` : '';
+  const imagePath = background ? joinLocalAssetPath(background.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath, background.filename) : '';
   const image = background ? await loadPaletteTransparentImage(imagePath) : null;
   if (background && !image) throw new Error('Image unavailable');
   if (image) { sources.set(background.id, image); sourcePaths.set(background.id, imagePath); }

@@ -1,7 +1,6 @@
 import { initialPlayerSpriteId } from '../../../../../shared/playerSprite';
-import { fetchCachedProjectImages, loadCachedProjectResource } from '@/utils/projectAssetCache';
 import { resolveTextTemplate } from '../../../../../shared/textTemplate';
-import { imageAssetFilenameFromResponse } from '../../../../../shared/imageAssetIdentity';
+
 import { isTextEditingTarget } from '@/utils/isTextEditingTarget';
 import { coordinatePixels } from '../../../../../shared/events/coordinateUnits';
 import { sceneObjectAxisPosition } from '@/utils/sceneObjectPosition';
@@ -17,7 +16,7 @@ import { useGameElementContexts } from '@/providers/contexts/AppContexts';
 import { useI18n } from '@/i18n/I18n';
 import { publishSceneColorBudget } from '@/utils/sceneColorBudgets';
 import { usesIndexedBackgroundColorBudget } from '@/utils/sceneColorBudgetEligibility';
-import { ETypeScene, IBackgroundElement, ISceneSettings } from '@/providers/contexts/interfaces/ISceneElement';
+import { ETypeScene, IBackgroundElement, ISceneActor, ISceneSettings, ISceneTrigger } from '@/providers/contexts/interfaces/ISceneElement';
 import { EditOutlined, EyeInvisibleOutlined, PlaySquareTwoTone, WarningOutlined } from '@/components/common/EditorIcons';
 import { Badge, Button, Tooltip, message } from 'antd';
 import { Content } from 'antd/es/layout/layout';
@@ -28,7 +27,7 @@ import { addCanvasTiles } from '@/utils/tileCount';
 import { drawSceneBackground } from '@/utils/drawSceneBackground';
 import { paintAnimatedTileset, useSceneTileAnimationFrames } from '@/utils/tileAnimationPreview';
 import { loadPaletteTransparentImage } from '@/utils/paletteTransparency';
-import { loadMappedFontPreview } from '@/utils/mappedFontPreview';
+import { projectFontPreview } from '@/utils/projectFontPreview';
 import { BLOB47_MASK_INDEX, BLOB47_MASKS, getBlob47Mask } from '@/utils/blobAutoTile';
 import { getConfiguredPalettes, getPaletteSlotOptions, getPreviewPalettes, loadPaletteLibrary, normalizePalette } from '../resourceEditors/paletteLibrary';
 import { clearImageCache, loadCachedGbaImage } from '@/utils/imageCache';
@@ -348,28 +347,8 @@ const GameElement: React.FC<GameElementProps> = ({ sceneElement, sceneObjectSnap
   const pendingEventCount = useMemo(() => countSceneAttention(sceneElement, settings), [sceneElement, settings]);
   useEffect(() => {
     let mounted = true;
-    void Promise.all([loadCachedProjectResource(settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '', 'common-fonts', () => window.electronAPI.getCommonFontImages()), fetchCachedProjectImages('fonts', settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '')]).then(async ([images, fontsResponse]: [Record<string, string>, any]) => {
-      const sources = { ...(images ?? {}) };
-      const customByFont: Array<[PreviewFontId, string | null | undefined]> = [
-        ['fixed8x8', settings?.font8x8Image],
-        ['fixed8x16', settings?.font8x16Image],
-        ['variable8x8', settings?.font8x8VariablesImage],
-        ['variable8x16', settings?.font8x16VariablesImage],
-        ['variable16x16', settings?.font16x16VariablesImage],
-      ];
-      if (fontsResponse?.status === 'success') {
-        customByFont.forEach(([font, filename]) => {
-          if (filename) { const resolved = imageAssetFilenameFromResponse(fontsResponse, filename); sources[PREVIEW_FONTS[font].image] = resolved ? `${fontsResponse.localPath}/${resolved}` : ''; }
-        });
-      }
-      const processed = await Promise.all(
-        Object.entries(sources).map(async ([name, source]) => {
-          const canvas = await loadMappedFontPreview(source);
-          return [name, canvas?.toDataURL('image/png') ?? source] as const;
-        }),
-      );
-
-      if (mounted) setCommonFontImages(Object.fromEntries(processed));
+    void projectFontPreview(settings, settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '').then(({ previews }) => {
+      if (mounted) setCommonFontImages(previews);
     }).catch(() => undefined);
     return () => { mounted = false; };
   }, [settings?.font8x8Image, settings?.font8x16Image, settings?.font8x8VariablesImage, settings?.font8x16VariablesImage, settings?.font16x16VariablesImage, assetReloadVersion, settingUtils.projectPathFile]);
@@ -881,7 +860,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
         sourcePath,
         visible: !userSettings.hiddenBackgroundLayers?.includes(`${sceneElement.id}:${lbg.layerId}`),
       }));
-    }).filter((image): image is Promise<{ image: HTMLCanvasElement | null; counterImage: HTMLCanvasElement | null; layerId: number; backgroundId?: string; x: number; y: number; sourcePath: string; visible: boolean }> => image !== null);
+    }).filter(image => image !== null);
 
     // BACKGROUNDS END
 
@@ -1715,7 +1694,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
       if (prefab.type === 'actor') {
         const pointX = Math.floor(x / 16) * 16 + 8;
         const pointY = y + 4;
-        const actor = { ...prefab.actor, id, actorId: id, prefabId: prefab.id, name: prefab.name, x: pointX, y: pointY, width: 16, height: 8, anchor: 'center', direction: 'right',
+        const actor: ISceneActor = { ...prefab.actor, id, actorId: id, prefabId: prefab.id, name: prefab.name, x: pointX, y: pointY, width: 16, height: 8, anchor: 'center', direction: 'right',
           onInteractScript: clonePrefabEvents(prefab.actor?.onInteractScript) ?? [], onInitScript: clonePrefabEvents(prefab.actor?.onInitScript) ?? [], onUpdateScript: clonePrefabEvents(prefab.actor?.onUpdateScript) ?? [] };
         const updated = { ...sceneElement, actors: [...(sceneElement.actors ?? []), actor], _saved: false };
         setElementSelected(updated);
@@ -1724,7 +1703,8 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
       } else {
         const template = prefab.trigger ?? {};
         const width = Math.max(8, Number(template.width) || 32), height = Math.max(8, Number(template.height) || 32);
-        const trigger = { ...template, id, sceneId: sceneElement.id, prefabId: prefab.id, name: prefab.name, x: Math.min(x, Math.max(0, sceneElement.width - width)), y: Math.min(y, Math.max(0, sceneElement.height - height)), width, height,
+        const trigger: ISceneTrigger = { ...template, activation: template.activation ?? 'enter', enabled: template.enabled ?? true,
+          once: template.once ?? false, cooldownFrames: template.cooldownFrames ?? 0, id, sceneId: sceneElement.id, prefabId: prefab.id, name: prefab.name, x: Math.min(x, Math.max(0, sceneElement.width - width)), y: Math.min(y, Math.max(0, sceneElement.height - height)), width, height,
           onEnterScript: clonePrefabEvents(template.onEnterScript) ?? [], onLeaveScript: clonePrefabEvents(template.onLeaveScript) ?? [], onInteractScript: clonePrefabEvents(template.onInteractScript) ?? [], onInitScript: clonePrefabEvents(template.onInitScript) ?? [], onUpdateScript: clonePrefabEvents(template.onUpdateScript) ?? [] };
         const updated = { ...sceneElement, triggers: [...(sceneElement.triggers ?? []), trigger], _saved: false };
         setElementSelected(updated);
@@ -1835,9 +1815,9 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
       // Actors are anchored at their centre. A 16×8 actor therefore expands
       // evenly around the grid origin rather than drifting right/down.
       const actorId = uuidv4();
-        const actor = { id: actorId, actorId, name: `Actor ${(sceneElement.actors?.length ?? 0) + 1}`, x: Math.floor(x / 16) * 16 + 8, y: y + 4, width: 16, height: 8, anchor: 'center', direction: 'right', collideActors: true, spriteId: spriteResources[0]?.id };
+      const actor: ISceneActor = { id: actorId, actorId, name: `Actor ${(sceneElement.actors?.length ?? 0) + 1}`, x: Math.floor(x / 16) * 16 + 8, y: y + 4, width: 16, height: 8, anchor: 'center', direction: 'right', collideActors: true, spriteId: spriteResources[0]?.id };
       update({ actors: [...(sceneElement.actors ?? []), actor] });
-      setSettingUtils(previous => ({ ...previous, activeSceneObject: { sceneId: sceneElement.id, type: 'actor', id: actor.id }, activeTriggerId: null }));
+      setSettingUtils(previous => ({ ...previous, activeSceneObject: { sceneId: sceneElement.id, type: 'actor', id: actorId }, activeTriggerId: null }));
       return;
     }
     if (tool === 'add' && subTool === 'Trigger') {
@@ -2711,7 +2691,8 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
           const font = (PREVIEW_FONTS[args.font as PreviewFontId] ? args.font : 'variable8x16') as PreviewFontId;
           const metrics = PREVIEW_FONTS[font];
           const value = String(variable?.initialValue ?? '');
-          const source = commonFontImages[metrics.image] ?? '/common_variable_8x16_font.png';
+          const source = commonFontImages[metrics.image];
+          if (!source) return null;
           const sceneWidth = Math.max(1, Number(sceneElement.width) || canvasRef.current?.width || 1);
           const sceneHeight = Math.max(1, Number(sceneElement.height) || canvasRef.current?.height || 1);
           const cameraX = ((Number(sceneElement.cameraPosition?.x ?? 0) % sceneWidth) + sceneWidth) % sceneWidth;
@@ -2729,7 +2710,8 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
           const args = event.args ?? {};
           const font = (PREVIEW_FONTS[args.font as PreviewFontId] ? args.font : 'fixed8x16') as PreviewFontId;
           const metrics = PREVIEW_FONTS[font];
-          const source = commonFontImages[metrics.image] ?? '/common_fixed_8x16_font.png';
+          const source = commonFontImages[metrics.image];
+          if (!source) return null;
           const sceneWidth = Math.max(1, Number(sceneElement.width) || canvasRef.current?.width || 1);
           const sceneHeight = Math.max(1, Number(sceneElement.height) || canvasRef.current?.height || 1);
           const cameraX = ((Number(sceneElement.cameraPosition?.x ?? 0) % sceneWidth) + sceneWidth) % sceneWidth;

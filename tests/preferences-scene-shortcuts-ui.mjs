@@ -11,7 +11,7 @@ function visit(node) { if (ts.isVariableDeclaration(node) && node.name.getText(s
 visit(source); assert.ok(handler);
 const bundle = await build({ stdin: { resolveDir: path.resolve('src/renderer/frontend/src'), loader: 'tsx', contents: `
 import React,{useState,useEffect}from'react';import{createRoot}from'react-dom/client';import{App,ConfigProvider}from'antd';
-import PreferencesModal from './components/PreferencesModal';import{I18nProvider}from'./i18n/I18n';import{isModalOpen}from'./utils/isModalOpen';import{ETypeScene}from'./providers/contexts/interfaces/ISceneElement';
+import {isTextEditingTarget} from './utils/isTextEditingTarget';import PreferencesModal from './components/PreferencesModal';import{I18nProvider}from'./i18n/I18n';import{isModalOpen}from'./utils/isModalOpen';import{ETypeScene}from'./providers/contexts/interfaces/ISceneElement';
 window.electronAPI=new Proxy({loadPreferences:async()=>({sceneObjectSnapSize:8}),getCpuCount:async()=>4},{get:(target,key)=>target[key]??(async()=>undefined)});
 function Harness(){const[open,setOpen]=useState(false),[settingUtils,setSettingUtils]=useState({tileEditSceneId:'105a9686-2e3f-487e-b226-4627594d34b3',tileEditLayerId:4,activeButton:'select',activeSubButton:''});
 const selectedScene={id:settingUtils.tileEditSceneId,sceneType:'Adventure'},scenes=[selectedScene],settingUtilsRef={current:settingUtils};

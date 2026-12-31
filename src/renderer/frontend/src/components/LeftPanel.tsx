@@ -6,7 +6,7 @@ import useAppContexts from '@/providers/contexts/AppContexts';
 import { matchesSceneSearch, sceneSearchAfterSelection } from '@/utils/sceneSearch';
 import { ETypeScene, ISceneSettings } from '@/providers/contexts/interfaces/ISceneElement';
 import { AudioMutedOutlined, EyeOutlined, EyeInvisibleOutlined, SoundOutlined, CaretRightOutlined, CopyOutlined, CustomerServiceOutlined, PlusOutlined, SearchOutlined, SwapOutlined } from '@/components/common/EditorIcons';
-import { ChevronDown, ChevronLeft, ChevronRight, File, Folder, Layers, Plus, Search, Settings, TriangleAlert, UserRound, Zap } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, File as FileIcon, Folder, Layers, Plus, Search, Settings, TriangleAlert, UserRound, Zap } from 'lucide-react';
 import { Button, Collapse, Divider, Dropdown, Flex, Input, Layout, List, message, Space, Splitter, Tooltip, Tree, TreeDataNode, Typography } from 'antd';
 import React, { Key, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
@@ -245,7 +245,7 @@ const SceneLeftPanel: React.FC<{ showScriptsAndVariables?: boolean }> = ({ showS
   ) : null; }
   const treeDataScripts: TreeDataNode[] = scripts.scripts.filter(script => isActiveProjectEntry(script) && (!searchTerms.scripts || (script.name || '').toLowerCase().includes(searchTerms.scripts.toLowerCase()))).map(script => ({
     key: script.id,
-    title: <Flex align="center" style={{ width: '100%', paddingRight: 4 }}><Text ellipsis style={{ marginLeft: 5, flex: 1, minWidth: 0 }}><File size="1em" /> {script.name}</Text>{attentionIndicator(countScriptAttention(script), `script-${script.id}`)}</Flex>,
+    title: <Flex align="center" style={{ width: '100%', paddingRight: 4 }}><Text ellipsis style={{ marginLeft: 5, flex: 1, minWidth: 0 }}><FileIcon size="1em" /> {script.name}</Text>{attentionIndicator(countScriptAttention(script), `script-${script.id}`)}</Flex>,
   }));
 
   const genExtra = () => (
@@ -480,6 +480,7 @@ const SceneLeftPanel: React.FC<{ showScriptsAndVariables?: boolean }> = ({ showS
     const objectMatch = /^(actor|trigger):([^:]+):(.+)$/.exec(key);
     if (objectMatch) {
       const [, type, sceneId, id] = objectMatch;
+      if (type !== 'actor' && type !== 'trigger') return;
       const scene = scenes.find(item => item.id === sceneId);
       if (!scene) return;
       const currentSceneIds = settingUtils.selectedSceneIds ?? (elementSelected?.id ? [elementSelected.id] : []);
@@ -618,7 +619,7 @@ const SceneLeftPanel: React.FC<{ showScriptsAndVariables?: boolean }> = ({ showS
                       showIcon
                       showLine={{ showLeafIcon: false }}
                       switcherIcon={({ expanded }) => navigationChevron(expanded)}
-                      // icon={<File size="1em" />}
+                      // icon={<FileIcon size="1em" />}
                       height={Math.max(0, treeHeightScripts - (searchOpen.scripts ? 30 : 0))}
                       treeData={treeDataScripts}
                       defaultExpandAll

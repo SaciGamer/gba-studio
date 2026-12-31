@@ -1,3 +1,4 @@
+import { joinLocalAssetPath } from '@/utils/localAssetUrl';
 import PaletteColorPicker from '../PaletteColorPicker';
 import { initialPlayerSpriteId } from '../../../../../shared/playerSprite';
 import ActorCopyPropertiesFields from './ActorCopyPropertiesFields';
@@ -18,7 +19,7 @@ import CoordinateInputs from './CoordinateInputs';
 import { coordinatePixels, coordinateScale } from '../../../../../shared/events/coordinateUnits';
 import { withDefaultInputMap } from '../../../../../shared/inputMap';
 import { WarningField } from '../WarningIndicator';
-import { loadMusicAssets, loadSoundAssets, loadTrackerMusicProjects, musicAssetStem } from '@/utils/projectAssetCache';
+import { loadMusicAssets, loadSoundAssets, loadTrackerMusicProjects, musicAssetStem, fetchCachedProjectImages, projectImageUrl } from '@/utils/projectAssetCache';
 import { getMenuLayout, getMenuLayoutIssues, menuOptionCell, MENU_MAX_OPTIONS, MENU_MAX_PROMPT_CHARACTERS } from '../../../../../shared/menuLayout';
 import { dialogueSpriteCount, LONG_DIALOGUE_MAX_BYTES, menuSpriteCount } from '../../../../../shared/dialogueSpriteBudget';
 import { spotlightEdgeExpansion, spotlightGeometry, spotlightSpriteBudget } from '../../../../../shared/spotlightSpriteBudget';
@@ -53,7 +54,7 @@ import cursorImage from '@/img/cursor.png';
 import { DEFAULT_DIALOGUE_PAUSE_ICON, DIALOGUE_MAX_BYTES, truncateUtf8, utf8ByteLength } from '@/utils/dialogueText';
 import { fontCharacterWidth as metricCharacterWidth, fontGlyphIndex as metricGlyphIndex, measureFontText, PREVIEW_FONTS, type PreviewFontId } from '@/utils/fontMetrics';
 import { getPaletteIndexZeroColor, loadPaletteTransparentImage } from '@/utils/paletteTransparency';
-import { loadMappedFontPreview } from '@/utils/mappedFontPreview';
+import { projectFontPreview } from '@/utils/projectFontPreview';
 import { sanitizeMappedFontText, unsupportedMappedFontCharacters } from '../../../../../shared/mappedFontGlyphs';
 import { mergeEventArgs } from '../../../../../shared/events/sceneReferenceCleanup';
 import { generateEventSoundSamples, GENERATED_SOUND_SAMPLE_RATE } from '../../../../../shared/events/generatedEventSound';
@@ -133,7 +134,7 @@ export function FontOptionPreview({ font, fontSources, paletteColors }: { font: 
   const scale = Math.max(1, Math.min(2, 56 / Math.max(1, width), 24 / metrics.glyphHeight));
   return <span dir="ltr" style={{ width: 56, height: 28, flex: '0 0 56px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: paletteColors[metrics.image] ?? 'transparent', borderRadius: 4, overflow: 'hidden' }}>
     <span style={{ display: 'flex', alignItems: 'center', height: Math.min(24, metrics.glyphHeight * scale) }}>
-      {Array.from(text).map((character, index) => <span key={`${character}-${index}`} style={{ width: selectedFontCharacterWidth(font, character) * scale, height: metrics.glyphHeight * scale, flex: `0 0 ${selectedFontCharacterWidth(font, character) * scale}px`, backgroundImage: `url(${fontSources[metrics.image] ?? '/common_variable_8x16_font.png'})`, backgroundRepeat: 'no-repeat', backgroundSize: `${metrics.glyphWidth * scale}px auto`, backgroundPosition: `0 -${selectedFontGlyphIndex(character) * metrics.glyphHeight * scale}px`, imageRendering: 'pixelated' }} />)}
+      {Array.from(text).map((character, index) => <span key={`${character}-${index}`} style={{ width: selectedFontCharacterWidth(font, character) * scale, height: metrics.glyphHeight * scale, flex: `0 0 ${selectedFontCharacterWidth(font, character) * scale}px`, backgroundImage: fontSources[metrics.image] ? `url(${fontSources[metrics.image]})` : undefined, backgroundRepeat: 'no-repeat', backgroundSize: `${metrics.glyphWidth * scale}px auto`, backgroundPosition: `0 -${selectedFontGlyphIndex(character) * metrics.glyphHeight * scale}px`, imageRendering: 'pixelated' }} />)}
     </span>
   </span>;
 }
@@ -196,17 +197,21 @@ function GlyphPreviewCanvas({ font, fontSources, runs, width, height }: { font: 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const previewKey = useId();
   const metrics = PREVIEW_FONTS[font];
-  const source = fontSources[metrics.image] ?? '/common_variable_8x16_font.png';
+  const source = fontSources[metrics.image];
   const signature = JSON.stringify([font, source, width, height, runs]);
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    if (!source) {
+      canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
     // Assigning canvas dimensions clears its bitmap even when the size is
     // unchanged. Preserve the previous frame while the worker draws the next.
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
     let cancelled = false;
-    let cancelRender = () => undefined;
+    let cancelRender: () => void = () => {};
     void renderGlyphPreview(canvas, previewKey, font, source, width, height, runs).then(cancel => {
       if (cancelled) cancel();
       else cancelRender = cancel;
@@ -314,12 +319,28 @@ function clipMenuOption(option: string, font: PreviewFontId, width: number): str
   return clipped;
 }
 
-export function ChoiceMenuPreview({ eventId = '', args, anchor, frameSource, fontSources, cursorSource, selectedIndex, supportsColumns = true, backgroundColor = '#fff' }: { eventId?: string; args: Record<string, any>; anchor: DOMRect; frameSource: string; fontSources: Record<string, string>; cursorSource: string; selectedIndex: number; supportsColumns?: boolean; backgroundColor?: string }) {
+type ChoiceMenuArgs = {
+  dialogueFont?: string;
+  prompt?: string;
+  optionA?: string;
+  optionB?: string;
+  options?: string[];
+  verticalAlign?: 'top' | 'center' | 'bottom';
+  horizontalAlign?: 'left' | 'center' | 'right';
+  showFrame?: boolean;
+  rtl?: boolean;
+  showTitle?: boolean;
+  columns?: number;
+  position?: import('../../../../../shared/menuLayout').MenuPosition;
+  optionOrder?: string;
+};
+
+export function ChoiceMenuPreview({ eventId = '', args, anchor, frameSource, fontSources, cursorSource, selectedIndex, supportsColumns = true, backgroundColor = '#fff' }: { eventId?: string; args: ChoiceMenuArgs; anchor: DOMRect; frameSource: string; fontSources: Record<string, string>; cursorSource: string; selectedIndex: number; supportsColumns?: boolean; backgroundColor?: string }) {
   const { t } = useI18n();
   const promptDraft = useLivePreviewDraft(eventId, 'prompt');
   const optionADraft = useLivePreviewDraft(eventId, 'optionA');
   const optionBDraft = useLivePreviewDraft(eventId, 'optionB');
-  const liveArgs = { ...args, prompt: promptDraft ?? args.prompt, optionA: optionADraft ?? args.optionA, optionB: optionBDraft ?? args.optionB };
+  const liveArgs: ChoiceMenuArgs = { ...args, prompt: promptDraft ?? args.prompt, optionA: optionADraft ?? args.optionA, optionB: optionBDraft ?? args.optionB };
   const placement = useEventPreviewPosition(anchor, 240, 160);
   const layout = getMenuLayout(liveArgs, supportsColumns);
   const selected = Math.min(selectedIndex, Math.max(0, layout.options.length - 1));
@@ -700,7 +721,8 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
   const { t } = useI18n();
   const eventScript = useContext(EventScriptContext);
   const self = useActorSelf();
-  const { elementSelected, scenes: allScenes, scripts: reusableScripts, variables: globalVariables, settings, settingUtils, spriteResources, prefabs } = useAppContexts();
+  const { elementSelected: selectedResource, scenes: allScenes, scripts: reusableScripts, variables: globalVariables, settings, settingUtils, spriteResources, prefabs } = useAppContexts();
+  const elementSelected = selectedResource?._resourceType === 'scene' ? selectedResource : null;
   const parameters = useScriptParameterVariables();
   const variables = { variables: [...parameters, ...globalVariables.variables.filter(isActiveProjectEntry)] };
   const { scene: eventScene } = useEventScene();
@@ -743,7 +765,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
   const [assetReloadVersion, setAssetReloadVersion] = useState(0);
   useEffect(() => {
     let cancelled = false;
-    void window.electronAPI.fetchImages('ui').then((response: any) => {
+    void fetchCachedProjectImages('ui', settingUtils.projectPathFile ?? '').then((response: any) => {
       if (!cancelled) {
         setDialogueUiLocalPath(response?.status === 'success' ? response.localPath ?? '' : '');
         setDialogueUiAssets(imageAssetFiles(response));
@@ -755,10 +777,10 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
     let cancelled = false;
     setDialogueCursorSource('');
     const loadCursor = async () => {
-      const response = await window.electronAPI.fetchImages('ui').catch(() => null);
+      const response = await fetchCachedProjectImages('ui', settingUtils.projectPathFile ?? '').catch(() => null);
       const filename = imageAssetFilenameFromResponse(response, settings?.uiCursorImage || 'cursor.png');
       const projectSource = response?.status === 'success' && response.localPath && response.fileImages?.includes(filename)
-        ? `${response.localPath.replace(/[\\/]+$/, '')}/${filename}` : '';
+        ? projectImageUrl(response, filename ?? '') : '';
       const source = projectSource || (settings?.uiCursorImage ? '' : cursorImage);
       if (!source) return;
       const canvas = await loadPaletteTransparentImage(source);
@@ -814,10 +836,10 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
       return;
     }
     let cancelled = false;
-    void window.electronAPI.fetchImages('ui').then((response: any) => {
+    void fetchCachedProjectImages('ui', settingUtils.projectPathFile ?? '').then((response: any) => {
       if (cancelled || response?.status !== 'success') return;
       const filename = imageAssetFilenameFromResponse(response, selectedFrame);
-      if (filename && response.localPath) setDialogueFrameSource(`${response.localPath.replace(/[\\/]+$/, '')}/${filename}`);
+      if (filename && response.localPath) setDialogueFrameSource(projectImageUrl(response, filename ?? ''));
     }).catch(() => undefined);
     return () => { cancelled = true; };
   }, [settings?.uiFrameImage, assetReloadVersion]);
@@ -899,7 +921,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
   }, [spriteResources, spriteImagePaths, event.command]);
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([window.electronAPI.fetchImages('emotes'), window.electronAPI.fetchImages('sprites'), window.electronAPI.fetchImages('avatars')]).then(async ([emotes, sprites, avatars]: [any, any, any]) => {
+    void Promise.all([fetchCachedProjectImages('emotes', settingUtils.projectPathFile ?? ''), fetchCachedProjectImages('sprites', settingUtils.projectPathFile ?? ''), fetchCachedProjectImages('avatars', settingUtils.projectPathFile ?? '')]).then(async ([emotes, sprites, avatars]: [any, any, any]) => {
       setEmoteFiles(emotes?.status === 'success' ? emotes.fileImages ?? [] : []);
       setEmoteIdsByName(Object.fromEntries(imageAssetFiles(emotes).map(asset => [asset.name, emotes.assets ? asset.id : sanitizeEmoteId(asset.name)])));
       const avatarIds = Object.fromEntries(imageAssetFiles(avatars).map(asset => [asset.name, asset.id]));
@@ -922,7 +944,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
       setAvatarDimensions({});
       const dimensions: Record<string, { width: number; height: number }> = {};
       const processedAvatars = await Promise.all(files.map(async filename => {
-        const source = avatarPath ? `${avatarPath.replace(/[\\/]+$/, '')}/${filename}` : '';
+        const source = avatarPath ? projectImageUrl(avatars, filename) : '';
         if (!source) return [filename, ''] as const;
         const processed = await loadPaletteTransparentImage(source);
         if (processed) dimensions[filename] = dimensions[avatarIds[filename] ?? filename] = { width: processed.width, height: processed.height };
@@ -934,7 +956,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
       }
       const paths: Record<string, string> = {};
       if (sprites?.status === 'success' && sprites.localPath) {
-        for (const file of sprites.fileImages ?? []) paths[file.toLowerCase()] = `${sprites.localPath.replace(/[\\/]+$/, '')}/${file}`;
+        for (const file of sprites.fileImages ?? []) paths[file.toLowerCase()] = projectImageUrl(sprites, file);
       }
       setSpriteImagePaths(paths);
     }).catch(() => { if (!cancelled) { setEmoteFiles([]); setEmoteImagePath(''); setAvatarFiles([]); setAvatarImagePath(''); setAvatarPreviewSources({}); setSpriteImagePaths({}); } });
@@ -942,26 +964,9 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
   }, [assetReloadVersion, event.command]);
   useEffect(() => {
     let mounted = true;
-    void Promise.all([window.electronAPI.getCommonFontImages(), window.electronAPI.fetchImages('fonts')]).then(async ([images, fontsResponse]: [Record<string, string>, any]) => {
-      const sources = { ...(images ?? {}) };
-      const customByFont: Array<[PreviewFontId, string | null | undefined]> = [
-        ['fixed8x8', settings?.font8x8Image],
-        ['fixed8x16', settings?.font8x16Image],
-        ['variable8x8', settings?.font8x8VariablesImage],
-        ['variable8x16', settings?.font8x16VariablesImage],
-        ['variable16x16', settings?.font16x16VariablesImage],
-      ];
-      if (fontsResponse?.status === 'success') {
-        customByFont.forEach(([font, filename]) => {
-          if (filename) { const resolved = imageAssetFilenameFromResponse(fontsResponse, filename); sources[PREVIEW_FONTS[font].image] = resolved ? `${fontsResponse.localPath}/${resolved}` : ''; }
-        });
-      }
-      const processed = await Promise.all(Object.entries(sources).map(async ([name, source]) => {
-        const canvas = await loadMappedFontPreview(source);
-        return [name, canvas?.toDataURL('image/png') ?? source] as const;
-      }));
+    void projectFontPreview(settings, settingUtils.projectPathFile ?? '').then(async ({ sources, previews }) => {
       if (!mounted) return;
-      setFontSources(Object.fromEntries(processed));
+      setFontSources(previews);
       const colors = await Promise.all(Object.entries(sources).map(async ([name, source]) => [name, await getPaletteIndexZeroColor(source)] as const));
       if (mounted) setFontPaletteColors(Object.fromEntries(colors.filter(([, color]) => Boolean(color)) as Array<[string, string]>));
     }).catch(() => undefined);
@@ -1165,13 +1170,13 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
   const actorEntries = [
     ['__PLAYER__', { value: '__PLAYER__', label: t("values.player") }] as const,
     ...(elementSelected?.actors ?? [])
-      .filter(actor => Boolean(actor.id))
+      .filter((actor): actor is typeof actor & { id: string } => Boolean(actor.id))
       .map(actor => [actor.id, { value: actor.id, label: actor.name ?? actor.actorId ?? actor.id }] as const),
   ];
   const actors = Array.from(new Map(actorEntries).values());
   const spriteImageForActor = (actorId: string) => {
     const spriteId = actorId === '__PLAYER__'
-      ? initialPlayerSpriteId(elementSelected, settings)
+      ? initialPlayerSpriteId(elementSelected ?? undefined, settings)
       : elementSelected?.actors?.find(actor => actor.id === actorId)?.spriteId;
     if (!spriteId) return undefined;
     const spriteResource = (spriteResources ?? []).find((sprite: any) => sprite.id === spriteId);
@@ -1196,7 +1201,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
     ? elementSelected?.actors?.find(actor => actor.id === activeSceneObject.id)
     : undefined;
   const emoteActorOptions = [
-    ...self.options.map(option => ({ ...option, image: activeActor ? spriteImageForActor(activeActor.id) : undefined })),
+    ...self.options.map(option => ({ ...option, image: activeActor?.id ? spriteImageForActor(activeActor.id) : undefined })),
     ...actors.map(actor => ({ ...actor, image: spriteImageForActor(actor.value) })),
   ];
   const renderActorOption = (value: string, label: React.ReactNode) => {
@@ -1223,7 +1228,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
     const clip = initialClip ?? idle?.clip ?? state?.animations[0];
     if (!sprite || !state || !clip) return undefined;
     const direction = args.overrideDirection === true ? args.direction ?? 'down' : 'down';
-    return { sprite, ...directionalImageClip(state, clip, direction), source: `${folderPath.replace(/[\\/]+$/, '')}/${encodeURIComponent(file)}`,
+    return { sprite, ...directionalImageClip(state, clip, direction), source: joinLocalAssetPath(folderPath, file),
       speed: initialClip ? args.initialAnimationSpeed ?? sprite.playerAnimSpeed ?? 6 : sprite.playerAnimSpeed ?? 6,
       mode: initialClip && args.initialAnimationMode === 'once' ? 'once' : 'loop',
       reverse: Boolean(initialClip && args.initialAnimationReverse) };
@@ -1300,7 +1305,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
   const emoteOptions = emoteFiles.map(file => ({
     file, size: emoteFileSize(file),
     value: emoteIdsByName[file] ?? sanitizeEmoteId(file), label: file.replace(/\.[^/.]+$/, ''),
-    image: emotePreviews[file] || (emoteImagePath ? `${emoteImagePath.replace(/[\\/]+$/, '')}/${encodeURIComponent(file)}` : undefined),
+    image: emotePreviews[file] || (emoteImagePath ? joinLocalAssetPath(emoteImagePath, file) : undefined),
     disabled: emoteFileSize(file) !== emoteSize,
   }));
   const renderEmoteOption = (value: string, label: React.ReactNode) => {
@@ -1308,7 +1313,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
     return pickerOption(option?.image, label ?? option?.label ?? value);
   };
   const emoteSelect = <Select aria-label={t('dialogue.events.emote')} showSearch allowClear optionFilterProp="label"
-    optionRender={option => <span style={{ opacity: option.data.disabled ? 0.5 : 1 }}>{renderEmoteOption(String(option.value), option.label)}</span>}
+    optionRender={option => <span style={{ opacity: 'disabled' in option.data && option.data.disabled ? 0.5 : 1 }}>{renderEmoteOption(String(option.value), option.label)}</span>}
     labelRender={({ value, label }) => renderEmoteOption(String(value), label)} style={{ width: '100%' }} value={args.emoteId || undefined}
     options={groupImageOptionsBySize(emoteOptions, [8, 16, 32])}
     placeholder={emoteFiles.length ? t("dialogue.events.selectEmote") : t("dialogue.events.noImagesInAssetsEmotes")} onChange={emoteId => update({ emoteId: emoteId ?? '', size: String(emoteSize), animateOnShow: false, initialStateId: '', initialAnimationId: '' })} />;
@@ -1319,7 +1324,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
       file, size,
       value: avatarIdsByName[file] ?? file,
       label: file.replace(/\.[^/.]+$/, ''),
-      image: avatarImagePath ? `${avatarImagePath.replace(/[\\/]+$/, '')}/${encodeURIComponent(file)}` : undefined,
+      image: avatarImagePath ? joinLocalAssetPath(avatarImagePath, file) : undefined,
       disabled: size !== (Number(args.avatarSize) === 32 ? 32 : 16),
     };
   });
@@ -1328,7 +1333,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
     const sprite = option && animatedAsset('avatars', option.file);
     const clip = uiImageStates(sprite)[0]?.animations[0];
     const image = sprite && clip && avatarImagePath && option
-      ? <UiImageClipPreview sprite={sprite} clip={clip} source={`${avatarImagePath.replace(/[\\/]+$/, '')}/${encodeURIComponent(option.file)}`} mode="frame" speed={0} maxSize={28} />
+      ? <UiImageClipPreview sprite={sprite} clip={clip} source={joinLocalAssetPath(avatarImagePath, option.file)} mode="frame" speed={0} maxSize={28} />
       : option?.image;
     return <span style={{ display: 'inline-flex', filter: option?.disabled ? 'grayscale(1)' : undefined, opacity: option?.disabled ? .45 : 1 }}>{pickerOption(image, label ?? option?.label ?? value)}</span>;
   };
@@ -1649,7 +1654,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
       </Form>;
     case EEvents.SHOW_EMOTE: {
       const actorId = !args.actorId || args.actorId === '__SELF__' ? activeActor?.id : args.actorId;
-      const actorSpriteId = actorId === '__PLAYER__' ? initialPlayerSpriteId(elementSelected, settings)
+      const actorSpriteId = actorId === '__PLAYER__' ? initialPlayerSpriteId(elementSelected ?? undefined, settings)
         : elementSelected?.actors?.find(actor => actor.id === actorId)?.spriteId;
       const actor = (spriteResources ?? []).find(sprite => sprite.id === actorSpriteId);
       const source = selectedEmoteFile && emotePreviews[selectedEmoteFile];
@@ -1862,7 +1867,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
     case EEvents.ACTOR_SET_DIRECTION:
       return <Form layout="vertical"><Form.Item label={t('events.visual.actor')}><Select aria-label={t('events.visual.actor')} showSearch optionFilterProp="label" value={args.actorId ?? '__PLAYER__'} options={emoteActorOptions} onChange={actorId => update({ actorId })} /></Form.Item>
         <Form.Item label={t('values.direction')}>
-          <DirectionRadioGroup role="radiogroup" aria-label={t('values.direction')} buttonStyle="solid" style={{ width: '100%' }} value={args.direction ?? 'down'} onChange={event => update({ direction: event.target.value })}>
+          <DirectionRadioGroup aria-label={t('values.direction')} buttonStyle="solid" style={{ width: '100%' }} value={args.direction ?? 'down'} onChange={event => update({ direction: event.target.value })}>
             {([['left', CaretLeftFilled], ['up', CaretUpFilled], ['down', CaretDownFilled], ['right', CaretRightFilled]] as const).map(([direction, Icon]) =>
               <Radio.Button key={direction} value={direction} aria-label={t(`values.direction.${direction}`)} style={{ flex: 1, minWidth: 0, textAlign: 'center' }}><Icon /></Radio.Button>
             )}
@@ -1985,7 +1990,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
         {uiElementPreviewAnchor && selected && previewSource && clip && (plays || action === 'frame') && <UiElementPreview
           eventId={event.id} anchor={uiElementPreviewAnchor} text="" x={120 - (selected.size ?? 16) / 2} y={80 - (selected.size ?? 16) / 2}
           font="fixed8x16" fontSources={fontSources} backgroundColor={previewBackground}
-          spriteClip={{ sprite: selected.sprite, source: `${previewSource.replace(/[\\/]+$/, '')}/${encodeURIComponent(selected.file)}`, clip,
+          spriteClip={{ sprite: selected.sprite, source: joinLocalAssetPath(previewSource, selected.file), clip,
             speed: previewNumericLiteral(args.speed, 6, 0, 60), mode: action === 'frame' ? 'frame' : action === 'once' ? 'once' : 'loop',
             frame: args.frame, reverse: plays && args.reverse === true }} />}
       </div>;
@@ -2107,7 +2112,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
       const imageSource = (kind: 'cursor' | 'frame', value: string) => {
         if (value === defaultImageKey) return kind === 'cursor' ? cursorImage : frameImage;
         return dialogueUiAssets.find(asset => asset.name === value)?.path
-          ?? (dialogueUiLocalPath ? `${dialogueUiLocalPath.replace(/[\\/]+$/, '')}/${value}` : '');
+          ?? (dialogueUiLocalPath ? joinLocalAssetPath(dialogueUiLocalPath, value) : '');
       };
       const renderImagePicker = (kind: 'cursor' | 'frame', label: string) => {
         const value = selectedImage(kind);
@@ -2204,7 +2209,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
       {isMenuEvent && <><Form.Item label={t('events.menu.position')}><Select aria-label={t('events.menu.position')} value={menuLayout.position} options={['dialogue', 'full-screen', 'left', 'right'].map(value => ({ value, label: t(`events.menu.position.${value}`) }))} onChange={position => { const columns = position === 'left' || position === 'right' ? Math.min(2, Number(args.columns) || 1) : Math.max(1, Number(args.columns) || 1); const max = position === 'left' || position === 'right' ? Math.floor((columns * 60 - 16) / 8) * 2 : MENU_MAX_PROMPT_CHARACTERS; update({ position, columns, prompt: Array.from(String(args.prompt ?? '')).slice(0, max).join(''), ...(position === 'full-screen' ? { showFrame: false } : {}) }); }} /></Form.Item><Form.Item label={t('events.menu.columns')}><Segmented aria-label={t('events.menu.columns')} block value={menuLayout.columns} options={menuLayout.position === 'left' || menuLayout.position === 'right' ? [1, 2] : [1, 2, 3, 4]} onChange={columns => update({ columns })} /></Form.Item>{menuLayout.columns > 1 && <Form.Item label={t('events.menu.order')}><Select aria-label={t('events.menu.order')} value={args.optionOrder ?? 'rows'} options={['rows', 'columns'].map(value => ({ value, label: t(`events.menu.order.${value}`) }))} onChange={optionOrder => update({ optionOrder })} /></Form.Item>}</>}
         <Form.Item label={t('events.menu.showTitle')}><Switch aria-label={t('events.menu.showTitle')} checked={args.showTitle !== false} onChange={showTitle => update({ showTitle })} /></Form.Item>
         <Typography.Paragraph type="secondary">{t('events.menu.capacity', { rows: menuLayout.rows, capacity: menuLayout.capacity, pages: menuLayout.pages, max: MENU_MAX_OPTIONS, characters: menuLayout.optionCharacters })}</Typography.Paragraph>
-        <Form.Item label={t('events.menu.prompt', { max: maxMenuTitleCharacters })}><WarningField warning={!!menuWarning('prompt')} message={menuWarning('prompt')}><DebouncedTextField multiline dir={args.rtl === true ? 'rtl' : 'auto'} aria-label={t('events.menu.prompt', { max: maxMenuTitleCharacters })} disabled={args.showTitle === false} rows={2} maxLength={maxMenuTitleCharacters} showCount={{ formatter: ({ value }) => `${Array.from(value).length}/${maxMenuTitleCharacters}` }} value={args.prompt ?? ''} onDraftChange={value => publishLivePreviewDraft(event.id, 'prompt', value)} onCommit={value => { const prompt = Array.from(truncateUtf8(sanitizeWithNotice(value))).slice(0, maxMenuTitleCharacters).join(''); update({ prompt }); return prompt; }} /></WarningField></Form.Item>{event.command === EEvents.MENU_OPEN ? <Form.Item label={t('events.menu.options')}><WarningField warning={!!menuWarning('options')} message={menuWarning('options')}><Select dir={args.rtl === true ? 'rtl' : 'auto'} aria-label={t('events.menu.options')} mode="tags" maxCount={MENU_MAX_OPTIONS} value={Array.isArray(args.options) && args.options.length > 0 ? args.options : choiceOptions} tokenSeparators={[',']} onChange={(options: string[]) => update({ options: options.map(option => truncateUtf8(sanitizeWithNotice(option))), optionA: options[0] ?? '', optionB: options[1] ?? '' })} placeholder={t("dialogue.events.menuOptions")} /></WarningField></Form.Item> : <><Form.Item label={t('events.menu.optionA')}><WarningField warning={!!menuWarning('optionA')} message={menuWarning('optionA')}><DebouncedTextField dir={args.rtl === true ? 'rtl' : 'auto'} aria-label={t('events.menu.optionA')} showCount maxLength={DIALOGUE_MAX_BYTES} value={args.optionA ?? ''} onDraftChange={value => publishLivePreviewDraft(event.id, 'optionA', value)} onCommit={value => { const optionA = truncateUtf8(sanitizeWithNotice(value)); update({ optionA }); return optionA; }} /></WarningField></Form.Item><Form.Item label={t('events.menu.optionB')}><WarningField warning={!!menuWarning('optionB')} message={menuWarning('optionB')}><DebouncedTextField dir={args.rtl === true ? 'rtl' : 'auto'} aria-label={t('events.menu.optionB')} showCount maxLength={DIALOGUE_MAX_BYTES} value={args.optionB ?? ''} onDraftChange={value => publishLivePreviewDraft(event.id, 'optionB', value)} onCommit={value => { const optionB = truncateUtf8(sanitizeWithNotice(value)); update({ optionB }); return optionB; }} /></WarningField></Form.Item></>}<Form.Item label={t('events.menu.initialSelection')}><Select showSearch optionFilterProp="label" aria-label={t('events.menu.initialSelection')} value={Math.min(Number(args.initialSelection ?? 0), Math.max(0, menuLayout.options.length - 1))} options={menuLayout.options.map((label, value) => ({ label: `${value}: ${label}`, value }))} onChange={initialSelection => update({ initialSelection })} /></Form.Item><Form.Item label={t("dialogue.events.resultVariable")}>{variableSelect}</Form.Item><Form.Item label={t("dialogue.events.font")}>{dialogueFontSelect}</Form.Item>{isMenuEvent ? <Flex align="end" gap={16} wrap="wrap"><>{menuLayout.position !== 'full-screen' && <Form.Item label={t("dialogue.events.showFrame")} style={{ marginBottom: 0 }}><Switch aria-label={t("dialogue.events.showFrame")} checked={args.showFrame !== false} onChange={showFrame => update({ showFrame })} /></Form.Item>}<Form.Item label="RTL" style={{ marginBottom: 0 }}><Tooltip title={t('dialogue.events.rtlTooltip')}><Switch aria-label={t("dialogue.events.rtl")} checked={args.rtl === true} onChange={rtl => update({ rtl })} /></Tooltip></Form.Item></></Flex> : <Form.Item label={t("dialogue.events.showFrame")}><Switch checked={args.showFrame !== false} onChange={showFrame => update({ showFrame })} /></Form.Item>}<Form.Item label={t("events.dialogue.alignment")}><Segmented block value={args.horizontalAlign ?? 'left'} options={[{ value: 'left', label: t("events.dialogue.left") }, { value: 'center', label: t("dialogue.events.centered") }, { value: 'right', label: t("events.dialogue.right") }]} onChange={horizontalAlign => update({ horizontalAlign })} /></Form.Item>{(!isMenuEvent || menuLayout.position === 'dialogue') && <Form.Item label={t("dialogue.events.verticalPosition")}><Segmented block value={args.verticalAlign ?? 'bottom'} options={[{ value: 'top', label: t("dialogue.events.top") }, { value: 'center', label: t("music.effects.center") }, { value: 'bottom', label: t("dialogue.events.bottom") }]} onChange={verticalAlign => update({ verticalAlign })} /></Form.Item>}<Form.Item label={t('events.menu.animateChoices')}><Switch checked={args.animate !== false} onChange={animate => update({ animate })} /></Form.Item><Form.Item label={t("values.property.animationSpeed")}><Segmented block value={args.animationSpeed ?? 'medium'} options={[{ value: 'slow', label: t("dialogue.events.slow") }, { value: 'medium', label: t("dialogue.events.medium") }, { value: 'fast', label: t("dialogue.events.fast") }]} onChange={animationSpeed => update({ animationSpeed })} /></Form.Item><Form.Item label={t("dialogue.events.allowCancelWithBOffChoiceRequired")}><Switch checked={args.allowCancel !== false} onChange={allowCancel => update({ allowCancel })} /></Form.Item></Form></div>{dialoguePreview && <ChoiceMenuPreview eventId={event.id} backgroundColor={previewBackground} args={args} anchor={dialoguePreview.anchor} frameSource={dialogueFrameSource} fontSources={fontSources} cursorSource={dialogueCursorSource} selectedIndex={Math.min(Number(args.initialSelection ?? 0), Math.max(0, menuLayout.options.length - 1))} supportsColumns={isMenuEvent} />}</>;
+        <Form.Item label={t('events.menu.prompt', { max: maxMenuTitleCharacters })}><WarningField warning={!!menuWarning('prompt')} message={menuWarning('prompt')}><DebouncedTextField multiline dir={args.rtl === true ? 'rtl' : 'auto'} aria-label={t('events.menu.prompt', { max: maxMenuTitleCharacters })} disabled={args.showTitle === false} rows={2} maxLength={maxMenuTitleCharacters} showCount={{ formatter: ({ value }: { value: string }) => `${Array.from(value).length}/${maxMenuTitleCharacters}` }} value={args.prompt ?? ''} onDraftChange={value => publishLivePreviewDraft(event.id, 'prompt', value)} onCommit={value => { const prompt = Array.from(truncateUtf8(sanitizeWithNotice(value))).slice(0, maxMenuTitleCharacters).join(''); update({ prompt }); return prompt; }} /></WarningField></Form.Item>{event.command === EEvents.MENU_OPEN ? <Form.Item label={t('events.menu.options')}><WarningField warning={!!menuWarning('options')} message={menuWarning('options')}><div dir={args.rtl === true ? 'rtl' : 'auto'}><Select<string[]> style={{ width: '100%' }} aria-label={t('events.menu.options')} mode="tags" maxCount={MENU_MAX_OPTIONS} value={Array.isArray(args.options) && args.options.length > 0 ? args.options : choiceOptions} tokenSeparators={[',']} onChange={(options: string[]) => update({ options: options.map(option => truncateUtf8(sanitizeWithNotice(option))), optionA: options[0] ?? '', optionB: options[1] ?? '' })} placeholder={t("dialogue.events.menuOptions")} /></div></WarningField></Form.Item> : <><Form.Item label={t('events.menu.optionA')}><WarningField warning={!!menuWarning('optionA')} message={menuWarning('optionA')}><DebouncedTextField dir={args.rtl === true ? 'rtl' : 'auto'} aria-label={t('events.menu.optionA')} showCount maxLength={DIALOGUE_MAX_BYTES} value={args.optionA ?? ''} onDraftChange={value => publishLivePreviewDraft(event.id, 'optionA', value)} onCommit={value => { const optionA = truncateUtf8(sanitizeWithNotice(value)); update({ optionA }); return optionA; }} /></WarningField></Form.Item><Form.Item label={t('events.menu.optionB')}><WarningField warning={!!menuWarning('optionB')} message={menuWarning('optionB')}><DebouncedTextField dir={args.rtl === true ? 'rtl' : 'auto'} aria-label={t('events.menu.optionB')} showCount maxLength={DIALOGUE_MAX_BYTES} value={args.optionB ?? ''} onDraftChange={value => publishLivePreviewDraft(event.id, 'optionB', value)} onCommit={value => { const optionB = truncateUtf8(sanitizeWithNotice(value)); update({ optionB }); return optionB; }} /></WarningField></Form.Item></>}<Form.Item label={t('events.menu.initialSelection')}><Select showSearch optionFilterProp="label" aria-label={t('events.menu.initialSelection')} value={Math.min(Number(args.initialSelection ?? 0), Math.max(0, menuLayout.options.length - 1))} options={menuLayout.options.map((label, value) => ({ label: `${value}: ${label}`, value }))} onChange={initialSelection => update({ initialSelection })} /></Form.Item><Form.Item label={t("dialogue.events.resultVariable")}>{variableSelect}</Form.Item><Form.Item label={t("dialogue.events.font")}>{dialogueFontSelect}</Form.Item>{isMenuEvent ? <Flex align="end" gap={16} wrap="wrap"><>{menuLayout.position !== 'full-screen' && <Form.Item label={t("dialogue.events.showFrame")} style={{ marginBottom: 0 }}><Switch aria-label={t("dialogue.events.showFrame")} checked={args.showFrame !== false} onChange={showFrame => update({ showFrame })} /></Form.Item>}<Form.Item label="RTL" style={{ marginBottom: 0 }}><Tooltip title={t('dialogue.events.rtlTooltip')}><Switch aria-label={t("dialogue.events.rtl")} checked={args.rtl === true} onChange={rtl => update({ rtl })} /></Tooltip></Form.Item></></Flex> : <Form.Item label={t("dialogue.events.showFrame")}><Switch checked={args.showFrame !== false} onChange={showFrame => update({ showFrame })} /></Form.Item>}<Form.Item label={t("events.dialogue.alignment")}><Segmented block value={args.horizontalAlign ?? 'left'} options={[{ value: 'left', label: t("events.dialogue.left") }, { value: 'center', label: t("dialogue.events.centered") }, { value: 'right', label: t("events.dialogue.right") }]} onChange={horizontalAlign => update({ horizontalAlign })} /></Form.Item>{(!isMenuEvent || menuLayout.position === 'dialogue') && <Form.Item label={t("dialogue.events.verticalPosition")}><Segmented block value={args.verticalAlign ?? 'bottom'} options={[{ value: 'top', label: t("dialogue.events.top") }, { value: 'center', label: t("music.effects.center") }, { value: 'bottom', label: t("dialogue.events.bottom") }]} onChange={verticalAlign => update({ verticalAlign })} /></Form.Item>}<Form.Item label={t('events.menu.animateChoices')}><Switch checked={args.animate !== false} onChange={animate => update({ animate })} /></Form.Item><Form.Item label={t("values.property.animationSpeed")}><Segmented block value={args.animationSpeed ?? 'medium'} options={[{ value: 'slow', label: t("dialogue.events.slow") }, { value: 'medium', label: t("dialogue.events.medium") }, { value: 'fast', label: t("dialogue.events.fast") }]} onChange={animationSpeed => update({ animationSpeed })} /></Form.Item><Form.Item label={t("dialogue.events.allowCancelWithBOffChoiceRequired")}><Switch checked={args.allowCancel !== false} onChange={allowCancel => update({ allowCancel })} /></Form.Item></Form></div>{dialoguePreview && <ChoiceMenuPreview eventId={event.id} backgroundColor={previewBackground} args={args} anchor={dialoguePreview.anchor} frameSource={dialogueFrameSource} fontSources={fontSources} cursorSource={dialogueCursorSource} selectedIndex={Math.min(Number(args.initialSelection ?? 0), Math.max(0, menuLayout.options.length - 1))} supportsColumns={isMenuEvent} />}</>;
     case EEvents.FOR:
       return <Form layout="vertical">
         <Form.Item label={t("values.variable")}><Select showSearch allowClear style={{ width: '100%' }} value={args.variableId || undefined} options={variableOptions(variables.variables.filter(variable => variable.type === 'number'), t)} placeholder={t("dialogue.events.selectNumericVariable")} onChange={variableId => update({ variableId })} /></Form.Item>

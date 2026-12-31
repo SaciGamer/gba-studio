@@ -14,7 +14,8 @@
   },
   "include": [
     // "vite.config.ts",
-    "./**/*.ts"
+    "./**/*.ts",
+    "../shared/pixelImage/**/*.ts"
   ],
   "exclude": ["node_modules", "dist"]
 }

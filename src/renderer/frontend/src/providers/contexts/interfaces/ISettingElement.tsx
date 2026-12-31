@@ -79,6 +79,7 @@ export interface IMainSettings extends IBaseSettings {
         bossHitPoints?: number;
     };
     controls?: Object[];
+    demoShowMenu?: boolean;
     demoShowFPS?: boolean;
     demoShowCPU?: boolean;
     demoFilter?: string;
