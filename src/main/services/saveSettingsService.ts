@@ -18,6 +18,7 @@ import { ensureProjectIdentity } from './projectIdentity';
 import { archiveProjectResource, atomicProjectWrite } from './atomicProjectFile';
 import { removableProjectSandboxes } from './tempProjectCleanup';
 import { readProjectMetadata, saveApprovedProjectMigration } from './projectMigration';
+import type { ProtectProjectFile } from './pixelImage/transaction';
 
 //Controllers
 const settingsController = SettingsController.getInstance();
@@ -287,10 +288,10 @@ export function saveChanges(dataToSave: any, options: SaveOptions = {}) {
         });
 
         if (options.persistToOriginal === true) {
-            const persistProject = () => {
-                copySandboxToOriginalProject(activeProjectDirectory);
-                syncExplicitResourceChanges(activeProjectDirectory, filesToSave);
-                if (originalProjectDirectory) saveApprovedProjectMigration(originalProjectDirectory, activeProjectDirectory);
+            const persistProject = (protect?: ProtectProjectFile) => {
+                copySandboxToOriginalProject(activeProjectDirectory, protect);
+                syncExplicitResourceChanges(activeProjectDirectory, filesToSave, protect);
+                if (originalProjectDirectory) saveApprovedProjectMigration(originalProjectDirectory, activeProjectDirectory, protect);
             };
             if (workspace && prepared) workspace.persist(prepared.plan,
                 path.basename(settingsUtils.projectPathFile || settingsController.getProjectFile() || 'project.gbaproj'), persistProject);
@@ -359,7 +360,7 @@ function finishProjectSandbox(sandboxRoot: string, sandboxDirectory: string, ori
     }
 }
 
-function copySandboxToOriginalProject(activeProjectDirectory: string) {
+function copySandboxToOriginalProject(activeProjectDirectory: string, protect?: ProtectProjectFile) {
     console.log('..: Synchronizing changed sandbox files with original project directory');
     if (!originalProjectDirectory || !activeProjectDirectory) {
         return;
@@ -372,7 +373,7 @@ function copySandboxToOriginalProject(activeProjectDirectory: string) {
         return;
     }
 
-    syncDirectoryChanges(normalizedActiveDir, normalizedOriginalDir, imageProject(activeProjectDirectory)?.sandbox);
+    syncDirectoryChanges(normalizedActiveDir, normalizedOriginalDir, imageProject(activeProjectDirectory)?.sandbox, protect);
 }
 
 /**
@@ -380,7 +381,7 @@ function copySandboxToOriginalProject(activeProjectDirectory: string) {
  * Absence from a temporary copy never authorizes deletion in the original.
  * Explicit resource deletions/renames are handled separately by resource ID.
  */
-function syncDirectoryChanges(sourceDir: string, targetDir: string, imageSandbox?: string): void {
+function syncDirectoryChanges(sourceDir: string, targetDir: string, imageSandbox?: string, protect?: ProtectProjectFile): void {
     if (!fs.existsSync(sourceDir)) {
         return;
     }
@@ -406,7 +407,7 @@ function syncDirectoryChanges(sourceDir: string, targetDir: string, imageSandbox
             if (fs.existsSync(targetPath) && !fs.statSync(targetPath).isDirectory()) {
                 throw new Error(`Cannot replace original project file with directory: ${targetPath}`);
             }
-            syncDirectoryChanges(sourcePath, targetPath, imageSandbox);
+            syncDirectoryChanges(sourcePath, targetPath, imageSandbox, protect);
             continue;
         }
 
@@ -415,6 +416,10 @@ function syncDirectoryChanges(sourceDir: string, targetDir: string, imageSandbox
         }
 
         if (!filesHaveSameContents(sourcePath, targetPath)) {
+            if (/\.(?:gbaproj|gbasres)(?:\.bak)?$/i.test(targetPath)) {
+                protect?.(targetPath);
+                if (!targetPath.endsWith('.bak')) protect?.(targetPath + '.bak');
+            }
             fs.mkdirSync(path.dirname(targetPath), { recursive: true });
             atomicProjectWrite(targetPath, fs.readFileSync(sourcePath), /\.(gbaproj|gbasres)$/i.test(targetPath));
         }
@@ -434,7 +439,7 @@ function paletteResources(collection: any): any[] {
     return [...active, ...deleted];
 }
 
-function syncExplicitResourceChanges(activeDirectory: string, files: any[]) {
+function syncExplicitResourceChanges(activeDirectory: string, files: any[], protect?: ProtectProjectFile) {
     if (!originalProjectDirectory || path.resolve(activeDirectory) === path.resolve(originalProjectDirectory)) return;
     for (const resource of files.flatMap(file => Array.isArray(file) ? file : file?._resourceType === 'palettes' ? paletteResources(file) : [])) {
         if (!resource || typeof resource.id !== 'string' || !/^[a-z][a-z-]*$/i.test(resource._resourceType ?? '')) continue;
@@ -442,7 +447,7 @@ function syncExplicitResourceChanges(activeDirectory: string, files: any[]) {
         const target = path.join(originalProjectDirectory, 'project', `${type}s`);
         if (!fs.existsSync(target)) continue;
         if (resource._deleted === true) {
-            deleteSettings(target, resourceFolderName(resource.name), resource);
+            deleteSettings(target, resourceFolderName(resource.name), resource, protect);
             continue;
         }
         const source = path.join(activeDirectory, 'project', `${type}s`);
@@ -453,8 +458,8 @@ function syncExplicitResourceChanges(activeDirectory: string, files: any[]) {
             const file = path.join(source, entry.name, filename);
             if (!fs.existsSync(file) || JSON.parse(fs.readFileSync(file, 'utf8')).id !== resource.id) continue;
             const keep = path.join(target, entry.name);
-            cleanupDuplicateScenes(target, resource.id, keep, filename);
-            if (resource._previousId) cleanupDuplicateScenes(target, resource._previousId, keep, filename);
+            cleanupDuplicateScenes(target, resource.id, keep, filename, protect);
+            if (resource._previousId) cleanupDuplicateScenes(target, resource._previousId, keep, filename, protect);
             break;
         }
     }
@@ -584,13 +589,14 @@ function saveWithFolders(basePath: string, name: string, newSettings: any) {
   if (previousId) cleanupDuplicateScenes(basePath, previousId, targetFolder, fileName);
 }
 
-function cleanupDuplicateScenes(basePath: string, id: string, keepFolder: string, fileName: string) {
+function cleanupDuplicateScenes(basePath: string, id: string, keepFolder: string, fileName: string, protect?: ProtectProjectFile) {
   const folders = fs.readdirSync(basePath);
   for (const folder of folders) {
     const filePath = path.join(basePath, folder, fileName);
     if (fs.existsSync(filePath)) {
       const data = JSON.parse(fs.readFileSync(filePath, "utf-8"));
       if (data.id === id && path.join(basePath, folder) !== keepFolder) {
+        protect?.(filePath);
         fs.unlinkSync(filePath);
         console.log("..: removido duplicado em", folder);
       }
@@ -598,7 +604,7 @@ function cleanupDuplicateScenes(basePath: string, id: string, keepFolder: string
   }
 }
 
-function deleteSettings(basePath: string, folder: string, newSettings: any): void {
+function deleteSettings(basePath: string, folder: string, newSettings: any, protect?: ProtectProjectFile): void {
   // pasta alvo (ex: basePath/MyScene)
   const targetFolder = path.join(basePath, resourceFolderName(folder));
   const fileName = newSettings._resourceType + ".gbasres";
@@ -616,6 +622,8 @@ function deleteSettings(basePath: string, folder: string, newSettings: any): voi
         const resourceFolder = path.join(basePath, entry.name);
         const resourceFile = path.join(resourceFolder, fileName);
         if (!fs.existsSync(resourceFile) || !ids.has(JSON.parse(fs.readFileSync(resourceFile, 'utf8')).id)) continue;
+        protect?.(resourceFile);
+        protect?.(resourceFile + '.bak');
         if (newSettings._resourceType !== 'palette') {
           archiveProjectResource(resourceFile);
           continue;
@@ -633,6 +641,9 @@ function deleteSettings(basePath: string, folder: string, newSettings: any): voi
       const oldId = oldData.id;
       if (oldId !== newSettings.id) return;
 
+      protect?.(filePath);
+      protect?.(filePath + '.bak');
+
       // remove o arquivo principal
       fs.unlinkSync(filePath);
       console.log(`..: Arquivo deletado: ${filePath}`);
@@ -645,7 +656,7 @@ function deleteSettings(basePath: string, folder: string, newSettings: any): voi
       }
 
       // opcional: remover duplicados em outras pastas com o mesmo id
-      cleanupDuplicateScenes(basePath, oldId, targetFolder, fileName);
+      cleanupDuplicateScenes(basePath, oldId, targetFolder, fileName, protect);
 
       // se a pasta ficou vazia, pode remover também
       const remaining = fs.readdirSync(targetFolder);

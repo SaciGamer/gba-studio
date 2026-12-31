@@ -57,12 +57,14 @@ export function projectMigrationStatus(project: Record<string, unknown>): 'legac
   return 'legacy';
 }
 
-export function recordProjectMigration(filePath: string, appVersion?: string): void {
+export function recordProjectMigration(filePath: string, appVersion?: string, protect?: (filename: string) => void): void {
   const project = readProjectMetadata(filePath);
   const status = projectMigrationStatus(project);
   if (status === 'newer') throw new Error('Project format requires a newer GBA Studio');
   const version = appVersion && compareVersions(project._version, appVersion) < 0 ? appVersion : project._version;
   if (status === 'legacy' || version !== project._version) {
+    protect?.(filePath);
+    protect?.(filePath + '.bak');
     atomicProjectWrite(filePath, JSON.stringify({ ...project, _version: version, projectFormatVersion: project.projectFormatVersion === LAYERED_IMAGE_PROJECT_FORMAT ? LAYERED_IMAGE_PROJECT_FORMAT : PROJECT_FORMAT_VERSION }, null, 2), true);
   }
 }
@@ -73,10 +75,10 @@ export function setApprovedProjectMigration(filePath?: string, appVersion?: stri
   projectToStamp = filePath && appVersion ? { file: path.resolve(filePath), appVersion } : undefined;
 }
 
-export function saveApprovedProjectMigration(originalDirectory: string, sandboxDirectory: string): void {
+export function saveApprovedProjectMigration(originalDirectory: string, sandboxDirectory: string, protect?: (filename: string) => void): void {
   if (!projectToStamp || path.dirname(projectToStamp.file) !== path.resolve(originalDirectory)) return;
   const { file, appVersion } = projectToStamp;
   const sandboxFile = path.join(sandboxDirectory, path.basename(file));
-  recordProjectMigration(sandboxFile, appVersion);
-  if (path.resolve(sandboxFile) !== file) recordProjectMigration(file, appVersion);
+  recordProjectMigration(sandboxFile, appVersion, protect);
+  if (path.resolve(sandboxFile) !== file) recordProjectMigration(file, appVersion, protect);
 }

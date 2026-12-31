@@ -106,7 +106,25 @@ try {
   checkOriginal();
   injectFailure(plan, 'rmSync', destination => destination === source);
   checkOriginal();
-  assert.throws(() => project.persist(plan, filename, () => { throw new Error('disk full'); }), /disk full/);
+  const consumer = path.join(root, 'project', 'scenes', 'updated', 'scene.gbasres');
+  const newConsumer = path.join(root, 'project', 'scenes', 'new', 'scene.gbasres');
+  fs.mkdirSync(path.dirname(consumer), { recursive: true });
+  fs.mkdirSync(path.dirname(newConsumer), { recursive: true });
+  fs.writeFileSync(consumer, '{"imageWidth":8}');
+  fs.writeFileSync(consumer + '.bak', '{"imageWidth":4}');
+  assert.throws(() => project.persist(plan, filename, protect => {
+    protect(consumer);
+    protect(consumer + '.bak');
+    fs.copyFileSync(consumer, consumer + '.bak');
+    fs.writeFileSync(consumer, '{"imageWidth":16}');
+    protect(consumer);
+    protect(newConsumer);
+    fs.writeFileSync(newConsumer, '{"imageWidth":16}');
+    throw new Error('disk full');
+  }), /disk full/);
+  assert.equal(fs.readFileSync(consumer, 'utf8'), '{"imageWidth":8}');
+  assert.equal(fs.readFileSync(consumer + '.bak', 'utf8'), '{"imageWidth":4}');
+  assert.equal(fs.existsSync(newConsumer), false);
   for (const dir of [root, sandbox]) {
     assert.deepEqual(fs.readFileSync(path.join(dir, imageFile)), bitmap(3));
     assert.equal(fs.existsSync(imageDocumentPath(dir, id)), false);

@@ -30,6 +30,8 @@ for (const artifact of artifacts) {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const extensions = releaseExtensions[manifest.platform];
   if (!extensions) throw new Error(`Unsupported release platform: ${manifest.platform}`);
+  const prefix = `${manifest.platform}-${manifest.architecture}`;
+  const releaseFiles = [];
 
   for (const item of manifest.files) {
     const extension = path.extname(item.file);
@@ -41,9 +43,13 @@ for (const artifact of artifacts) {
     if (usedPackageNames.has(name)) throw new Error(`Duplicate release package filename: ${name}`);
     usedPackageNames.add(name);
     fs.copyFileSync(sourceFile, path.join(output, name));
+    releaseFiles.push({ ...item, file: name });
     packageCount += 1;
   }
 
+  if (!releaseFiles.length) throw new Error(`No release packages found for ${prefix}`);
+  fs.writeFileSync(path.join(output, `${prefix}-build-manifest.json`), `${JSON.stringify({ ...manifest, files: releaseFiles }, null, 2)}\n`);
+  fs.writeFileSync(path.join(output, `${prefix}-checksums-sha256.txt`), `${releaseFiles.map(item => `${item.sha256}  ${item.file}`).join('\n')}\n`);
 }
 
 if (packageCount === 0) throw new Error('No platform packages were collected');

@@ -480,6 +480,41 @@ test('mostra o splash entre o launcher e o editor pronto', async () => {
   }
 });
 
+test('returns to the launcher and allows retry after project resource parsing fails', async () => {
+  const { temporary, projectFile } = createProjectFixture();
+  const resource = path.join(temporary, 'project', 'malformed.gbasres');
+  fs.writeFileSync(resource, '{');
+  const { electronApp, launcher } = await launchApplication();
+
+  try {
+    await electronApp.evaluate(({ dialog }) => {
+      const showMessageBox = dialog.showMessageBox;
+      dialog.showMessageBox = (...args) => {
+        const options = args.at(-1);
+        if (options.type !== 'error') return showMessageBox(...args);
+        globalThis.projectOpenError = options.message;
+        return Promise.resolve({ response: 0, checkboxChecked: false });
+      };
+    });
+    await launcher.evaluate(file => window.electronAPI.send('load-project-window', file), projectFile);
+    await expect.poll(() => electronApp.evaluate(() => globalThis.projectOpenError).catch(() => ''), { timeout: 20_000 })
+      .toContain('sample_project.gbaproj');
+    await expect.poll(() => electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
+      .filter(window => window.isVisible()).map(window => window.webContents.getURL())).catch(() => []))
+      .toEqual([expect.stringContaining('#/launcher')]);
+    expect(electronApp.windows().some(page => page.url().includes('#engine'))).toBe(false);
+
+    fs.unlinkSync(resource);
+    await launcher.evaluate(file => window.electronAPI.send('load-project-window', file), projectFile);
+    await expect.poll(() => electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
+      .some(window => window.isVisible() && window.webContents.getURL().includes('#engine'))).catch(() => false), { timeout: 20_000 })
+      .toBe(true);
+  } finally {
+    await electronApp.close();
+    fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
 test('abre a janela About pelo menu nativo', async () => {
   const { electronApp, engine } = await launchProjectApplication();
 

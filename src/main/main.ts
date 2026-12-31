@@ -464,16 +464,22 @@ async function createProjectWindow(projectFilePath: string, updateProgress: (sta
   editorIpc.on('project-editor-progress', onProgress);
   try {
     const ready = new Promise<void>((resolve, reject) => {
-      const onReady = () => {
+      const finish = (error?: Error) => {
         engineWindow.removeListener('closed', onClosed);
         contents.removeListener('render-process-gone', onCrash);
-        resolve();
+        editorIpc.removeListener('project-editor-ready', onReady);
+        editorIpc.removeListener('project-editor-failed', onFailed);
+        if (error) reject(error);
+        else resolve();
       };
-      const onClosed = () => reject(new Error('Project editor closed during loading'));
-      const onCrash = () => reject(new Error('Project editor renderer stopped during loading'));
+      const onReady = () => finish();
+      const onFailed = () => finish(new Error('Project data could not be loaded by the editor'));
+      const onClosed = () => finish(new Error('Project editor closed during loading'));
+      const onCrash = () => finish(new Error('Project editor renderer stopped during loading'));
       engineWindow.once('closed', onClosed);
       contents.once('render-process-gone', onCrash);
-      contents.ipc.once('project-editor-ready', onReady);
+      editorIpc.once('project-editor-ready', onReady);
+      editorIpc.once('project-editor-failed', onFailed);
     });
     await Promise.all([
       ready,
@@ -857,7 +863,8 @@ async function loadProject(filePath: string) {
       splashMounted = true;
       updateProgress(completedStage);
       splash.show();
-      closePreviousScreen();
+      if (launcher && !launcher.isDestroyed()) launcher.hide();
+      if (startupSplash && !startupSplash.isDestroyed()) startupSplash.hide();
     });
     void splash.loadURL(splashUrl(true)).catch(error => {
       if (splash.isDestroyed()) return;
@@ -899,17 +906,25 @@ async function loadProject(filePath: string) {
   console.log('..: File:', file);
   console.log('..: Directory:', directory);
 
-  const cartridgeImage = typeof projectMetadata.cartridgeImage === 'string' ? projectMetadata.cartridgeImage : null;
-  updatePreferences('recentProjects', { title: file, path: directory, hasCartridgeImage: Boolean(cartridgeImage), cartridgeImage });
-
   updateProgress(PROJECT_OPEN_STAGE.resourcesPrepared);
   await createProjectWindow(filePath, updateProgress, () => {
     closePreviousScreen();
     Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate()));
   });
+  const cartridgeImage = typeof projectMetadata.cartridgeImage === 'string' ? projectMetadata.cartridgeImage : null;
+  updatePreferences('recentProjects', { title: file, path: directory, hasCartridgeImage: Boolean(cartridgeImage), cartridgeImage });
   } catch (error) {
     console.error('loadProject error', error);
     if (!windows.main && !windows.launcher) createLauncherWindow(null, false);
+    const launcher = windows.launcher;
+    if (launcher && !launcher.isDestroyed()) {
+      launcher.show();
+      launcher.focus();
+    }
+    const message = translateMain('dialogs.projectOpenFailed', { name: path.basename(filePath) });
+    const options = { type: 'error' as const, title: 'GBA Studio', message };
+    void (launcher && !launcher.isDestroyed() ? dialog.showMessageBox(launcher, options) : dialog.showMessageBox(options))
+      .catch(dialogError => console.error('Unable to show the project loading error:', dialogError));
   } finally {
     clearTimeout(splashTimer);
     if (loadingSplash && !loadingSplash.isDestroyed()) loadingSplash.close();

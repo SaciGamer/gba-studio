@@ -518,9 +518,7 @@ collisionSide: 'solid',
         registerImageSources(hdCatalog);
         console.log("..: Engine - Response BE:", file);
         if (!file || !Array.isArray(file)) {
-          console.error('Invalid file data:', file);
-          if (loadGeneration === loadGenerationRef.current) setLoading(false);
-          return;
+          throw new Error('Invalid project resource data');
         }
         window.electronAPI.send('project-editor-progress', PROJECT_OPEN_STAGE.projectDataLoaded);
 
@@ -686,7 +684,7 @@ collisionSide: 'solid',
 
       } catch (error) {
         console.error('Error parsing file data:', error);
-        if (loadGeneration === loadGenerationRef.current) setLoading(false);
+        if (loadGeneration === loadGenerationRef.current) window.electronAPI.send('project-editor-failed', null);
       }
     }
 

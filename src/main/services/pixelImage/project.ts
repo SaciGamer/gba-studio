@@ -20,7 +20,7 @@ import {
   fingerprint, normalizeImage, outputRaster, prepareImage, previewBytes, readSource,
   storageOf, validateDestination, verifyBase, type PreparedImage,
 } from './sources';
-import { plannedCatalog, writeImagePlan, type ImagePlan } from './transaction';
+import { plannedCatalog, writeImagePlan, type ImagePlan, type ProtectProjectFile } from './transaction';
 
 export interface BuildImages {
   catalog: ImageAssetIdentity[];
@@ -436,7 +436,7 @@ export class ImageProject {
     return build;
   }
 
-  persist(plan: ImagePlan, projectFilename: string, saveProject: () => void) {
+  persist(plan: ImagePlan, projectFilename: string, saveProject: (protect: ProtectProjectFile) => void) {
     writeImagePlan([this.sandbox, this.root], plan, this.options.state, projectFilename, saveProject, this.root);
     this.committed(plan);
   }

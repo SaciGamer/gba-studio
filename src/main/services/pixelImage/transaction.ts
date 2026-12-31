@@ -33,7 +33,7 @@ function transactionDir(stateRoot: string, root: string) {
 
 function safeFile(root: string, name: string) {
   const rel = name.replace(/\\/g, '/');
-  if (!/^(?:assets\/[^/]+\/.+\.(?:png|bmp)|project\/image-sources\/[a-f0-9-]+\.gbaimage|project\/.+\.gbasres|[^/]+\.gbaproj)$/i.test(rel)
+  if (!/^(?:assets\/[^/]+\/.+\.(?:png|bmp)|project\/image-sources\/[a-f0-9-]+\.gbaimage|project\/.+\.gbasres(?:\.bak)?|[^/]+\.gbaproj(?:\.bak)?)$/i.test(rel)
       || rel.split('/').some(part => part === '.' || part === '..' || !part || part.includes(':')))
     throw new Error('pixelImage.invalidPath');
   return projectPath(root, name);
@@ -61,16 +61,27 @@ function finishJournal(directory: string, count: number) {
   for (let i = 0; i < count; i++) fs.rmSync(path.join(directory, String(i)), { force: true });
 }
 
-function backup(root: string, stateRoot: string, files: Set<string>) {
+function backup(root: string, stateRoot: string) {
   const directory = transactionDir(stateRoot, root);
-  const entries = [...files].map(file => ({ name: path.relative(root, file), exists: fs.existsSync(file) }));
-  for (const [i, entry] of entries.entries()) {
-    const filename = safeFile(root, entry.name);
-    if (entry.exists) atomicProjectWrite(path.join(directory, String(i)), fs.readFileSync(filename));
-  }
-  atomicProjectWrite(path.join(directory, 'pending.json'), JSON.stringify(entries));
-  return () => finishJournal(directory, entries.length);
+  const entries: BackupFile[] = [];
+  const recorded = new Set<string>();
+  const append = (files: Iterable<string>) => {
+    const count = entries.length;
+    for (const file of files) {
+      const name = path.relative(root, file);
+      if (recorded.has(name)) continue;
+      const filename = safeFile(root, name);
+      const exists = fs.existsSync(filename);
+      if (exists) atomicProjectWrite(path.join(directory, String(entries.length)), fs.readFileSync(filename));
+      entries.push({ name, exists });
+      recorded.add(name);
+    }
+    if (entries.length !== count) atomicProjectWrite(path.join(directory, 'pending.json'), JSON.stringify(entries));
+  };
+  return { append, finish: () => finishJournal(directory, entries.length) };
 }
+
+export type ProtectProjectFile = (filename: string) => void;
 
 function indexCatalog(root: string) {
   const byId = new Map<string, string>();
@@ -146,8 +157,8 @@ function planFiles(root: string, plan: ImagePlan, projectFilename: string) {
  * Save a group of images together, keeping the previous files recoverable
  * until the rest of the project's save operation succeeds as well.
  */
-export function writeImagePlan(roots: string[], plan: ImagePlan, stateRoot: string, projectFilename: string, saveProject = () => {}, original?: string): void {
-  if (!plan.writes.length && !plan.removals.length) { saveProject(); return; }
+export function writeImagePlan(roots: string[], plan: ImagePlan, stateRoot: string, projectFilename: string, saveProject: (protect: ProtectProjectFile) => void = () => {}, original?: string): void {
+  if (!plan.writes.length && !plan.removals.length) { saveProject(() => {}); return; }
   const targets = [...new Set(roots.map(root => path.resolve(root)))].map(root => planFiles(root, plan, projectFilename));
   // Other project data may take time to serialize after prepare(). Refuse
   // to replace a source changed during that interval. A Save As target is a
@@ -163,9 +174,10 @@ export function writeImagePlan(roots: string[], plan: ImagePlan, stateRoot: stri
         throw Object.assign(new Error('pixelImage.conflict'), { assetId: before.id, image: before.filename });
     }
   }
-  const finish: Array<() => void> = [];
+  const journals = new Map(targets.map(({ root }) => [root, backup(root, stateRoot)]));
+  const journalRoots = [...journals.keys()].sort((a, b) => b.length - a.length);
   try {
-    for (const target of targets) finish.push(backup(target.root, stateRoot, target.files));
+    for (const target of targets) journals.get(target.root)!.append(target.files);
     for (const { root, newFiles, records } of targets) {
       for (const [file, bytes] of newFiles) {
         atomicProjectWrite(file, bytes);
@@ -183,10 +195,17 @@ export function writeImagePlan(roots: string[], plan: ImagePlan, stateRoot: stri
       }
     }
     for (const { deletes } of targets) for (const filename of deletes) fs.rmSync(filename, { force: true });
-    saveProject();
+    saveProject(filename => {
+      const root = journalRoots.find(root => {
+        const relative = path.relative(root, filename);
+        return relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+      });
+      if (!root) throw new Error('pixelImage.invalidPath');
+      journals.get(root)!.append([filename]);
+    });
   } catch (error) {
     for (const { root } of targets.reverse()) recoverImageTransaction(root, stateRoot);
     throw error;
   }
-  for (const commit of finish) commit();
+  for (const journal of journals.values()) journal.finish();
 }
