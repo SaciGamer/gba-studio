@@ -2,8 +2,8 @@
 import { randomUUID } from 'node:crypto';
 import { build } from 'esbuild';
 import { performance } from 'node:perf_hooks';
-const bundled = await build({entryPoints:['src/renderer/frontend/src/providers/historySnapshot.ts'],bundle:true,write:false,format:'esm',platform:'node'});
-const { createHistorySnapshotCache } = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
+const bundled = await build({stdin:{contents:`export * from './src/renderer/frontend/src/providers/historySnapshot.ts';export * from './src/shared/pixelImage/surface.ts';`,resolveDir:process.cwd()},bundle:true,write:false,format:'esm',platform:'node'});
+const { createHistorySnapshotCache, PlaneWriter, plane, readPixel } = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
 const cache=createHistorySnapshotCache();
 const sceneId=randomUUID(), otherSceneId=randomUUID(), actorId=randomUUID(), spriteId=randomUUID();
 const initial={scenes:[{id:sceneId,_saved:true,actors:[{id:actorId,x:1}]},{id:otherSceneId,_saved:true,actors:[]}],sprites:[{id:spriteId,_saved:true,tiles:Array(1000).fill(0)}],selected:{id:sceneId},variables:[]};
@@ -34,6 +34,35 @@ const heavy={id:randomUUID(),get data(){reads++;return Array(10000).fill('tile')
 const warmed=createHistorySnapshotCache();warmed.capture({heavy,position:0});reads=0;
 for(let i=1;i<=100;i++)warmed.capture({heavy,position:i});
 assert.equal(reads,0,'unchanged assets must not be traversed during editing');
+
+// Exercise the same opaque handles as ImageSession, including a large surface.
+const snapshots=createHistorySnapshotCache();
+const initialPixels=plane(2048, 2048, 4);
+let pixels=initialPixels;
+const retained=[];
+const imageId=randomUUID();
+const time=performance.now();
+for(let step=1;step<=500;step++){
+ const pen=new PlaneWriter(pixels);
+ pen.set(23,37,0xff000000+step);
+ const current=pen.finish();
+ const handle=Object.assign(()=>current,{step});
+ const state=snapshots.capture({images:{[imageId]:handle}});
+ assert.equal(state.images[imageId],handle);
+ assert.equal(state.images[imageId](),current);
+ assert.equal(current.blocks[0],initialPixels.blocks[0]);
+ assert.notEqual(current.blocks[64],pixels.blocks[64]);
+ retained.push(state);
+ pixels=current;
+}
+const drawingMs=performance.now()-time;
+assert.equal(readPixel(retained[0].images[imageId](),23,37),0xff000001);
+assert.equal(readPixel(initialPixels,23,37),0);
+assert.equal(new Set(retained.map(entry=>entry.images[imageId]().blocks[64])).size,500);
+retained.splice(0,499);
+assert.equal(retained.length,1);
+assert.equal(readPixel(retained[0].images[imageId](),23,37),0xff000000+500);
+console.log('500 snapshots on a 2048 x 2048 RGBA image took',drawingMs.toFixed(1),'ms, allocating 500 distinct 32x32 changed pixel blocks.');
 
 const project = {
  scenes: Array.from({length:150}, () => ({

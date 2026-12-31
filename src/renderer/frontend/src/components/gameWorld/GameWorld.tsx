@@ -12,7 +12,7 @@ import { getChangeSceneMarkerPosition } from './changeScenePreviewGeometry';
 import { isModalOpen } from '@/utils/isModalOpen';
 import { DndContext, DragEndEvent, DragMoveEvent } from '@dnd-kit/core';
 import { App, Button, FloatButton, Layout, Progress, Tooltip } from 'antd';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { AntdToken } from '../common/AntDToken';
 import GameElement from './GameElement';
@@ -21,7 +21,7 @@ import { AimOutlined, PictureFilled } from '@/components/common/EditorIcons';
 import { ArrowDown, ArrowDownUp, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, BrickWall, Brush, Eraser, Eye, EyeOff, FlaskConical, Grid2X2, Image as ImageIcon, Layers, MousePointer2, PaintBucket, PaintRoller, PanelLeft, Pencil, Plus, Scan, ScanLine, SquareX, UserRound, Zap } from 'lucide-react';
 import { Content } from 'antd/es/layout/layout';
 import { ReactZoomPanPinchRef, TransformComponent, TransformWrapper } from 'react-zoom-pan-pinch';
-import FloatButttons from '../FloatButtons';
+import FloatButttons, { type IActions, SubMenuType } from '../FloatButtons';
 
 import imgPlaceholder from '@/img/placeholder.png';
 import useAppContexts from '@/providers/contexts/AppContexts';
@@ -36,12 +36,6 @@ import { matchesSceneSearch, sceneSearchAfterSelection } from '@/utils/sceneSear
 import { deleteCachedSceneCanvas } from '@/utils/sceneRenderCache';
 import { clearDeletedEventReferences, clearDeletedSceneReferences, disableDeletedActorReferences } from '../../../../../shared/events/sceneReferenceCleanup';
 
-enum SubMenuType {
-  TOOLTIP = 'tooltip',
-  POPOVER = 'popover',
-  DROPDOWN = 'dropdown',
-}
-
 type SceneObjectClipboard = { type: 'actor' | 'trigger'; object: any };
 let sceneObjectClipboard: SceneObjectClipboard | null = null;
 
@@ -55,31 +49,6 @@ function cloneScriptEvents(events: IScriptsElement[] | undefined): IScriptsEleme
       else: cloneScriptEvents(event.children.else),
     } : undefined,
   }));
-}
-
-interface IActions {
-  key: string;
-  type?: SubMenuType,
-  icon: React.ReactNode;
-  iconSize?: number;
-  tooltip?: string;
-  active?: boolean;
-  preserveActiveTool?: boolean;
-  selectOnly?: boolean;
-  onClick?: () => void;
-  subMenu?: {
-    type?: SubMenuType;
-    items: {
-      key: string;
-      icon: React.ReactNode;
-      iconSize?: number;
-      active?: boolean;
-      disabled?: boolean;
-      tooltip?: string;
-      separator?: boolean;
-      onClick: () => void;
-    }[];
-  };
 }
 
 const titleHeight = 82; // Altura do Titulo
@@ -286,9 +255,10 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
     backgrounds, setBackgrounds, 
     settings, setSettings,
     settingUtils, setSettingUtils, settingUtilsRef,
-    elementSelected, setElementSelected, elementSelectedRef,
+    elementSelected: selection, setElementSelected, elementSelectedRef,
     userSettings, setUserSettings
   } = useAppContexts();
+  const elementSelected = selection?._resourceType === 'scene' ? selection : null;
 
   const [worldSize, setWorldSize] = useState({ width: 1920, height: 1080 });
   const [isMovedBackground, setIsMovedBackground] = useState(false);
@@ -303,7 +273,53 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
   const worldScrollX = finiteNumber(userSettings.worldScrollX, 0);
   const worldScrollY = finiteNumber(userSettings.worldScrollY, 0);
   const [gridTransform, setGridTransform] = useState({ x: worldScrollX, y: worldScrollY, scale: zoomLevel });
+  const liveGridTransform = useRef(gridTransform);
+  const worldGridRef = useRef<HTMLDivElement | null>(null);
+  const paintWorldGrid = useCallback((grid: HTMLDivElement, { x, y, scale }: typeof gridTransform) => {
+    const minorPitch = 16 * scale;
+    const majorPitch = 80 * scale;
+    const mod = (value: number, divisor: number) => ((value % divisor) + divisor) % divisor;
+    const originX = x + leftLimite * scale;
+    const originY = y + titleHeight * scale;
+    const position = (pitch: number) => `${mod(originX, pitch)}px ${mod(originY, pitch)}px`;
+    const size = (pitch: number) => `${pitch}px ${pitch}px`;
+    const gradients = (color: string) => `linear-gradient(to right, ${color} 1px, transparent 1px), linear-gradient(to bottom, ${color} 1px, transparent 1px)`;
+    const showMinor = minorPitch >= 8;
+    grid.style.backgroundImage = `${showMinor ? `${gradients(token.colorFillSecondary)}, ` : ''}${gradients(token.colorBorderSecondary)}`;
+    grid.style.backgroundSize = `${showMinor ? `${size(minorPitch)}, ${size(minorPitch)}, ` : ''}${size(majorPitch)}, ${size(majorPitch)}`;
+    grid.style.backgroundPosition = `${showMinor ? `${position(minorPitch)}, ${position(minorPitch)}, ` : ''}${position(majorPitch)}, ${position(majorPitch)}`;
+  }, [token.colorFillSecondary, token.colorBorderSecondary]);
+  const attachWorldGrid = useCallback((grid: HTMLDivElement | null) => {
+    worldGridRef.current = grid;
+    if (grid) paintWorldGrid(grid, liveGridTransform.current);
+  }, [paintWorldGrid]);
   const worldPanningRef = useRef(false);
+  const panInertiaFrameRef = useRef(0);
+  const cameraLayerScaleRef = useRef<number | null>(null);
+  const setCameraMotionLayer = (instance: ReactZoomPanPinchRef['instance'], scale: number | null) => {
+    cameraLayerScaleRef.current = scale;
+    if (instance.contentComponent) instance.contentComponent.style.willChange = scale === null ? '' : 'transform';
+  };
+  const waitForCameraMotion = (instance: ReactZoomPanPinchRef['instance'], onStop: () => void) => {
+    cancelAnimationFrame(panInertiaFrameRef.current);
+    const animation = instance.animation;
+    const check = () => {
+      if (animation && instance.animation === animation) {
+        panInertiaFrameRef.current = requestAnimationFrame(check);
+      } else {
+        panInertiaFrameRef.current = 0;
+        setCameraMotionLayer(instance, null);
+        window.dispatchEvent(new CustomEvent('gba-studio:world-pan', { detail: { paused: false } }));
+        onStop();
+      }
+    };
+    check();
+  };
+  useEffect(() => () => {
+    if (!worldPanningRef.current && !panInertiaFrameRef.current && !miniMapDragBoundsRef.current) return;
+    cancelAnimationFrame(panInertiaFrameRef.current);
+    window.dispatchEvent(new CustomEvent('gba-studio:world-pan', { detail: { paused: false } }));
+  }, []);
   const worldViewportRef = useRef<HTMLDivElement | null>(null);
   const [worldCursorPosition, setWorldCursorPosition] = useState<{ x: number; y: number } | null>(null);
 
@@ -538,7 +554,7 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
       const updatedSourceScene = moveChangeScenePreview(sourceScene, eventId, targetSceneId, x, y);
       // The properties panel keeps its own selected object. Keep it in sync
       // with the scene state so X/Y and target refresh while dragging.
-      setElementSelected((current: ISceneSettings | null) => current?.id === currentSelectedScene.id ? updatedSourceScene : current);
+      setElementSelected(current => current?._resourceType === 'scene' && current.id === currentSelectedScene.id ? updatedSourceScene : current);
       return previous.map(scene => scene.id === currentSelectedScene.id ? updatedSourceScene : scene);
     });
   }, [setScenes, setElementSelected]);
@@ -838,6 +854,7 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
       const hasClipboardModifier = (event.ctrlKey || event.metaKey) && !event.altKey;
       const clipboardKey = event.key.toLowerCase();
       const selectedObject = settingUtils.activeSceneObject;
+      if (event.key === 'Escape' && (event.repeat || event.isComposing)) return;
       if (event.key === 'Escape' && selectedObject) {
         event.preventDefault();
         const ownerScene = scenes.find(scene => scene.id === selectedObject.sceneId && !scene._deleted);
@@ -853,7 +870,6 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
         return;
       }
       if (event.key === 'Escape' && settingUtils.tileEditSceneId && !selectedObject) {
-        if (event.repeat || (event.isComposing && event.key !== 'Dead')) return;
         event.preventDefault();
         setSettingUtils(previous => ({
           ...previous,
@@ -1377,7 +1393,7 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
       const defaultBackground = backgrounds.find(item => item.filename === nameImageDefault && !item._deleted);
       const initialWidth = Math.max(240, defaultBackground?.imageWidth ?? 0);
       const initialHeight = Math.max(160, defaultBackground?.imageHeight ?? 0);
-      const newElement = {
+      const newElement: ISceneSettings = {
         id: uuidv4(),
         _resourceType: 'scene',
         _index: index,
@@ -1453,12 +1469,18 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
     setUserSettings(prev => ({ ...prev, worldScrollX: x, worldScrollY: y, zoom: Math.trunc(scale * 100), _saved: false }));
   };
 
-  const handleWorldTransformed = (_ref: ReactZoomPanPinchRef, state: { positionX: number; positionY: number; scale: number }) => {
+  const handleWorldTransformed = (ref: ReactZoomPanPinchRef, state: { positionX: number; positionY: number; scale: number }) => {
+    if (cameraLayerScaleRef.current !== null && state.scale !== cameraLayerScaleRef.current)
+      setCameraMotionLayer(ref.instance, null);
     const next = {
       x: finiteNumber(state?.positionX, gridTransform.x),
       y: finiteNumber(state?.positionY, gridTransform.y),
       scale: Math.max(0.25, Math.min(16, finiteNumber(state?.scale, gridTransform.scale || zoomLevel))),
     };
+    // The transform library moves the scenes directly. Paint the grid in the
+    // same callback so React's inspector and HUD updates can't delay it.
+    liveGridTransform.current = next;
+    if (worldGridRef.current) paintWorldGrid(worldGridRef.current, next);
     setGridTransform(previous => previous.x === next.x && previous.y === next.y && previous.scale === next.scale ? previous : next);
   };
 
@@ -1513,9 +1535,14 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
   };
 
   const finishMiniMapNavigation = () => {
+    if (!miniMapDragBoundsRef.current) return;
     miniMapDragBoundsRef.current = null;
     const transform = wrapperRef.current?.instance.transformState;
     if (transform) handleChangeTransform({ x: transform.positionX, y: transform.positionY, zoom: transform.scale });
+    panInertiaFrameRef.current = requestAnimationFrame(() => {
+      panInertiaFrameRef.current = 0;
+      window.dispatchEvent(new CustomEvent('gba-studio:world-pan', { detail: { paused: false } }));
+    });
   };
 
   const recenterWorldView = () => {
@@ -1532,8 +1559,11 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
     const scale = Math.max(0.25, Math.min(16, (wrapper.offsetWidth - 96) / worldWidth, (wrapper.offsetHeight - 96) / worldHeight));
     const positionX = (wrapper.offsetWidth - worldWidth * scale) / 2 - (minX - padding) * scale;
     const positionY = (wrapper.offsetHeight - worldHeight * scale) / 2 - (minY - padding) * scale;
-    wrapperRef.current?.setTransform(positionX, positionY, scale, 180);
-    handleChangeTransform({ x: positionX, y: positionY, zoom: scale });
+    const camera = wrapperRef.current;
+    if (!camera) return;
+    window.dispatchEvent(new CustomEvent('gba-studio:world-pan', { detail: { paused: true } }));
+    camera.setTransform(positionX, positionY, scale, 180);
+    waitForCameraMotion(camera.instance, () => handleChangeTransform({ x: positionX, y: positionY, zoom: scale }));
   };
 
   const handleMiniMapKeyDown = (event: React.KeyboardEvent<SVGSVGElement>) => {
@@ -1587,7 +1617,7 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
       wrapperRef.current?.setTransform(worldScrollX, worldScrollY, zoomLevel);
   }, [worldScrollX, worldScrollY, zoomLevel]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const recenterTarget = elementSelected?._recenterTarget;
     // Scene edits commit through setElementSelected on pointer-up. Never let
     // a pending scene-level selection request move the viewport while the
@@ -1597,20 +1627,21 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
     if (!canvasPreferencesLoaded || !recenterPreferencesRef.current.enabled || !recenterPreferencesRef.current.scenes) return;
     const el = document.getElementById(elementSelected.id);
     if (el && wrapperRef.current) {
-      // centraliza o elemento na viewport
-      wrapperRef.current.zoomToElement(el, zoomLevel);
-      setTimeout(() => {
-        const transformState = wrapperRef.current?.instance.transformState;
-        if (!transformState) return;
+      const camera = wrapperRef.current;
+      window.dispatchEvent(new CustomEvent('gba-studio:world-pan', { detail: { paused: true } }));
+      if (camera.instance.transformState.scale === zoomLevel) setCameraMotionLayer(camera.instance, zoomLevel);
+      camera.zoomToElement(el, zoomLevel);
+      waitForCameraMotion(camera.instance, () => {
+        const transformState = camera.instance.transformState;
         handleChangeTransform({ x: transformState.positionX, y: transformState.positionY, zoom: transformState.scale });
-      }, 600); // tempo da animação
+      });
     }
   // Recenter only when the selected scene/target changes. Zoom changes update
   // zoomLevel too, but should preserve the current viewport center instead of
   // replaying the selection animation and jumping back to the scene.
   }, [elementSelected?.id, elementSelected?._recenter, settingUtils.tileEditSceneId, canvasPreferencesLoaded]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const recenterTarget = elementSelected?._recenterTarget;
     if (!elementSelected || !recenterTarget) return;
     const preferences = recenterPreferencesRef.current;
@@ -1620,11 +1651,14 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
     if (!target || !wrapperRef.current) return;
     const enteringObjectEdit = previousTileEditSceneIdRef.current !== elementSelected.id;
     const animationDuration = enteringObjectEdit ? 900 : 600;
-    wrapperRef.current.zoomToElement(target, zoomLevel, animationDuration, 'easeOut');
-    window.setTimeout(() => {
-      const transform = wrapperRef.current?.instance.transformState;
-      if (transform) handleChangeTransform({ x: transform.positionX, y: transform.positionY, zoom: transform.scale });
-    }, animationDuration + 50);
+    const camera = wrapperRef.current;
+    window.dispatchEvent(new CustomEvent('gba-studio:world-pan', { detail: { paused: true } }));
+    if (camera.instance.transformState.scale === zoomLevel) setCameraMotionLayer(camera.instance, zoomLevel);
+    camera.zoomToElement(target, zoomLevel, animationDuration, 'easeOut');
+    waitForCameraMotion(camera.instance, () => {
+      const transform = camera.instance.transformState;
+      handleChangeTransform({ x: transform.positionX, y: transform.positionY, zoom: transform.scale });
+    });
   }, [elementSelected?.id, elementSelected?._recenterTarget?.type, elementSelected?._recenterTarget?.id, settingUtils.tileEditSceneId, canvasPreferencesLoaded]);
   useEffect(() => {
     previousTileEditSceneIdRef.current = settingUtils.tileEditSceneId;
@@ -1815,9 +1849,13 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
           preserveAspectRatio="none"
           onKeyDown={handleMiniMapKeyDown}
           onPointerDown={event => {
+            if (event.button !== 0 || !event.isPrimary) return;
             event.preventDefault();
             event.currentTarget.setPointerCapture(event.pointerId);
+            cancelAnimationFrame(panInertiaFrameRef.current);
+            panInertiaFrameRef.current = 0;
             miniMapDragBoundsRef.current = { ...miniMapWorldBounds };
+            window.dispatchEvent(new CustomEvent('gba-studio:world-pan', { detail: { paused: true } }));
             setIsMiniMapDragging(true);
             moveCameraFromMiniMap(event.clientX, event.clientY);
           }}
@@ -1825,12 +1863,13 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
             if (isMiniMapDragging) moveCameraFromMiniMap(event.clientX, event.clientY);
           }}
           onPointerUp={event => {
+            if (!miniMapDragBoundsRef.current) return;
             moveCameraFromMiniMap(event.clientX, event.clientY);
             setIsMiniMapDragging(false);
             if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
             finishMiniMapNavigation();
           }}
-          onPointerCancel={() => { setIsMiniMapDragging(false); finishMiniMapNavigation(); }}
+          onLostPointerCapture={() => { setIsMiniMapDragging(false); finishMiniMapNavigation(); }}
           style={{
             display: 'block',
             width: '100%',
@@ -1916,20 +1955,8 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
 
       </div>
       <div dir="ltr" data-testid="game-world-viewport" data-world-x={gridTransform.x} data-world-y={gridTransform.y} data-world-scale={gridTransform.scale} data-scene-movement-mode={sceneMovementMode} data-pan-inertia={panInertia} ref={worldViewportRef} onWheelCapture={handleWorldWheelCapture} onMouseMove={handleMouseMove} onMouseLeave={handleMouseLeave} onClick={handleMouseClick} onDragOver={event => event.preventDefault()} onDrop={handleDropOrCreate} style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}>
-      {(() => {
-        const scale = gridTransform.scale;
-        const minorPitch = 16 * scale;
-        const majorPitch = 80 * scale;
-        const mod = (value: number, divisor: number) => ((value % divisor) + divisor) % divisor;
-        const originX = gridTransform.x + leftLimite * scale;
-        const originY = gridTransform.y + titleHeight * scale;
-        return <div data-testid="game-world-grid" aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 0,
-          backgroundColor: token.colorBgContainer,
-          backgroundImage: `${minorPitch >= 8 ? `linear-gradient(to right, ${token.colorFillSecondary} 1px, transparent 1px), linear-gradient(to bottom, ${token.colorFillSecondary} 1px, transparent 1px), ` : ''}linear-gradient(to right, ${token.colorBorderSecondary} 1px, transparent 1px), linear-gradient(to bottom, ${token.colorBorderSecondary} 1px, transparent 1px)`,
-          backgroundSize: `${minorPitch >= 8 ? `${minorPitch}px ${minorPitch}px, ${minorPitch}px ${minorPitch}px, ` : ''}${majorPitch}px ${majorPitch}px, ${majorPitch}px ${majorPitch}px`,
-          backgroundPosition: `${minorPitch >= 8 ? `${mod(originX, minorPitch)}px ${mod(originY, minorPitch)}px, ${mod(originX, minorPitch)}px ${mod(originY, minorPitch)}px, ` : ''}${mod(originX, majorPitch)}px ${mod(originY, majorPitch)}px, ${mod(originX, majorPitch)}px ${mod(originY, majorPitch)}px`,
-        }} />;
-      })()}
+      <div ref={attachWorldGrid} data-testid="game-world-grid" aria-hidden="true"
+        style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 0, backgroundColor: token.colorBgContainer }} />
       <TransformWrapper
         ref={wrapperRef}
         initialScale={zoomLevel}
@@ -1961,23 +1988,26 @@ const GameWorld: React.FC<IGameWorld> = ({ resetPanelSize, setShowFloatButton, s
           allowRightClickPan: false,
         }}
         onPanningStart={e => {
+          cancelAnimationFrame(panInertiaFrameRef.current);
+          panInertiaFrameRef.current = 0;
           worldPanningRef.current = true;
+          setCameraMotionLayer(e.instance, e.state.scale);
           if (e.instance.contentComponent) e.instance.contentComponent.style.cursor = 'grabbing';
           window.dispatchEvent(new CustomEvent('gba-studio:world-pan', { detail: { paused: true } }));
         }}
         onPanningStop={e => {
           worldPanningRef.current = false;
           if (e.instance.contentComponent) e.instance.contentComponent.style.cursor = '';
-          window.dispatchEvent(new CustomEvent('gba-studio:world-pan', { detail: { paused: false } }));
-          handleChangeTransform({ x: e.state.positionX, y: e.state.positionY, zoom: e.state.scale });
+          // The library schedules inertia before calling onPanningStop on mouseup.
+          waitForCameraMotion(e.instance, () => {
+            handleChangeTransform({ x: e.state.positionX, y: e.state.positionY, zoom: e.state.scale });
+          });
         }}
         pinch={{ disabled: true }}
       >
         <TransformComponent wrapperStyle={{ width: "100%", height: "100%", overflow: "hidden" }} 
           contentStyle={{
             position: "relative",
-            // Prepare the compositor layer before the first middle-button drag.
-            willChange: 'transform',
             width: worldSize.width + 100, 
             height: worldSize.height + 50,
             background: 'transparent',

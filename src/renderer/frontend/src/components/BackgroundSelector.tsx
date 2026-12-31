@@ -1,3 +1,8 @@
+import { ImagePlus } from 'lucide-react';
+import { v4 as uuidv4 } from 'uuid';
+import { requestImage } from './resourceEditors/image/ImageContext';
+import { projectAssetRevision, projectImageUrl } from '@/utils/projectAssetCache';
+import EditImageButton from './EditImageButton';
 import { WarningField } from './WarningIndicator';
 import { resizeSceneTileMaps } from '@/utils/resizeSceneTileMaps';
 import { clearAssetReferenceWarning, hasAssetReferenceWarning } from '../../../../shared/events/sceneReferenceCleanup';
@@ -9,7 +14,7 @@ import StepInputNumber from './StepInputNumber';
 import React, { useEffect, useState } from 'react';
 import { joinLocalAssetPath } from '@/utils/localAssetUrl';
 import { countDistinctImageTiles } from '@/utils/tileCount';
-import type { IBackgroundElement } from '@/providers/contexts/interfaces/ISceneElement';
+import type { IBackgroundElement, ISceneSettings } from '@/providers/contexts/interfaces/ISceneElement';
 import { useI18n } from '@/i18n/I18n';
 
 const { useToken } = theme;
@@ -35,7 +40,7 @@ export const BackgroundSelector: React.FC<BackgroundSelectorProps> = ({
 }) => {
   const { token } = useToken();
   const { t } = useI18n();
-  const { scenes, setScenes, backgroundsRef, settingUtils, setElementSelected, setSettingUtils, userSettings, setUserSettings } = useAppContexts();
+  const { scenes, scenesRef, setScenes, backgroundsRef, setBackgrounds, settingUtils, setElementSelected, setSettingUtils, userSettings, setUserSettings } = useAppContexts();
   const elementSelected = scenes.find(s => s.id === selectedElementId);
   const isHDScene = elementSelected?.sceneType === ETypeScene.LOGO || elementSelected?.sceneType === ETypeScene.POINTNCLICK;
   const backgroundsAvaible = backgroundsRef.current.filter(b => !b._deleted && b.hd === isHDScene);
@@ -62,6 +67,7 @@ export const BackgroundSelector: React.FC<BackgroundSelectorProps> = ({
       return newBackgroundId;
     }
 
+    if (!elementSelected) return;
     // Calcula tamanho mínimo com projeção de troca de background
     const projectedBackgrounds = (() => {
       const current = [...(elementSelected?.backgrounds ?? [])];
@@ -137,6 +143,41 @@ export const BackgroundSelector: React.FC<BackgroundSelectorProps> = ({
 
   const layer = elementSelected?.backgrounds?.find(item => item.layerId === layerKey);
   const hasBackgroundWarning = hasAssetReferenceWarning(layer, 'backgroundId');
+  const selectedImage = backgroundsAvaible.find(bg => bg.id === layer?.backgroundId);
+  const createImage = () => requestImage({
+    create: isHDScene ? 'backgrounds-hd' : 'backgrounds',
+    origin: {
+      view: 'scene', sceneId: selectedElementId, layerId: layerKey,
+      previewPalette: isHDScene ? undefined : layer?.paletteId ?? undefined,
+      validate() {
+        const current = scenesRef.current.find(scene => !scene._deleted && scene.id === selectedElementId);
+        const hd = current?.sceneType === ETypeScene.LOGO || current?.sceneType === ETypeScene.POINTNCLICK;
+        if (!current || hd !== isHDScene ||
+            current.backgrounds?.find(bg => bg.layerId === layerKey)?.backgroundId !== layer?.backgroundId)
+          throw new Error('pixelImage.staleTarget');
+      },
+      attach(image) {
+        const scene = scenesRef.current.find(s => s.id === selectedElementId && !s._deleted);
+        if (!scene) return;
+        const { width, height } = image.document;
+        const existing = backgroundsRef.current.find(bg => bg.hd === isHDScene && bg.filename === image.filename);
+        const background = {
+          _resourceType: 'background' as const, id: existing?.id ?? uuidv4(), name: image.filename.replace(/\.[^.]+$/, ''),
+          filename: image.filename, hd: isHDScene, imageWidth: width, imageHeight: height, _saved: false,
+          _deleted: false, autoColor: false, tileColors: '',
+        };
+        const layers = scene.backgrounds ?? [];
+        const next = layers.some(bg => bg.layerId === layerKey) ? layers.map(bg => bg.layerId !== layerKey ? bg :
+          clearAssetReferenceWarning({ ...bg, backgroundId: background.id }, 'backgroundId')) :
+          [...layers, { layerId: layerKey, backgroundId: background.id }];
+        const updated = resizeSceneTileMaps({ ...scene, backgrounds: next, _saved: false },
+          Math.max(scene.width, width, 240), Math.max(scene.height, height, 160));
+        setBackgrounds(previous => [...previous.filter(bg => bg.hd !== isHDScene || bg.filename !== image.filename), background]);
+        setScenes(previous => previous.map(s => s.id === selectedElementId ? updated : s));
+        setElementSelected(previous => previous?._resourceType === 'scene' && previous.id === selectedElementId ? updated : previous);
+      },
+    },
+  });
   const hasLayerAutoTiles = Boolean(layer?.autoTileMap?.some(row => row.some(tile => Number.isInteger(tile) && tile >= 0)));
   const hasCustomContent = hasTilesetTag || hasLayerAutoTiles;
   const enterCustomLayerEdit = () => setSettingUtils(previous => ({
@@ -219,7 +260,7 @@ export const BackgroundSelector: React.FC<BackgroundSelectorProps> = ({
 
           const optionLabel = <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 36, lineHeight: 1 }}>
                 <img
-                  src={`${path}/${background.filename}`}
+                  src={projectImageUrl({ localPath: path }, background.filename ?? '', projectAssetRevision())}
                   alt=""
                   style={{ display: 'block', flex: '0 0 36px', width: 36, height: 24, objectFit: 'cover', imageRendering: 'pixelated' }}
                 />
@@ -256,13 +297,20 @@ export const BackgroundSelector: React.FC<BackgroundSelectorProps> = ({
       />
     </Tooltip>}
     </Space.Compact>
+    {showPreviewVisibilityToggle && !onUpdateBackground && <>
+      <Button icon={<ImagePlus size={15} />} onClick={createImage} block>{t('pixelImage.new')}</Button>
+      {selectedImage?.filename && <EditImageButton
+        source={joinLocalAssetPath(isHDScene ? settingUtils.localImagePathHD : settingUtils.localImagePath, selectedImage.filename)}
+        origin={{ view: 'scene', sceneId: selectedElementId, layerId: layerKey,
+          previewPalette: isHDScene ? undefined : layer?.paletteId ?? undefined }} />}
+    </>}
     <Typography.Text type="secondary">{t("backgrounds.interface.imagePosition")}</Typography.Text>
     <Flex gap={8} style={{ width: '100%' }}
       onMouseEnter={() => setPreviewHovered(true)} onMouseLeave={() => setPreviewHovered(false)}
       onFocusCapture={() => setPositionFocused(true)}
       onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPositionFocused(false); }}>
-      <StepInputNumber addonBefore="X" value={layer?.x ?? 0} onChange={value => updateLayerPosition('x', value)} style={{ flex: 1, minWidth: 0 }} />
-      <StepInputNumber addonBefore="Y" value={layer?.y ?? 0} onChange={value => updateLayerPosition('y', value)} style={{ flex: 1, minWidth: 0 }} />
+      <StepInputNumber addonBefore="X" value={layer?.x ?? 0} onChange={value => updateLayerPosition('x', value == null ? null : Number(value))} style={{ flex: 1, minWidth: 0 }} />
+      <StepInputNumber addonBefore="Y" value={layer?.y ?? 0} onChange={value => updateLayerPosition('y', value == null ? null : Number(value))} style={{ flex: 1, minWidth: 0 }} />
     </Flex>
     </Space>
   );
@@ -271,7 +319,7 @@ export const BackgroundSelector: React.FC<BackgroundSelectorProps> = ({
 function CustomLayerPreview({ layer, tilesetAssets, selectedBackground, localImagePath, fallbackTilesetId, compact = false }: {
   layer?: IBackgroundElement;
   tilesetAssets: Array<{ id: string; name?: string; path: string }>;
-  selectedBackground?: { filename: string };
+  selectedBackground?: { filename?: string };
   localImagePath: string;
   fallbackTilesetId?: string;
   compact?: boolean;

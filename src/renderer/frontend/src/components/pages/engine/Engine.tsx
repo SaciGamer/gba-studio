@@ -1,14 +1,19 @@
+import { joinLocalAssetPath, registerImageSources, resetImageSources } from '@/utils/localAssetUrl';
+import ImageHost from '../../resourceEditors/image/ImageHost';
+import { useImageController } from '../../resourceEditors/image/ImageContext';
+import type { ImageCatalogResponse, ImageSaveBatch } from '../../../../../../shared/pixelImage/contracts';
 import { LOCAL_VARIABLES } from '../../../../../../shared/localVariables';
 import { applyImageAssetRename } from '../../../../../../shared/imageAssetIdentity';
 import { hasDeletedProjectEntries, pruneDeletedProjectEntries } from '../../../../../../shared/projectCollectionEntries';
 import { usePanelResizeHandlers } from '@/utils/panelResize';
 import { normalizeSceneResource } from '../../../../../../shared/sceneResource';
+import { PROJECT_OPEN_STAGE } from '../../../../../../shared/projectOpenProgress';
 import { resolveScenePrefabInstances } from '../../../../../../shared/prefabInstances';
 import { cacheWorkspaceLayout, loadWorkspaceLayout, workspaceLayoutKey } from '@/utils/workspaceLayout';
 import useBackgroundCompatibilityValidation from '@/utils/useBackgroundCompatibilityValidation';
 import { reconcileBackgroundFiles } from '@/utils/reconcileBackgroundFiles';
 import { v4 as uuidv4 } from 'uuid';
-import { App as AntDApp, Flex, FloatButton, Layout, Spin, Splitter, Typography, notification } from 'antd';
+import { App as AntDApp, Flex, FloatButton, Layout, Splitter, Typography, notification } from 'antd';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { sceneSearchAfterSelection } from '../../../utils/sceneSearch';
 
@@ -29,18 +34,18 @@ import { useBuildState } from '@/providers/BuildStateProvider';
 import { IBackgroundSettings } from '@/providers/contexts/interfaces/IBackgroundElement';
 import { IProjectSettings } from '@/providers/contexts/interfaces/IProjectElement';
 import type { ScriptArgumentDomain } from '../../../../../../shared/scriptParameters';
-import { ISceneSettings } from '@/providers/contexts/interfaces/ISceneElement';
+import { ISceneActor, ISceneSettings } from '@/providers/contexts/interfaces/ISceneElement';
 import { IMainSettings } from '@/providers/contexts/interfaces/ISettingElement';
 import { ISpriteSettings } from '@/providers/contexts/interfaces/ISpriteElement';
 import { ISettingUtils } from '@/providers/contexts/interfaces/ISettingUtils';
 import { createEmptyPrefabs, normalizePrefabs } from '@/providers/contexts/interfaces/IPrefabElement';
 import { migrateBlob47Parts } from '@/utils/blobAutoTile';
-import { LayoutOutlined } from '@/components/common/EditorIcons';
 import ErrorBoundary from 'antd/es/alert/ErrorBoundary';
 import { useLocation } from 'react-router-dom';
 import { AntdToken } from '../../common/AntDToken';
 import { IUserSettings } from '@/providers/contexts/interfaces/IUserSettings';
 import Settings from './Settings';
+import ProjectTours from './ProjectTours';
 import { Header } from 'antd/es/layout/layout';
 import AssetLibraryEditor from '../../resourceEditors/AssetLibraryEditor';
 import DialogueReviewEditor from '../../resourceEditors/DialogueReviewEditor';
@@ -61,6 +66,8 @@ import { useI18n } from '@/i18n/I18n';
 import { MusicEditorWorkspaceProvider, useMusicEditorWorkspace } from '../../resourceEditors/MusicEditorWorkspace';
 
 const { Content } = Layout;
+
+const SceneInspector = React.memo(RightPanel);
 
 const baseLayoutStyle = { 
   flex: 1,
@@ -86,6 +93,19 @@ function MusicEditorWorkspaceLayout({ setContentView }: { setContentView: (value
   </Layout>;
 }
 
+const matchesBackground = (background: IBackgroundSettings, filename: string, hd: boolean) =>
+  Boolean(background.hd) === hd && (background.filename
+    ? background.filename.toLowerCase() === filename.toLowerCase()
+    : background.name.toLowerCase() === filename.replace(/\.[^.]+$/, '').toLowerCase());
+
+const hasActorIdentity = (actor: ISceneActor): actor is ISceneActor & { id: string } =>
+  typeof actor.id === 'string' && actor.id.trim().length > 0;
+
+const backgroundRecord = (filename: string, hd: boolean, width: number, height: number, id = uuidv4()): IBackgroundSettings => ({
+  _resourceType: 'background', id, autoColor: false, name: filename.replace(/\.[^.]+$/, ''), filename, hd,
+  imageWidth: width, imageHeight: height, tileColors: '', _saved: false, _deleted: false,
+});
+
 const Engine: React.FC = () => {
   const { token } = AntdToken();
   const { t } = useI18n();
@@ -94,6 +114,10 @@ const Engine: React.FC = () => {
   const { setBuilding } = useBuildState();
   const location = useLocation();
   const [contentView, setContentView] = useState<number>(1);
+  const imageController = useImageController();
+  const dirtyImages = React.useSyncExternalStore(imageController.subscribe, imageController.dirty);
+  const copiedImages = useRef<ImageSaveBatch>();
+  useEffect(() => { if (imageController.active) imageController.back(); }, [contentView, imageController]);
   const [loading, setLoading] = useState(true);
   useBackgroundCompatibilityValidation(loading);
   const layoutProjectPath = new URLSearchParams(location.search).get('path') || undefined;
@@ -128,6 +152,11 @@ const Engine: React.FC = () => {
 
   const layoutProjectIdentity = settingUtils.projectId || layoutProjectPath;
   const layoutProjectKey = workspaceLayoutKey(layoutProjectIdentity);
+  const editorReady = !loading && readyLayoutProject === layoutProjectKey;
+
+  useEffect(() => {
+    if (editorReady) window.electronAPI?.send?.('project-editor-ready', null);
+  }, [editorReady]);
 
   useEffect(() => window.electronAPI.subscribe?.('image-asset-renamed', (_event: unknown, detail: any) => {
     if (!detail?.asset || typeof detail.oldFilename !== 'string') return;
@@ -153,37 +182,40 @@ const Engine: React.FC = () => {
       { files: images, directory: localImagePath, hd: false },
       { files: imagesHD, directory: localImagePathHD, hd: true },
     ];
-    const matches = (background: IBackgroundSettings, filename: string, hd: boolean) =>
-      Boolean(background.hd) === hd && (background.filename
-        ? background.filename.toLowerCase() === filename.toLowerCase()
-        : background.name.toLowerCase() === filename.replace(/\.[^.]+$/, '').toLowerCase());
     setBackgrounds(previous => {
-      const next = reconcileBackgroundFiles(previous, images, imagesHD);
+      // The directory listing can still describe the preceding Undo. A
+      // restored drawing is already present in the editor's working copy.
+      const restored = new Set<string>();
+      for (const item of imageController.items.values()) {
+        if (item.backgroundId && item.current && !item.saved && !item.conflict && !item.origin)
+          restored.add(item.backgroundId);
+      }
+      const next = reconcileBackgroundFiles(previous, images, imagesHD, restored);
       return next.some((background, index) => background !== previous[index]) ? next : previous;
     });
     const pending = sources.flatMap(({ files, directory, hd }) => (directory ? files ?? [] : [])
-      .filter(filename => !backgroundsRef.current.some(background => matches(background, filename, hd)))
+      .filter(filename => !backgroundsRef.current.some(background => matchesBackground(background, filename, hd)))
       .map(filename => new Promise<IBackgroundSettings | null>(resolve => {
         const image = new Image();
-        image.onload = () => resolve({
-          _resourceType: 'background', id: uuidv4(), autoColor: false,
-          name: filename.replace(/\.[^.]+$/, ''), filename, hd,
-          imageWidth: image.naturalWidth, imageHeight: image.naturalHeight,
-          tileColors: '', _saved: false, _deleted: false,
-        });
+        image.onload = () => {
+          const item = [...imageController.items.values()].find(entry => !entry.initial && !entry.origin &&
+            entry.current?.folder === (hd ? 'backgrounds-hd' : 'backgrounds') && entry.current.filename === filename);
+          if (item) item.backgroundId ??= uuidv4();
+          resolve(backgroundRecord(filename, hd, image.naturalWidth, image.naturalHeight, item?.backgroundId));
+        };
         image.onerror = () => resolve(null);
-        image.src = `${directory}/${encodeURIComponent(filename)}`;
+        image.src = joinLocalAssetPath(directory, filename);
       })));
     if (pending.length) void Promise.all(pending).then(results => {
       if (cancelled) return;
       setBackgrounds(previous => {
         const additions = results.filter((background): background is IBackgroundSettings => background !== null
-          && !previous.some(item => matches(item, background.filename ?? background.name, background.hd)));
+          && !previous.some(item => matchesBackground(item, background.filename ?? background.name, background.hd)));
         return additions.length ? [...previous, ...additions] : previous;
       });
     });
     return () => { cancelled = true; };
-  }, [loading, settingUtils.images, settingUtils.imagesHD, settingUtils.localImagePath, settingUtils.localImagePathHD, backgroundsRef, setBackgrounds]);
+  }, [loading, settingUtils.images, settingUtils.imagesHD, settingUtils.localImagePath, settingUtils.localImagePathHD, backgroundsRef, setBackgrounds, imageController]);
 
   const [musicCatalog, setMusicCatalog] = useState<{ scope: string; available: ReadonlySet<string>; incompatible: ReadonlySet<string> }>();
   useEffect(() => {
@@ -215,9 +247,10 @@ const Engine: React.FC = () => {
   useEffect(() => {
     if (loading) return;
     const activeScenes = scenes.filter(scene => !scene._deleted);
+    const identitiesReady = activeScenes.every(scene => scene.actors?.every(hasActorIdentity) ?? true);
     const available = {
       scenes: new Set(activeScenes.map(scene => scene.id)),
-      actors: new Set(activeScenes.flatMap(scene => (scene.actors ?? []).flatMap(actor => actor.id ? [actor.id] : []))),
+      actors: new Set(activeScenes.flatMap(scene => (scene.actors ?? []).filter(hasActorIdentity).map(actor => actor.id))),
       triggers: new Set(activeScenes.flatMap(scene => (scene.triggers ?? []).map(trigger => trigger.id))),
       scripts: new Set(scripts.scripts.filter(script => !(script as any)._deleted).map(script => script.id)),
       variables: new Set([...variables.variables.filter(variable => !(variable as any)._deleted).map(variable => variable.id), ...LOCAL_VARIABLES.map(variable => variable.id)]),
@@ -231,18 +264,20 @@ const Engine: React.FC = () => {
     const ownerVariableTypes = new Map([...variableTypes, ...LOCAL_VARIABLES.map(variable => [variable.id, variable.type] as [string, string])]);
     let scenesChanged = false;
     const nextScenes = scenes.map(scene => {
-      if (scene._deleted) return scene;
+      // While an actor is being initialized its references are not known to be missing.
+      if (scene._deleted || scene.actors?.some(actor => !hasActorIdentity(actor))) return scene;
+      const actorIds = new Set((scene.actors ?? []).filter(hasActorIdentity).map(actor => actor.id));
       const result = clearMissingEventReferences(scene, { ...available,
-        actors: new Set((scene.actors ?? []).map(actor => actor.id)),
+        actors: actorIds,
         triggers: new Set((scene.triggers ?? []).map(trigger => trigger.id)), parameterIds: new Set<string>(),
       });
       const assets = clearMissingAssetReferences(result.value, available);
       let changed = result.changed || assets.changed;
       const base = assets.value;
-      const sceneDomain = { actors: ['__PLAYER__', ...(base.actors ?? []).map(actor => actor.id)], triggers: (base.triggers ?? []).map(trigger => trigger.id), scene: true, variables: variableTypes };
+      const sceneDomain = { actors: ['__PLAYER__', ...actorIds], triggers: (base.triggers ?? []).map(trigger => trigger.id), scene: true, variables: variableTypes };
       const repair = <T,>(value: T, domain: ScriptArgumentDomain, triggerSelfAllowed = false): T => {
         const cleared = clearMissingEventReferences(value, { ...available,
-          actors: new Set((base.actors ?? []).map(actor => actor.id)), triggers: new Set((base.triggers ?? []).map(trigger => trigger.id)),
+          actors: actorIds, triggers: new Set((base.triggers ?? []).map(trigger => trigger.id)),
           variables: new Set(domain.variables.keys()), parameterIds: new Set<string>(), selfAllowed: domain.actors.includes('__SELF__'), triggerSelfAllowed,
         });
         const checked = repairCallScriptArguments(cleared.value, definitions, domain);
@@ -253,7 +288,7 @@ const Engine: React.FC = () => {
         script: repair(base.script, sceneDomain),
         playerHit1Script: repair(base.playerHit1Script, sceneDomain), playerHit2Script: repair(base.playerHit2Script, sceneDomain), playerHit3Script: repair(base.playerHit3Script, sceneDomain),
         eventGraphs: repair(base.eventGraphs, sceneDomain),
-        actors: base.actors?.map(actor => repair(actor, { actors: ['__SELF__', actor.id], triggers: [], scene: false, variables: ownerVariableTypes })),
+        actors: base.actors?.map(actor => !hasActorIdentity(actor) ? actor : repair(actor, { actors: ['__SELF__', actor.id], triggers: [], scene: false, variables: ownerVariableTypes })),
         triggers: base.triggers?.map(trigger => repair(trigger, { actors: ['__SELF__'], triggers: [trigger.id], scene: false, variables: ownerVariableTypes }, true)),
       };
       if (!changed) return scene;
@@ -279,7 +314,7 @@ const Engine: React.FC = () => {
       return { ...checked.value, _saved: false };
     });
     if (scriptsChanged) setScripts(previous => ({ ...previous, scripts: nextScripts, _saved: false }));
-    const prefabEvents = clearMissingEventReferences(prefabs, { ...available, selfAllowed: true });
+    const prefabEvents = identitiesReady ? clearMissingEventReferences(prefabs, { ...available, selfAllowed: true }) : { value: prefabs, changed: false };
     const prefabAssets = clearMissingAssetReferences(prefabEvents.value, available);
     const prefabCalls = repairCallScriptArguments(prefabAssets.value, definitions);
     if (prefabEvents.changed || prefabAssets.changed || prefabCalls.changed) setPrefabs({ ...prefabCalls.value, _saved: false });
@@ -460,6 +495,7 @@ collisionSide: 'solid',
           clearImageCache();
           clearPaletteTransparentImageCache();
           clearProjectAssetFileCache();
+          resetImageSources();
           clearSceneCanvasCache();
           loadedProjectPathRef.current = projectFilePath;
           setPrefabs(createEmptyPrefabs());
@@ -471,19 +507,20 @@ collisionSide: 'solid',
 
         const [file, normalCatalog, hdCatalog, tilesetCatalog, autoTileCatalog, spriteCatalog] = await Promise.all([
           shareInFlightRequest(`engine:${projectFilePath}:settings`, () => window.electronAPI.loadSettings(projectFilePath)),
-          shareInFlightRequest(`engine:${projectFilePath}:backgrounds`, () => window.electronAPI.fetchImages('backgrounds')).catch(() => null),
-          shareInFlightRequest(`engine:${projectFilePath}:backgrounds-hd`, () => window.electronAPI.fetchImages('backgrounds-hd')).catch(() => null),
+          shareInFlightRequest<ImageCatalogResponse>(`engine:${projectFilePath}:backgrounds`, () => window.electronAPI.fetchImages('backgrounds')).catch(() => null),
+          shareInFlightRequest<ImageCatalogResponse>(`engine:${projectFilePath}:backgrounds-hd`, () => window.electronAPI.fetchImages('backgrounds-hd')).catch(() => null),
           loadProjectAssetFiles('tilesets', projectFilePath).catch(() => []),
           loadProjectAssetFiles('auto-tiles', projectFilePath).catch(() => []),
           loadProjectAssetFiles('sprites', projectFilePath).catch(() => []),
         ]);
         if (loadGeneration !== loadGenerationRef.current) return;
+        registerImageSources(normalCatalog);
+        registerImageSources(hdCatalog);
         console.log("..: Engine - Response BE:", file);
         if (!file || !Array.isArray(file)) {
-          console.error('Invalid file data:', file);
-          if (loadGeneration === loadGenerationRef.current) setLoading(false);
-          return;
+          throw new Error('Invalid project resource data');
         }
+        window.electronAPI.send('project-editor-progress', PROJECT_OPEN_STAGE.projectDataLoaded);
 
         const categorized = file.reduce((acc, obj) => {
           const rawObject = JSON.parse(obj);
@@ -540,14 +577,14 @@ collisionSide: 'solid',
           });
           return resolveScenePrefabInstances(migrated ? { ...scene, backgrounds, _saved: false } : scene, prefabsFromFile?.prefabs ?? []);
         });
-        const availableActorIds = new Set(scenesFromFile.flatMap(scene =>
-          (scene.actors ?? []).map((actor, index) => String(actor.id ?? actor.actorId ?? index)),
-        ));
+        const loadedActors = scenesFromFile.flatMap(scene => scene.actors ?? []);
+        const availableActorIds = loadedActors.every(hasActorIdentity) ? new Set(loadedActors.map(actor => actor.id)) : null;
         const scenesWithActorReferenceWarnings = scenesFromFile.map(scene => {
+          if (!availableActorIds) return scene;
           const result = disableMissingActorReferences(scene, availableActorIds);
           return result.changed ? { ...result.value, _saved: false } : scene;
         });
-        const scriptsResult = disableMissingActorReferences(scriptsFromFile, availableActorIds);
+        const scriptsResult = availableActorIds ? disableMissingActorReferences(scriptsFromFile, availableActorIds) : { value: scriptsFromFile, changed: false };
         const scriptsWithActorReferenceWarnings = scriptsResult.changed
           ? { ...scriptsResult.value, _saved: false }
           : scriptsFromFile;
@@ -633,8 +670,8 @@ collisionSide: 'solid',
 
         setSettingUtils(previous => ({
           ...previous,
-          images: normalCatalog?.status === 'success' ? normalCatalog.fileImages : previous.images,
-          imagesHD: hdCatalog?.status === 'success' ? hdCatalog.fileImages : previous.imagesHD,
+          images: normalCatalog?.status === 'success' ? normalCatalog.fileImages ?? [] : previous.images,
+          imagesHD: hdCatalog?.status === 'success' ? hdCatalog.fileImages ?? [] : previous.imagesHD,
           localImagePath: normalCatalog?.localPath ?? previous.localImagePath,
           localImagePathHD: hdCatalog?.localPath ?? previous.localImagePathHD,
         }));
@@ -642,11 +679,12 @@ collisionSide: 'solid',
         await visualPreload;
         if (loadGeneration !== loadGenerationRef.current) return;
 
+        window.electronAPI.send('project-editor-progress', PROJECT_OPEN_STAGE.visualsPreloaded);
         setLoading(false);
 
       } catch (error) {
         console.error('Error parsing file data:', error);
-        if (loadGeneration === loadGenerationRef.current) setLoading(false);
+        if (loadGeneration === loadGenerationRef.current) window.electronAPI.send('project-editor-failed', null);
       }
     }
 
@@ -707,7 +745,7 @@ collisionSide: 'solid',
 
   useEffect(() => {
     if (!window.electronAPI?.on) return;
-    const playPreview = () => window.electronAPI.send('run-live', null);
+    const playPreview = () => window.electronAPI.send('run-live', settingsRef.current);
     const buildGame = () => {
       setBuilding(true);
       window.electronAPI.send('compile-project', null);
@@ -717,7 +755,9 @@ collisionSide: 'solid',
       exportDialogInProgress = true;
       try {
         const result = await window.electronAPI.exportBuildAs();
-        if (!result?.success && !result?.cancelled) {
+        if (result?.success) {
+          notification.success({ message: result.filePath, placement: 'topRight' });
+        } else if (!result?.cancelled) {
           const description = result?.message || 'Não foi possível exportar o projeto Butano. Faça um Build antes de exportar.';
           notification.error({
             message: 'Exportação não realizada',
@@ -734,7 +774,9 @@ collisionSide: 'solid',
       exportDialogInProgress = true;
       try {
         const result = await window.electronAPI.exportExecutable();
-        if (!result?.success && !result?.cancelled) {
+        if (result?.success) {
+          notification.success({ message: result.filePath, placement: 'topRight' });
+        } else if (!result?.cancelled) {
           const description = result?.message || 'Não foi possível exportar o executável. Faça um Build antes de exportar.';
           notification.error({
             message: 'Exportação não realizada',
@@ -777,7 +819,7 @@ collisionSide: 'solid',
       window.electronAPI.removeListener('game-export-butano', exportButano);
       window.electronAPI.removeListener('game-export-executable', exportExecutable);
     };
-  }, [setBuilding]);
+  }, [setBuilding, settingsRef]);
 
   // Pega informações do projeto aberto para salvar
   useEffect(() => {
@@ -799,7 +841,7 @@ collisionSide: 'solid',
       );
     };
 
-    const callback = async (requestToSave: string | { type?: string; markAsSaved?: boolean; persistToOriginal?: boolean; requestId?: number }) => {
+    const callback = async (requestToSave: string | { type?: string; markAsSaved?: boolean; persistToOriginal?: boolean; requestId?: number; source?: string }) => {
       const requestType = typeof requestToSave === 'string' ? requestToSave : requestToSave?.type;
       const saveOptions = typeof requestToSave === 'object' ? requestToSave : {};
 
@@ -819,13 +861,50 @@ collisionSide: 'solid',
       console.log('..: all data to save variables:', variablesRef.current);
       console.log('..: all data to save settingUtils:', settingUtilsRef.current);
 
+      let images: ImageSaveBatch | undefined;
+      try {
+        images = await imageController.saveBatch(saveOptions.source === 'build' || saveOptions.source === 'run-live');
+        if (saveOptions.source === 'save-as') copiedImages.current = images;
+      } catch (error) {
+        if (!(error instanceof Error && error.message === 'pixelImage.cancelled'))
+          imageController.error(error, (error as any)?.item);
+        await window.electronAPI.responseProjectToSave(null, saveOptions.requestId);
+        return;
+      }
+
+      // Saving a new library background may precede the asynchronous image
+      // watcher. Persist the consumer with the artwork in that same save.
+      const registrations = new Map<string, IBackgroundSettings>();
+      const pendingBackgrounds = new Map(backgroundsRef.current.filter(bg => bg._saved === false)
+        .map(bg => [bg.id, bg]));
+      if (saveOptions.source !== 'build' && saveOptions.source !== 'run-live') {
+        for (const { id, image } of images?.changes ?? []) {
+          const item = imageController.items.get(id);
+          const source = image ?? item?.saved;
+          if (!item || item.initial || item.origin || !source ||
+              (source.folder !== 'backgrounds' && source.folder !== 'backgrounds-hd')) continue;
+          const hd = source.folder === 'backgrounds-hd';
+          if (!image && !item.backgroundId) continue;
+          const existing = backgroundsRef.current.find(bg => bg.id === item.backgroundId || matchesBackground(bg, source.filename, hd));
+          // A scene can already own this consumer. Only the library's own
+          // registration should follow the drawing through deletion and redo.
+          if (existing && existing.id !== item.backgroundId) continue;
+          item.backgroundId ??= uuidv4();
+          const { width, height } = source.document;
+          const record = { ...(existing ?? backgroundRecord(source.filename, hd, width, height, item.backgroundId)),
+            imageWidth: width, imageHeight: height, _deleted: !image };
+          registrations.set(record.id, record);
+          pendingBackgrounds.set(record.id, record);
+        }
+      }
+
       // Preparar os dados para salvar
       const allToSave = [
         prepareForBackend(scenesRef.current.filter(s => s._saved === false), ignoredFieldsScenes!),
         projectRef.current?._saved === false ? prepareForBackend(projectRef.current, ignoredFieldsProject!) : null,
         settingsRef.current._saved === false ? prepareForBackend(settingsRef.current, ignoredFieldsSettings!) : null,
         userSettingsRef.current._saved === false ? prepareForBackend(userSettingsRef.current, ignoredFieldsUserSettings!) : null,
-        prepareForBackend(backgroundsRef.current.filter(s => s._saved === false), ignoredFieldsBackgrounds!),
+        prepareForBackend([...pendingBackgrounds.values()], ignoredFieldsBackgrounds!),
         prepareForBackend(spriteResourcesRef.current.filter(sprite => sprite._saved === false), ignoredFieldsSpriteResources!),
         (variablesRef.current._saved === false || hasDeletedProjectEntries(variablesRef.current)) ? prepareForBackend(variablesRef.current, ignoredFieldsVariables!) : null,
         (scriptsRef.current._saved === false || hasDeletedProjectEntries(scriptsRef.current)) ? prepareForBackend(scriptsRef.current, ignoredFieldsScripts!) : null,
@@ -838,7 +917,7 @@ collisionSide: 'solid',
       // Enviar dados para o Backend
       let saveSucceeded = false;
       try {
-        saveSucceeded = await window.electronAPI.responseProjectToSave(allToSave, saveOptions.requestId) === true;
+        saveSucceeded = await window.electronAPI.responseProjectToSave(images ? [...allToSave, images] : allToSave, saveOptions.requestId) === true;
       } catch (error) {
         console.error('Save request failed before the main process confirmed the write:', error);
       }
@@ -848,6 +927,7 @@ collisionSide: 'solid',
       }
 
       if (saveOptions.markAsSaved !== false) {
+        if (images) await imageController.acknowledge(images).catch(imageController.error);
         // Only clear dirty flags for the exact records that were written.
         // An edit made while IPC was in flight must remain dirty.
         const samePersistedData = (current: any, persisted: any, ignoredFields: string[]) => {
@@ -871,7 +951,20 @@ collisionSide: 'solid',
         if (projectRef.current) setProject(() => markResourceSaved(projectRef.current, 'project', ignoredFieldsProject!));
         setSettings(() => markResourceSaved(settingsRef.current, 'settings', ignoredFieldsSettings!));
         setUserSettings(() => markResourceSaved(userSettingsRef.current, 'user_settings', ignoredFieldsUserSettings!));
-        setBackgrounds(() => backgroundsRef.current.map(item => wasRecordSaved(item, ignoredFieldsBackgrounds!) ? { ...item, _saved: true } : item));
+        setBackgrounds(previous => {
+          const active = new Set([...imageController.items.values()].filter(item => item.current).map(item => item.backgroundId));
+          const acknowledged = previous.map(item => {
+            const sent = registrations.get(item.id);
+            const current = sent && active.has(item.id) && item._deleted && !sent._deleted
+              ? { ...item, _deleted: false } : item;
+            return wasRecordSaved(current, ignoredFieldsBackgrounds!) ? { ...current, _saved: true } : current;
+          });
+          for (const record of registrations.values()) {
+            if (!record._deleted && active.has(record.id) && !acknowledged.some(item => item.id === record.id ||
+                matchesBackground(item, record.filename!, record.hd))) acknowledged.push({ ...record, _saved: true });
+          }
+          return acknowledged;
+        });
         setSpriteResources(() => spriteResourcesRef.current.map(item => wasRecordSaved(item, ignoredFieldsSpriteResources!) ? { ...item, _saved: true } : item));
         setVariables(() => markResourceSaved(variablesRef.current, 'variables', ignoredFieldsVariables!));
         setScripts(() => markResourceSaved(scriptsRef.current, 'scripts', ignoredFieldsScripts!));
@@ -887,6 +980,10 @@ collisionSide: 'solid',
 
     const handleProjectSavedAs = (event: any, data: { projectPathFile: string; projectDirectory: string; projectName: string }) => {
       console.log('..: project saved as:', data);
+      const images = copiedImages.current;
+      copiedImages.current = undefined;
+      void (images ? imageController.acknowledge(images, true) : imageController.initialize(true))
+        .then(() => window.dispatchEvent(new Event('gba-studio:image-revision'))).catch(imageController.error);
       setSettingUtils(prev => ({
         ...prev,
         projectPathFile: data.projectPathFile,
@@ -932,7 +1029,7 @@ collisionSide: 'solid',
     const hasUnsaved = (arr: any[]) => Array.isArray(arr) && arr.some(item => item && item._saved === false);
 
     // Check todos para ver se tem algum com alteração para salvar
-    const unsaved =
+    const unsaved = dirtyImages ||
       hasUnsaved(scenes) || hasUnsaved(backgrounds) || hasUnsaved(spriteResources) || (project && project._saved === false) 
       || (settings && settings._saved === false) || (settingUtils && settingUtils._saved === false)
       || (userSettings && userSettings._saved === false)
@@ -947,7 +1044,7 @@ collisionSide: 'solid',
     if (unsaved) {
       console.log('..: Engine.tsx tem alguma atualização!');
     }
-  }, [scenes, project, settings, userSettings, backgrounds, spriteResources, settingUtils, variables, scripts, palettes, prefabs]);
+  }, [scenes, project, settings, userSettings, backgrounds, spriteResources, settingUtils, variables, scripts, palettes, prefabs, dirtyImages]);
 
   // useEffect(() => {
   //   const handleResize = () => {
@@ -988,24 +1085,31 @@ collisionSide: 'solid',
   //   };
   // }, []);
 
-  if (loading || readyLayoutProject !== layoutProjectKey) {
-    return (
-      <Layout style={{
-        width: '100vw',
-        height: '100vh',
-      }}>
-        <Spin fullscreen size="large" percent={50} tip="Carregando projeto..." indicator={<LayoutOutlined spin />} />
-      </Layout>
-    )
-  }
+  if (!editorReady) return null;
 
+  const beginnerScene = project?.createdFromBlank
+    ? scenes.find(scene => !scene._deleted && scene.id === elementSelected?.id) ?? scenes.find(scene => !scene._deleted)
+    : undefined;
   return (
     <ErrorBoundary>
       <AntDApp>
-        <Layout >
+        <Layout data-testid="project-editor">
           <Header style={{ height: 42, padding: 0, background: token.colorBgContainer }}>
             <TopBar contenView={contentView} setContentView={setContentView} />
           </Header>
+          <ProjectTours key={layoutProjectKey} projectId={project?.id} createdFromBlank={project?.createdFromBlank}
+            hasScene={scenes.some(scene => !scene._deleted)}
+            hasStartingScene={scenes.some(scene => !scene._deleted && scene.id === settings.startSceneId)}
+            placingScene={settingUtils.activeButton === 'add' && settingUtils.activeSubButton === 'Scene'}
+            setStartingScene={beginnerScene ? () => {
+              // The project stores player coordinates in 16-pixel tiles.
+              setSettings(previous => ({
+                ...previous, startSceneId: beginnerScene.id,
+                startX: beginnerScene.width / 32, startY: beginnerScene.height / 32, _saved: false,
+              }));
+              openDialogueScene(beginnerScene.id);
+              setSettingUtils(previous => ({ ...previous, activeButton: 'select', activeSubButton: '' }));
+            } : undefined} />
           <Content>
             {contentView == 1 && (
               <Layout style={ baseLayoutStyle }>
@@ -1067,7 +1171,7 @@ collisionSide: 'solid',
 
                   {/* PAINEL DIREITO */}
                   <Splitter.Panel defaultSize="35%" min={365} size={panelSizes[2]} style={{ minWidth: 365, flexShrink: 0, overflow: 'hidden' }} >
-                    <RightPanelScroll><RightPanel controllerView={setContentView} /></RightPanelScroll>
+                    <RightPanelScroll><SceneInspector controllerView={setContentView} /></RightPanelScroll>
                   </Splitter.Panel>
                 </Splitter>
               </Layout>
@@ -1109,6 +1213,7 @@ collisionSide: 'solid',
             )}
           </Content>
         </Layout>
+        <ImageHost view={contentView} />
       </AntDApp>
     </ErrorBoundary>
   );

@@ -139,10 +139,29 @@ try {
  }
  if(process.argv.includes('--window-effects')) {
   const deadline = Date.now() + 45000;
+  const screenshot = path.join(temp, 'spotlight-mask.png');
+  while (!logs.some(line => line.includes('[SPOTLIGHT_UI_MASK_READY]')) && Date.now() < deadline)
+   await new Promise(resolve => setTimeout(resolve, 50));
+  assert.ok(logs.some(line => line.includes('[SPOTLIGHT_UI_MASK_READY]')), 'The UI mask did not render.\n' + logs.join('\n'));
+  for (const line of logs.filter(line => /\[DIALOGUE_(MENU|TYPEWRITER)_RENDER_COST\]/.test(line))) console.log(line);
+  await emulator.locator('canvas.ejs_canvas').screenshot({ path: screenshot });
+  const hud = execFileSync(path.join(root, 'bin/image-magick/magick.exe'),
+    [screenshot, '-filter', 'point', '-resize', '240x160!', '-depth', '8', 'rgb:-'], { windowsHide: true });
+  const hudRed = (x, y) => hud[(y * 240 + x) * 3];
+  const hudExterior = hudRed(0, 0);
+  assert.ok(hudRed(120, 80) - hudExterior > 60, 'UI must preserve the core and dimmed exterior of the spotlight');
+  for (const x of [8, 24]) {
+   const glyph = Array.from({ length: 16 }, (_, row) => Array.from({ length: 8 }, (_, column) => hudRed(x + column, 8 + row))).flat();
+   assert.ok(glyph.some(red => red - hudExterior > 60), 'Visible HUD glyph pixels must stay bright');
+  }
+  for (let y = 8; y < 24; ++y) {
+   assert.equal(hudRed(19, y), hudExterior, 'Transparent pixels between HUD glyphs must remain dimmed');
+  }
+  await emulator.evaluate(() => window.EJS_emulator.gameManager.simulateInput(0, 11, 1));
   while (!logs.some(line => line.includes('[TRANSITION_SPRITE_MASK_READY]')) && Date.now() < deadline)
    await new Promise(resolve => setTimeout(resolve, 50));
+  await emulator.evaluate(() => window.EJS_emulator.gameManager.simulateInput(0, 11, 0));
   assert.ok(logs.some(line => line.includes('[TRANSITION_SPRITE_MASK_READY]')), 'Sprite transition did not start.\n' + logs.join('\n'));
-  const screenshot = path.join(temp, 'spotlight-mask.png');
   await emulator.locator('canvas.ejs_canvas').screenshot({ path: screenshot });
   const stripes = execFileSync(path.join(root, 'bin/image-magick/magick.exe'),
     [screenshot, '-filter', 'point', '-resize', '240x160!', '-depth', '8', 'rgb:-'], { windowsHide: true });

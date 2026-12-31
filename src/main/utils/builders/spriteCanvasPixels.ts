@@ -24,7 +24,8 @@ export function indexedPixelIndices(data: Buffer): Uint8Array | null {
             return null;
         if (![1, 2, 4, 8].includes(depth) || !width || !height)
             throw new Error('Invalid indexed sprite PNG');
-        const packed = inflateSync(Buffer.concat(chunks)), mask = new Uint8Array(width * height);
+        if (width * height > 64 * 1024 * 1024) throw new Error('Indexed sprite PNG too large');
+        const packed = inflateSync(Buffer.concat(chunks), { maxOutputLength: (width + 14) * height }), mask = new Uint8Array(width * height);
         let cursor = 0;
         const passes = interlace ? [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]] : [[0, 0, 1, 1]];
         const paeth = (a: number, b: number, c: number) => { const p = a + b - c, da = Math.abs(p - a), db = Math.abs(p - b), dc = Math.abs(p - c); return da <= db && da <= dc ? a : db <= dc ? b : c; };
@@ -123,7 +124,7 @@ export function indexedPalette(data: Buffer): number[] | null {
     if (data.toString('ascii', 0, 2) === 'BM' && data.length >= 54 && data.readUInt16LE(28) <= 8) {
         const start = 14 + data.readUInt32LE(14);
         const count = data.readUInt32LE(46) || (1 << data.readUInt16LE(28));
-        if (start + count * 4 > data.length) throw new Error('Truncated indexed BMP palette');
+        if (count > 256 || start + count * 4 > data.length) throw new Error('Truncated indexed BMP palette');
         return Array.from({ length: count }, (_, index) => {
             const at = start + index * 4;
             return data[at + 2] << 16 | data[at + 1] << 8 | data[at];
@@ -171,8 +172,15 @@ export function encodeSpriteBmp(pixels: Uint8Array, width: number, height: numbe
     let transparent = sourcePalette?.[0] ?? 0xff00ff;
     for (let color = 0; !sourcePalette?.length && map.has(transparent); color++)
         transparent = (q((color & 31) * 255 / 31) << 16) | (q(((color >> 5) & 31) * 255 / 31) << 8) | q(((color >> 10) & 31) * 255 / 31);
-    const palette = [transparent, ...colors];
-    const stride = Math.ceil(width / 4) * 4, offset = 54 + count * 4, data = Buffer.alloc(offset + stride * height);
+    return encodeIndexedBmp(indices, width, height, [transparent, ...colors], count);
+}
+
+/** Serialize exact indices without grouping equal RGB colors (including duplicates of index zero). */
+export function encodeIndexedBmp(indices: Uint8Array, width: number, height: number, palette: readonly number[], count = palette.length, depth: 1 | 4 | 8 = 8): Buffer {
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 ||
+        width * height !== indices.length || !Number.isInteger(count) || count < 1 || count > 1 << depth || palette.length > count)
+        throw new Error('Invalid indexed BMP dimensions or palette');
+    const stride = Math.ceil(width * depth / 32) * 4, offset = 54 + count * 4, data = Buffer.alloc(offset + stride * height);
     data.write('BM');
     data.writeUInt32LE(data.length, 2);
     data.writeUInt32LE(offset, 10);
@@ -180,11 +188,18 @@ export function encodeSpriteBmp(pixels: Uint8Array, width: number, height: numbe
     data.writeInt32LE(width, 18);
     data.writeInt32LE(height, 22);
     data.writeUInt16LE(1, 26);
-    data.writeUInt16LE(8, 28);
+    data.writeUInt16LE(depth, 28);
     data.writeUInt32LE(stride * height, 34);
     data.writeUInt32LE(count, 46);
-    palette.forEach((color, index) => { data[offset - count * 4 + index * 4] = color & 255; data[offset - count * 4 + index * 4 + 1] = (color >> 8) & 255; data[offset - count * 4 + index * 4 + 2] = (color >> 16) & 255; });
-    for (let y = 0; y < height; y++)
-        Buffer.from(indices.subarray(y * width, (y + 1) * width)).copy(data, offset + (height - 1 - y) * stride);
+    palette.forEach((color, index) => data.writeUIntLE(color, 54 + index * 4, 3));
+    for (let y = 0; y < height; y++) {
+        const start = offset + (height - 1 - y) * stride;
+        for (let x = 0; x < width; x++) {
+            const index = indices[y * width + x];
+            if (index >= count) throw new Error('Invalid BMP palette index');
+            const bit = x * depth;
+            data[start + (bit >> 3)] |= index << (8 - depth - (bit & 7));
+        }
+    }
     return data;
 }

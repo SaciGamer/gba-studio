@@ -1,7 +1,6 @@
 import { initialPlayerSpriteId } from '../../../../../shared/playerSprite';
-import { fetchCachedProjectImages, loadCachedProjectResource } from '@/utils/projectAssetCache';
 import { resolveTextTemplate } from '../../../../../shared/textTemplate';
-import { imageAssetFilenameFromResponse } from '../../../../../shared/imageAssetIdentity';
+
 import { isTextEditingTarget } from '@/utils/isTextEditingTarget';
 import { coordinatePixels } from '../../../../../shared/events/coordinateUnits';
 import { sceneObjectAxisPosition } from '@/utils/sceneObjectPosition';
@@ -17,7 +16,7 @@ import { useGameElementContexts } from '@/providers/contexts/AppContexts';
 import { useI18n } from '@/i18n/I18n';
 import { publishSceneColorBudget } from '@/utils/sceneColorBudgets';
 import { usesIndexedBackgroundColorBudget } from '@/utils/sceneColorBudgetEligibility';
-import { ETypeScene, IBackgroundElement, ISceneSettings } from '@/providers/contexts/interfaces/ISceneElement';
+import { ETypeScene, IBackgroundElement, ISceneActor, ISceneSettings, ISceneTrigger } from '@/providers/contexts/interfaces/ISceneElement';
 import { EditOutlined, EyeInvisibleOutlined, PlaySquareTwoTone, WarningOutlined } from '@/components/common/EditorIcons';
 import { Badge, Button, Tooltip, message } from 'antd';
 import { Content } from 'antd/es/layout/layout';
@@ -28,7 +27,7 @@ import { addCanvasTiles } from '@/utils/tileCount';
 import { drawSceneBackground } from '@/utils/drawSceneBackground';
 import { paintAnimatedTileset, useSceneTileAnimationFrames } from '@/utils/tileAnimationPreview';
 import { loadPaletteTransparentImage } from '@/utils/paletteTransparency';
-import { loadMappedFontPreview } from '@/utils/mappedFontPreview';
+import { projectFontPreview } from '@/utils/projectFontPreview';
 import { BLOB47_MASK_INDEX, BLOB47_MASKS, getBlob47Mask } from '@/utils/blobAutoTile';
 import { getConfiguredPalettes, getPaletteSlotOptions, getPreviewPalettes, loadPaletteLibrary, normalizePalette } from '../resourceEditors/paletteLibrary';
 import { clearImageCache, loadCachedGbaImage } from '@/utils/imageCache';
@@ -348,28 +347,8 @@ const GameElement: React.FC<GameElementProps> = ({ sceneElement, sceneObjectSnap
   const pendingEventCount = useMemo(() => countSceneAttention(sceneElement, settings), [sceneElement, settings]);
   useEffect(() => {
     let mounted = true;
-    void Promise.all([loadCachedProjectResource(settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '', 'common-fonts', () => window.electronAPI.getCommonFontImages()), fetchCachedProjectImages('fonts', settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '')]).then(async ([images, fontsResponse]: [Record<string, string>, any]) => {
-      const sources = { ...(images ?? {}) };
-      const customByFont: Array<[PreviewFontId, string | null | undefined]> = [
-        ['fixed8x8', settings?.font8x8Image],
-        ['fixed8x16', settings?.font8x16Image],
-        ['variable8x8', settings?.font8x8VariablesImage],
-        ['variable8x16', settings?.font8x16VariablesImage],
-        ['variable16x16', settings?.font16x16VariablesImage],
-      ];
-      if (fontsResponse?.status === 'success') {
-        customByFont.forEach(([font, filename]) => {
-          if (filename) { const resolved = imageAssetFilenameFromResponse(fontsResponse, filename); sources[PREVIEW_FONTS[font].image] = resolved ? `${fontsResponse.localPath}/${resolved}` : ''; }
-        });
-      }
-      const processed = await Promise.all(
-        Object.entries(sources).map(async ([name, source]) => {
-          const canvas = await loadMappedFontPreview(source);
-          return [name, canvas?.toDataURL('image/png') ?? source] as const;
-        }),
-      );
-
-      if (mounted) setCommonFontImages(Object.fromEntries(processed));
+    void projectFontPreview(settings, settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '').then(({ previews }) => {
+      if (mounted) setCommonFontImages(previews);
     }).catch(() => undefined);
     return () => { mounted = false; };
   }, [settings?.font8x8Image, settings?.font8x16Image, settings?.font8x8VariablesImage, settings?.font8x16VariablesImage, settings?.font16x16VariablesImage, assetReloadVersion, settingUtils.projectPathFile]);
@@ -881,7 +860,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
         sourcePath,
         visible: !userSettings.hiddenBackgroundLayers?.includes(`${sceneElement.id}:${lbg.layerId}`),
       }));
-    }).filter((image): image is Promise<{ image: HTMLCanvasElement | null; counterImage: HTMLCanvasElement | null; layerId: number; backgroundId?: string; x: number; y: number; sourcePath: string; visible: boolean }> => image !== null);
+    }).filter(image => image !== null);
 
     // BACKGROUNDS END
 
@@ -1715,7 +1694,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
       if (prefab.type === 'actor') {
         const pointX = Math.floor(x / 16) * 16 + 8;
         const pointY = y + 4;
-        const actor = { ...prefab.actor, id, actorId: id, prefabId: prefab.id, name: prefab.name, x: pointX, y: pointY, width: 16, height: 8, anchor: 'center', direction: 'right',
+        const actor: ISceneActor = { ...prefab.actor, id, actorId: id, prefabId: prefab.id, name: prefab.name, x: pointX, y: pointY, width: 16, height: 8, anchor: 'center', direction: 'right',
           onInteractScript: clonePrefabEvents(prefab.actor?.onInteractScript) ?? [], onInitScript: clonePrefabEvents(prefab.actor?.onInitScript) ?? [], onUpdateScript: clonePrefabEvents(prefab.actor?.onUpdateScript) ?? [] };
         const updated = { ...sceneElement, actors: [...(sceneElement.actors ?? []), actor], _saved: false };
         setElementSelected(updated);
@@ -1724,7 +1703,8 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
       } else {
         const template = prefab.trigger ?? {};
         const width = Math.max(8, Number(template.width) || 32), height = Math.max(8, Number(template.height) || 32);
-        const trigger = { ...template, id, sceneId: sceneElement.id, prefabId: prefab.id, name: prefab.name, x: Math.min(x, Math.max(0, sceneElement.width - width)), y: Math.min(y, Math.max(0, sceneElement.height - height)), width, height,
+        const trigger: ISceneTrigger = { ...template, activation: template.activation ?? 'enter', enabled: template.enabled ?? true,
+          once: template.once ?? false, cooldownFrames: template.cooldownFrames ?? 0, id, sceneId: sceneElement.id, prefabId: prefab.id, name: prefab.name, x: Math.min(x, Math.max(0, sceneElement.width - width)), y: Math.min(y, Math.max(0, sceneElement.height - height)), width, height,
           onEnterScript: clonePrefabEvents(template.onEnterScript) ?? [], onLeaveScript: clonePrefabEvents(template.onLeaveScript) ?? [], onInteractScript: clonePrefabEvents(template.onInteractScript) ?? [], onInitScript: clonePrefabEvents(template.onInitScript) ?? [], onUpdateScript: clonePrefabEvents(template.onUpdateScript) ?? [] };
         const updated = { ...sceneElement, triggers: [...(sceneElement.triggers ?? []), trigger], _saved: false };
         setElementSelected(updated);
@@ -1835,9 +1815,9 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
       // Actors are anchored at their centre. A 16×8 actor therefore expands
       // evenly around the grid origin rather than drifting right/down.
       const actorId = uuidv4();
-        const actor = { id: actorId, actorId, name: `Actor ${(sceneElement.actors?.length ?? 0) + 1}`, x: Math.floor(x / 16) * 16 + 8, y: y + 4, width: 16, height: 8, anchor: 'center', direction: 'right', collideActors: true, spriteId: spriteResources[0]?.id };
+      const actor: ISceneActor = { id: actorId, actorId, name: `Actor ${(sceneElement.actors?.length ?? 0) + 1}`, x: Math.floor(x / 16) * 16 + 8, y: y + 4, width: 16, height: 8, anchor: 'center', direction: 'right', collideActors: true, spriteId: spriteResources[0]?.id };
       update({ actors: [...(sceneElement.actors ?? []), actor] });
-      setSettingUtils(previous => ({ ...previous, activeSceneObject: { sceneId: sceneElement.id, type: 'actor', id: actor.id }, activeTriggerId: null }));
+      setSettingUtils(previous => ({ ...previous, activeSceneObject: { sceneId: sceneElement.id, type: 'actor', id: actorId }, activeTriggerId: null }));
       return;
     }
     if (tool === 'add' && subTool === 'Trigger') {
@@ -2402,7 +2382,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
           // While the tile editor is active, clicks belong to its canvas
           // tools, including Shift+click for selecting connected tiles.
           if (settingUtils.tileEditSceneId === sceneElement.id) event.stopPropagation();
-        }} style={{ display: 'block' }} />
+        }} style={{ display: 'block', imageRendering: 'pixelated' }} />
         {originalBackgroundLayer !== null && sceneElement.sceneType !== ETypeScene.LOGO && sceneElement.sceneType !== ETypeScene.POINTNCLICK && (() => {
           const layer = sceneElement.backgrounds?.find(item => item.layerId === originalBackgroundLayer);
           const background = backgrounds.find(item => !item._deleted && item.id === layer?.backgroundId);
@@ -2685,7 +2665,7 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
           const canvasOriginX = Number(sprite?.playerCanvasOriginX ?? 0);
           const canvasOriginY = Number(sprite?.playerCanvasOriginY ?? (sprite?.playerFrameHeight ?? 16) / 2);
           return <span id={`scene-edit-target-${sceneElement.id}-${actor.id}`} key={actorKey} title={actor.name || 'Actor'} onPointerDown={isEventsLayer ? event => { if (settingUtils.activeButton !== 'select') return; event.stopPropagation(); startObjectDrag('actor', actor, event); } : undefined} onPointerMove={isEventsLayer ? moveSceneObject : undefined} onPointerUp={isEventsLayer ? finishObjectDrag : undefined} onClick={isEventsLayer ? event => { if (settingUtils.activeButton !== 'select') return; event.stopPropagation(); if (actor.id) onSelectObject?.(sceneElement.id, 'actor', actor.id); } : undefined} style={{ position: 'absolute', left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height, boxSizing: 'border-box', cursor: isEventsLayer && settingUtils.activeButton === 'select' ? 'move' : 'default', pointerEvents: isEventsLayer && settingUtils.activeButton === 'select' ? 'auto' : 'none', zIndex: isEventsLayer ? 3 : 1, overflow: 'visible' }}>
-            {(canvasPreview || spriteUrl) && <span aria-label={`${actor.name || 'Actor'} sprite preview`} style={{ position: 'absolute', left: bounds.width / 2 - canvasOriginX, top: bounds.height / 2 - canvasOriginY, width: canvasPreview?.width ?? sprite?.playerFrameWidth ?? 16, height: canvasPreview?.height ?? sprite?.playerFrameHeight ?? 16, backgroundImage: `url("${canvasPreview?.url ?? spriteUrl}")`, backgroundPosition: canvasPreview ? undefined : `0 ${directionRow * 33.333}%`, backgroundSize: canvasPreview ? '100% 100%' : `${((sprite?.imageWidth ?? 64) / (sprite?.playerFrameWidth ?? 16)) * 100}% ${((sprite?.imageHeight ?? 64) / (sprite?.playerFrameHeight ?? 16)) * 100}%`, backgroundRepeat: 'no-repeat', imageRendering: 'pixelated', pointerEvents: 'none', zIndex: 0 }} />}
+            {(canvasPreview || spriteUrl) && <span aria-label={`${actor.name || 'Actor'} sprite preview`} style={{ position: 'absolute', left: bounds.width / 2 - canvasOriginX, top: bounds.height / 2 - canvasOriginY, width: canvasPreview?.width ?? sprite?.playerFrameWidth ?? 16, height: canvasPreview?.height ?? sprite?.playerFrameHeight ?? 16, backgroundImage: `url("${canvasPreview?.url ?? spriteUrl}")`, backgroundPosition: canvasPreview ? undefined : `0 ${directionRow * 33.333}%`, backgroundSize: canvasPreview ? '100% 100%' : `${((sprite?.imageWidth ?? 64) / (sprite?.playerFrameWidth ?? 16)) * 100}% ${((sprite?.imageHeight ?? 64) / (sprite?.playerFrameHeight ?? 16)) * 100}%`, backgroundRepeat: 'no-repeat', imageRendering: 'pixelated', pointerEvents: isEventsLayer && settingUtils.activeButton === 'select' ? 'auto' : 'none', zIndex: 0 }} />}
             {isTileEditingScene && actor.showCollider === true && <ActorColliderOverlay testId={`actor-collider-${actor.id}`} left={bounds.width / 2 + Number(sprite?.playerCollisionX ?? 0)} top={bounds.height / 2 + Number(sprite?.playerCollisionY ?? 0)} width={Math.max(1, Number(sprite?.playerCollisionWidth ?? 16))} height={Math.max(1, Number(sprite?.playerCollisionHeight ?? 8))} />}
             {isEventsLayer && <span aria-hidden="true" style={{ position: 'absolute', inset: 0, boxSizing: 'border-box', pointerEvents: 'none', zIndex: 1 }}>
               <NonScalingOutline width={bounds.width} height={bounds.height} color={selectedObject?.type === 'actor' && selectedObject.id === actor.id ? token.colorPrimary : 'rgba(22,119,255,.62)'} fill="rgba(22,119,255,.18)" strokeWidth={1} />
@@ -2711,7 +2691,8 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
           const font = (PREVIEW_FONTS[args.font as PreviewFontId] ? args.font : 'variable8x16') as PreviewFontId;
           const metrics = PREVIEW_FONTS[font];
           const value = String(variable?.initialValue ?? '');
-          const source = commonFontImages[metrics.image] ?? '/common_variable_8x16_font.png';
+          const source = commonFontImages[metrics.image];
+          if (!source) return null;
           const sceneWidth = Math.max(1, Number(sceneElement.width) || canvasRef.current?.width || 1);
           const sceneHeight = Math.max(1, Number(sceneElement.height) || canvasRef.current?.height || 1);
           const cameraX = ((Number(sceneElement.cameraPosition?.x ?? 0) % sceneWidth) + sceneWidth) % sceneWidth;
@@ -2729,7 +2710,8 @@ const editingLayerId = settingUtils.tileEditSceneId === sceneElement.id ? (setti
           const args = event.args ?? {};
           const font = (PREVIEW_FONTS[args.font as PreviewFontId] ? args.font : 'fixed8x16') as PreviewFontId;
           const metrics = PREVIEW_FONTS[font];
-          const source = commonFontImages[metrics.image] ?? '/common_fixed_8x16_font.png';
+          const source = commonFontImages[metrics.image];
+          if (!source) return null;
           const sceneWidth = Math.max(1, Number(sceneElement.width) || canvasRef.current?.width || 1);
           const sceneHeight = Math.max(1, Number(sceneElement.height) || canvasRef.current?.height || 1);
           const cameraX = ((Number(sceneElement.cameraPosition?.x ?? 0) % sceneWidth) + sceneWidth) % sceneWidth;

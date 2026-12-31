@@ -23,6 +23,10 @@ export async function openExternalImageEditor(executable: unknown, source: unkno
     image = resolveProjectImagePath(source, projectRoots);
     if (!/\.(png|bmp|jpe?g|gif|webp)$/i.test(image) || !fs.statSync(image).isFile()) throw new Error('Invalid image');
   } catch { return { success: false, error: 'invalidImage' }; }
+  return launchImageEditor(editor, image, launch);
+}
+
+export function launchImageEditor(editor: string, image: string, launch: typeof spawn = spawn) {
   return new Promise<{ success: boolean; error?: string }>(resolve => {
     // Paths are arguments, never shell command text.
     try {

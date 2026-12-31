@@ -8,6 +8,7 @@ import { normalizeEmulatorPreferences, type EmulatorPreferences } from '../../sh
 import { IPreferences, IRecentProject, IStoreData } from '@/interfaces/StoreInterface';
 import { removableProjectSandboxes, containsOpenProject } from '../services/tempProjectCleanup';
 import { validateImageEditorPath } from '../services/externalImageEditor';
+import { validate as isUuid } from 'uuid';
 
 const __store = new Store<IStoreData>();
 
@@ -21,6 +22,7 @@ const defaultPreferences: IPreferences = {
   gameWorldPanInertia: true,
   gameWorldMovementMode: 'grid',
   sceneObjectSnapSize: 8,
+  engineTourPending: true,
 };
 
 // THEME --------------------------------------------------------
@@ -290,6 +292,17 @@ export const initializeDefaultPaths = (): void => {
 
 export const configurarPreferenceHandlers = () => {
   ipcMain.handle('loadPreferences', () => getPreferences());
+  ipcMain.handle('dismiss-onboarding-tour', (_event, kind: unknown, projectId: unknown) => {
+    const preferences = getPreferences();
+    if (kind === 'engine') {
+      if (preferences.engineTourPending === true) savePreferences({ ...preferences, engineTourPending: false });
+      return;
+    }
+    if (kind !== 'beginner' || typeof projectId !== 'string' || !isUuid(projectId))
+      throw new Error('Invalid onboarding tour');
+    const dismissed = preferences.dismissedBeginnerTours ?? [];
+    if (!dismissed.includes(projectId)) savePreferences({ ...preferences, dismissedBeginnerTours: [...dismissed, projectId] });
+  });
   ipcMain.handle('set-image-editor-path', (_event, value: unknown) => updatePreferences('imageEditorPath', validateImageEditorPath(value)));
   ipcMain.handle('set-emulator-preferences', (_event, values: Partial<EmulatorPreferences>) => setEmulatorPreferences(values));
   ipcMain.handle('set-game-world-preferences', (_event: IpcMainInvokeEvent, values: { panInertia: boolean; movementMode: 'free' | 'grid'; sceneObjectSnapSize?: 8 | 16; recenterEnabled?: boolean; recenterScenes?: boolean; recenterActors?: boolean; recenterTriggers?: boolean }) => setGameWorldPreferences(values));

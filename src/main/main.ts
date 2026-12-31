@@ -1,12 +1,20 @@
+import { readCover } from './services/pixelImage/cover';
+import { registerImageEditor } from './services/pixelImage/ipc';
+import { imageProject, setImageProject } from './services/pixelImage/project';
+import { recoverImageTransaction } from './services/pixelImage/transaction';
+import { decodeImport } from './services/pixelImage/importRaster';
+import { imageSourcePath } from './services/pixelImage/paths';
+import { storageOf } from './services/pixelImage/sources';
 import { BuildWorkspace } from './services/BuildWorkspace';
 import { BuildCancellation, BuildCancelledError } from './services/BuildCancellation';
 import { readProjectIdentity } from './services/projectIdentity';
+import { PROJECT_OPEN_STAGE } from '../shared/projectOpenProgress';
 import { SFX_LIMITS, LEGACY_SFX_MAX_FREQUENCY, generateSfx, isSfxWaveform, isSfxHarmonics } from '../shared/events/sfxGenerator';
 import { deleteImageAsset, ensureImageAssetCatalog, readImageAssetCatalog, renameImageAssetIdentity, updateImageAssetRecord, updateRenamedImageReferences } from './services/imageAssetCatalog';
 import { IMAGE_PALETTE_FOLDERS, normalizeImagePaletteTreatment } from '../shared/imagePaletteTreatment';
 import { prepareTreatedImage } from './utils/builders/treatedImagePalette';
 import { bundledImageMagick } from './utils/bundledImageMagick';
-import { IMAGE_ASSET_FOLDERS, findImageAsset, imageAssetFilename } from '../shared/imageAssetIdentity';
+import { IMAGE_ASSET_FOLDERS, findImageAsset, imageAssetFilename, validImageAssetName, imageAssetSymbol } from '../shared/imageAssetIdentity';
 import { app, BrowserWindow, Menu, ipcMain, dialog, shell, protocol, clipboard } from 'electron';
 import path from 'path';
 import fs from 'fs';
@@ -20,7 +28,7 @@ import { createHash } from 'crypto';
 
 import windowStateKeeper from 'electron-window-state';
 import { getPreferences, updatePreferences, initializeDefaultPaths, getBuildConfig } from './handlers/preferenceHandlers';
-import { prepareProjectSandbox, requestSaveChanges, setProjectDirectory, setProjectFile, waitForSaveComplete, copyDirectoryContents, isProjectSavePending } from './services/saveSettingsService';
+import { reviewingImageSave, prepareProjectSandbox, prepareProjectSandboxForOpen, requestSaveChanges, setProjectDirectory, setProjectFile, waitForSaveComplete, copyDirectoryContents, isProjectSavePending } from './services/saveSettingsService';
 import { createProjectStruct } from './structs/mainProjectStruct';
 import menuTemplate from './menuTemplate';
 import compileGBA from './utils/gbaCompiler/compile-gba';
@@ -45,7 +53,7 @@ import { CompileResult } from './utils/types/BuildTypes';
 import { musicAssetSymbol, readTrackerProjectDescriptor, readTrackerProjectForBuild } from './utils/builders/TrackerProjectPackage';
 import { isTrackerMusic, listAudioAssets, updateAudioAssetPath } from './services/audioAssetCatalog';
 import { convertMusicToXm } from './services/convertMusicToXm';
-import { decodeLocalAssetPath, resolveProjectImagePath } from './utils/projectImagePath';
+import { decodeLocalAssetPath, imagePreviewParameters, resolveProjectImagePath } from './utils/projectImagePath';
 import { listTransitionPresets, resolveTransitionPresetPreview } from './services/transitionPresetAssets';
 import { openExternalImageEditor } from './services/externalImageEditor';
 import { containsOpenProject } from './services/tempProjectCleanup';
@@ -67,10 +75,20 @@ export const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8'))
 export let directoryPathProject: string | null = null;
 export let originalProjectDirectory: string | null = null;
 
+const imageEditorState = () => path.join(app.getPath('userData'), 'image-editor');
+
 export function setProjectWorkspacePaths(activeDirectory: string | null, sourceDirectory: string | null): void {
   directoryPathProject = activeDirectory;
   originalProjectDirectory = sourceDirectory;
   setCurrentActiveSandboxDirectory(activeDirectory, sourceDirectory);
+  const project = setImageProject(activeDirectory && sourceDirectory ? {
+    sandbox: activeDirectory, root: sourceDirectory, state: imageEditorState(),
+    decode: bytes => decodeImport(bytes, bundledImageMagick(process.resourcesPath, app.getAppPath(), path.resolve(__dirname, '../..'))),
+    notify: notice => {
+      if (windows.main && !windows.main.isDestroyed()) windows.main.webContents.send('pixel-image-change', notice);
+    },
+  } : undefined);
+  project?.trackSources();
 }
 
 // If the app was started with a project file, store it here so splash can route to Engine
@@ -163,7 +181,7 @@ if (!gotLock) {
         // No project arg: bring existing window to front
         if (windows.main) {
           try { if (windows.main.isMinimized()) windows.main.restore(); windows.main.focus(); } catch (e) {}
-        } else if (windows.launcher) {
+        } else if (windows.launcher?.isVisible()) {
           try { if (windows.launcher.isMinimized()) windows.launcher.restore(); windows.launcher.focus(); } catch (e) {}
         }
       }
@@ -173,15 +191,16 @@ if (!gotLock) {
   });
 }
 
-// Splash
-function createSplashWindow() {
-  windows.splash = new BrowserWindow({
+function createSplashSurface() {
+  const splash = new BrowserWindow({
     width: 660,
     height: 460,
     useContentSize: true,
     resizable: false,
     frame: false,
     transparent: true,
+    backgroundColor: '#00000000',
+    show: false,
     icon: iconPath,
     webPreferences: {
       preload: preloadPath,
@@ -189,44 +208,95 @@ function createSplashWindow() {
       contextIsolation: true, // Importante para segurança
     }
   });
+  splash.setMenu(null);
+  return splash;
+}
 
-  windows.splash.loadURL(
-    isDev
-      ? `http://localhost:5173#splash`
-      : `file://${path.join(__dirname, '../renderer', 'index.html')}#/splash`
-    );
+function splashUrl(loadingProject = false) {
+  const route = loadingProject ? '/project-loading' : '/splash';
+  return isDev
+    ? `http://localhost:5173#${loadingProject ? route : 'splash'}`
+    : `file://${path.join(__dirname, '../renderer', 'index.html')}#${route}`;
+}
 
-   // Após um tempo, fechar a splash screen e mostrar a janela principal
-   setTimeout(() => {
+// Splash
+function createSplashWindow() {
+  const splash = createSplashSurface();
+  windows.splash = splash;
+
+  let minimumElapsed = false;
+  let launcherReady = false;
+  let launcherError: Error | undefined;
+  let transitioning = false;
+  const existingLauncher = windows.launcher;
+  let startupLauncher: BrowserWindow | undefined;
+
+  splash.once('closed', () => {
+    if (windows.splash === splash) windows.splash = null;
+    if (!transitioning && startupLauncher && !startupLauncher.isDestroyed()) {
+      startupLauncher.destroy();
+    }
+  });
+
+  const finishStartup = () => {
+    if (!minimumElapsed || transitioning || splash.isDestroyed()) return;
     if (startupProjectToOpen) {
+      transitioning = true;
       const projectFile = startupProjectToOpen;
-      const splash = windows.splash;
       startupProjectToOpen = null;
+      // A project can arrive from a second instance while the launcher loads.
+      startupLauncher?.destroy();
       // Keep a window alive while the migration dialog awaits a response.
       void loadProject(projectFile).finally(() => {
-        if (splash && !splash.isDestroyed()) splash.close();
+        if (!splash.isDestroyed()) splash.close();
       });
       return;
     }
 
-    windows.splash?.close();
-    // Otherwise create/show the launcher normally
-    windows.launcher?.setAlwaysOnTop(true); // Garantir que a janela principal esteja sempre no topo
-    // If launcher window hasn't been created yet, create it
-    if (!windows.launcher) {
-      createLauncherWindow(null, false);
-    } else {
-      windows.launcher.show();
-      windows.launcher.focus();
-      void checkForUpdates({ currentVersion: packageJson.version, parentWindow: windows.launcher });
+    const launcher = existingLauncher ?? startupLauncher;
+    if (!launcher || launcher.isDestroyed()) return;
+    if (launcherError) {
+      transitioning = true;
+      dialog.showErrorBox('GBA Studio', launcherError.message);
+      launcher.destroy();
+      splash.close();
+      return;
     }
-    windows.launcher?.setAlwaysOnTop(false); // Desabilitar a configuração após trazer a janela para o topo
-  }, 3000); // 3 segundos
+    if (!existingLauncher && !launcherReady) return;
+
+    transitioning = true;
+    launcher.show();
+    launcher.focus();
+    splash.close();
+    void checkForUpdates({ currentVersion: packageJson.version, parentWindow: launcher });
+  };
+
+  splash.webContents.ipc.once('startup-splash-ready', () => {
+    splash.show();
+    setTimeout(() => {
+      minimumElapsed = true;
+      finishStartup();
+    }, 3000);
+  });
+  void splash.loadURL(splashUrl()).catch(error => {
+    if (splash.isDestroyed()) return;
+    console.error('Unable to load the startup splash:', error);
+    minimumElapsed = true;
+    finishStartup();
+  });
+
+  if (!startupProjectToOpen && !existingLauncher) {
+    startupLauncher = createLauncherWindow(null, true, error => {
+      launcherError = error;
+      launcherReady = !error;
+      finishStartup();
+    });
+  }
 }
 
 // Laucher
-export function createLauncherWindow(selectTab: string | null, isSplash: boolean): void {
-  windows.launcher = new BrowserWindow({
+export function createLauncherWindow(selectTab: string | null, isSplash: boolean, onStartupReady?: (error?: Error) => void): BrowserWindow {
+  const launcher = new BrowserWindow({
     width: 660,
     height: 460,
     useContentSize: true,
@@ -239,13 +309,18 @@ export function createLauncherWindow(selectTab: string | null, isSplash: boolean
       contextIsolation: true, // Importante para segurança
     },
   });
+  windows.launcher = launcher;
 
   
   windows.launcher.setMenu(null);
   
   // Carregar modo de desenvolvedor
   if (isDev) {
-    windows.launcher.webContents.openDevTools();
+    if (onStartupReady) {
+      launcher.once('show', () => launcher.webContents.openDevTools());
+    } else {
+      launcher.webContents.openDevTools();
+    }
   }
   
   // console.log('__dirname in DEV:', __dirname);
@@ -253,11 +328,19 @@ export function createLauncherWindow(selectTab: string | null, isSplash: boolean
   // console.log('Carregando packageJSON:',  packageJson.build.win.icon);
   console.log('Carregando tab:', `http://localhost:5173#/launcher?tab=${encodeURI(selectTab || '')}`);
 
-  windows.launcher.loadURL(
+  if (onStartupReady) {
+    launcher.webContents.ipc.once('launcher-ready', () => onStartupReady());
+  }
+
+  void launcher.loadURL(
     isDev
       ? `http://localhost:5173#/launcher?tab=${encodeURI(selectTab || '')}`
       : `file://${path.join(__dirname, '../renderer', 'index.html')}#/launcher?tab=${encodeURI(selectTab || '')}`
-  );
+  ).catch(error => {
+    if (launcher.isDestroyed()) return;
+    console.error('Unable to load the launcher:', error);
+    onStartupReady?.(error);
+  });
 
   if (!isSplash) {
     windows.launcher.once('ready-to-show', () => {
@@ -278,10 +361,11 @@ export function createLauncherWindow(selectTab: string | null, isSplash: boolean
   windows.launcher?.on('closed', () => {
     windows.launcher = null;
   });
+  return launcher;
 }
 
 // Criar Janela Programa
-function createProjectWindow(projectFilePath: string): void {
+async function createProjectWindow(projectFilePath: string, updateProgress: (stage: number) => void, beforeShow: () => void): Promise<void> {
   // Carregar o estado anterior da janela
   const engineWindowState = windowStateKeeper({
     defaultWidth: 1200,
@@ -314,17 +398,7 @@ function createProjectWindow(projectFilePath: string): void {
   // Registrar a janela com o windowStateKeeper
   engineWindowState.manage(windows.main);
 
-  // Carregar modo de desenvolvedor
-  if (isDev) {
-    windows.main?.webContents.openDevTools();
-  }
   console.log('..: createProjectWindow setting loaded:', projectFilePath);
-
-  windows.main.loadURL(
-    isDev
-      ? `http://localhost:5173#engine?path=${encodeURIComponent(projectFilePath)}`
-      : `file://${path.join(__dirname, '../renderer', 'index.html')}#/engine?path=${encodeURIComponent(projectFilePath)}`
-  );
 
   // Detecta quando a janela perde o foco
   // windows.main?.on('blur', () => {
@@ -336,10 +410,6 @@ function createProjectWindow(projectFilePath: string): void {
   //   windows.main?.webContents.send('window-focused');
   // });
 
-  windows.main?.once('ready-to-show', () => {
-    windows.main?.show(); // Show the window when the content has been loaded
-    // updateWindowTitle();
-  });
 
   let closeDecisionPending = false;
   engineWindow.on('close', async (event) => {
@@ -385,6 +455,48 @@ function createProjectWindow(projectFilePath: string): void {
     }
     mainWindowIsClosing = false;
   });
+
+  const contents = engineWindow.webContents;
+  const editorIpc = contents.ipc;
+  const onProgress = (_event: Electron.IpcMainEvent, stage: unknown) => {
+    if (stage === PROJECT_OPEN_STAGE.projectDataLoaded || stage === PROJECT_OPEN_STAGE.visualsPreloaded) updateProgress(stage);
+  };
+  editorIpc.on('project-editor-progress', onProgress);
+  try {
+    const ready = new Promise<void>((resolve, reject) => {
+      const finish = (error?: Error) => {
+        engineWindow.removeListener('closed', onClosed);
+        contents.removeListener('render-process-gone', onCrash);
+        editorIpc.removeListener('project-editor-ready', onReady);
+        editorIpc.removeListener('project-editor-failed', onFailed);
+        if (error) reject(error);
+        else resolve();
+      };
+      const onReady = () => finish();
+      const onFailed = () => finish(new Error('Project data could not be loaded by the editor'));
+      const onClosed = () => finish(new Error('Project editor closed during loading'));
+      const onCrash = () => finish(new Error('Project editor renderer stopped during loading'));
+      engineWindow.once('closed', onClosed);
+      contents.once('render-process-gone', onCrash);
+      editorIpc.once('project-editor-ready', onReady);
+      editorIpc.once('project-editor-failed', onFailed);
+    });
+    await Promise.all([
+      ready,
+      engineWindow.loadURL(isDev
+        ? `http://localhost:5173#engine?path=${encodeURIComponent(projectFilePath)}`
+        : `file://${path.join(__dirname, '../renderer', 'index.html')}#/engine?path=${encodeURIComponent(projectFilePath)}`),
+    ]);
+    updateProgress(PROJECT_OPEN_STAGE.editorReady);
+    beforeShow();
+    engineWindow.show();
+    if (isDev) contents.openDevTools();
+  } catch (error) {
+    if (!engineWindow.isDestroyed()) engineWindow.destroy();
+    throw error;
+  } finally {
+    editorIpc.removeListener('project-editor-progress', onProgress);
+  }
 }
 
 // Criar Janela de About
@@ -570,16 +682,23 @@ app.whenReady().then(() => {
 
   // Manipular requisições do esquema 'local://'
   protocol.handle('local', async (request) => {
-    const url = decodeLocalAssetPath(request.url);
-    let filePath = path.normalize(url); // Normalizar caminhos com barras corretas
-    if (/^[a-zA-Z](\\|\/)/.test(filePath)) {
-      // Adiciona ":" se faltar no caminho (drive letter Windows)
-      filePath = filePath.replace(/^([a-zA-Z])(\\|\/)/, '$1:\\')
-    }
-
-    console.log('Processed file path:', filePath); 
-
     try {
+      const filePath = path.normalize(decodeLocalAssetPath(request.url));
+      if (!path.isAbsolute(filePath)) return new Response(null, { status: 404 });
+      const project = imageProject();
+      const scoped = imagePreviewParameters(request.url);
+      if (project && /\.(png|bmp|gif|webp|jpe?g)$/i.test(filePath) &&
+          [project.root, project.sandbox].some(root => {
+            const relative = path.relative(path.join(root, 'assets'), filePath);
+            return !path.isAbsolute(relative) && !relative.startsWith('..');
+          })) {
+        const bytes = project.previewPath(scoped ? request.url : filePath, 'png');
+        if (bytes) return new Response(new Uint8Array(bytes), {
+          headers: { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' },
+        });
+      }
+      // Never serve a physical fallback for a stale virtual reference.
+      if (scoped) return new Response(null, { status: 404 });
       // Ensure the file exists before returning it
       if (fs.existsSync(filePath)) {
         const fileBuffer = fs.readFileSync(filePath);
@@ -603,6 +722,7 @@ app.whenReady().then(() => {
         });
       }
     } catch (error) {
+      if (error instanceof Error && error.message === 'pixelImage.stale') return new Response(null, { status: 404 });
       console.error('Error serving file:', error);
 
       return new Response('Internal Server Error', {
@@ -683,6 +803,7 @@ async function handleWindowClose(window: BrowserWindow) {
         return false;
       }
     } else if (response.response === 1) { // Botão "Don't Save"
+      imageProject()?.discardSession();
       settingsController.setIsSaved(true);
       return true; // Permitir o fechamento
     } else if (response.response === 2) { // Botão "Cancelar"
@@ -696,7 +817,10 @@ async function handleWindowClose(window: BrowserWindow) {
 async function loadProject(filePath: string) {
   if (projectSwitchInProgress) return;
   projectSwitchInProgress = true;
+  let loadingSplash: BrowserWindow | undefined;
+  let splashTimer: ReturnType<typeof setTimeout> | undefined;
   try {
+  recoverImageTransaction(path.dirname(filePath), imageEditorState());
   const projectMetadata = readProjectMetadata(filePath);
   const projectName = typeof projectMetadata.name === 'string' && projectMetadata.name.trim()
     ? projectMetadata.name : path.basename(filePath);
@@ -713,20 +837,45 @@ async function loadProject(filePath: string) {
     }
   }
 
-  if (windows.launcher) {
-    console.log('..: Fechando Launcher')
-    // Native closing is animated on Windows. Hide first so restoring the
-    // editor's application menu cannot repaint a strip on the closing launcher.
-    windows.launcher.hide();
-    windows.launcher.close();
-  } else if (windows.main) {
-    console.log('..: Fechando mainWindow')
-    mainWindowIsClosing = await handleWindowClose(windows.main);
+  if (!windows.launcher && windows.main && !await handleWindowClose(windows.main)) return;
 
-    if (!mainWindowIsClosing) {
-      console.log('..: loadProject Fluxo interrompido. O fechamento da janela foi cancelado.');
-      return; // Interrompe o fluxo
+  const launcher = windows.launcher;
+  const startupSplash = windows.splash;
+  const closePreviousScreen = () => {
+    for (const previous of [launcher, startupSplash]) {
+      if (!previous || previous.isDestroyed()) continue;
+      previous.hide();
+      previous.close();
     }
+  };
+  let completedStage = 0;
+  let splashMounted = false;
+  const updateProgress = (stage: number) => {
+    completedStage = Math.max(completedStage, stage);
+    if (splashMounted && loadingSplash && !loadingSplash.isDestroyed()) {
+      loadingSplash.webContents.send('project-loading-progress', completedStage);
+    }
+  };
+  splashTimer = setTimeout(() => {
+    const splash = createSplashSurface();
+    loadingSplash = splash;
+    splash.webContents.ipc.once('project-loading-mounted', () => {
+      splashMounted = true;
+      updateProgress(completedStage);
+      splash.show();
+      if (launcher && !launcher.isDestroyed()) launcher.hide();
+      if (startupSplash && !startupSplash.isDestroyed()) startupSplash.hide();
+    });
+    void splash.loadURL(splashUrl(true)).catch(error => {
+      if (splash.isDestroyed()) return;
+      console.warn('Unable to display the project loading screen:', error);
+      splash.destroy();
+    });
+  }, 600);
+
+  if (!launcher && windows.main) {
+    console.log('..: Fechando mainWindow')
+    mainWindowIsClosing = true;
     windows.main.close();
   }
 
@@ -738,20 +887,14 @@ async function loadProject(filePath: string) {
   // source and sandbox paths. The old BrowserWindow is intentionally closed
   // from this flow, so its regular close handler does not clear these.
   await clearWatchers();
-  
-  // cleanAllTargetDir();
-  
-  // Criar o menu a partir do template
-  const menu = Menu.buildFromTemplate(menuTemplate());
-  // Definir o menu da aplicação
-  Menu.setApplicationMenu(menu)
-  
-  // Cria a janela
+  updateProgress(PROJECT_OPEN_STAGE.previousSessionReleased);
+
   console.log('..: loadProject filePath %s received', filePath);
   
   const file = path.basename(filePath);
   const directory = path.dirname(filePath);
-  const { sandboxDirectory } = prepareProjectSandbox(filePath);
+  const sandboxDirectory = await prepareProjectSandboxForOpen(filePath);
+  updateProgress(PROJECT_OPEN_STAGE.sandboxCopied);
   migrateProjectResources(sandboxDirectory, projectMetadata, packageJson.version);
   for (const folder of ['musics', 'sounds'] as const) listAudioAssets(sandboxDirectory, folder);
   setApprovedProjectMigration(filePath, packageJson.version);
@@ -763,14 +906,28 @@ async function loadProject(filePath: string) {
   console.log('..: File:', file);
   console.log('..: Directory:', directory);
 
+  updateProgress(PROJECT_OPEN_STAGE.resourcesPrepared);
+  await createProjectWindow(filePath, updateProgress, () => {
+    closePreviousScreen();
+    Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate()));
+  });
   const cartridgeImage = typeof projectMetadata.cartridgeImage === 'string' ? projectMetadata.cartridgeImage : null;
   updatePreferences('recentProjects', { title: file, path: directory, hasCartridgeImage: Boolean(cartridgeImage), cartridgeImage });
-
-  createProjectWindow(filePath);
   } catch (error) {
     console.error('loadProject error', error);
     if (!windows.main && !windows.launcher) createLauncherWindow(null, false);
+    const launcher = windows.launcher;
+    if (launcher && !launcher.isDestroyed()) {
+      launcher.show();
+      launcher.focus();
+    }
+    const message = translateMain('dialogs.projectOpenFailed', { name: path.basename(filePath) });
+    const options = { type: 'error' as const, title: 'GBA Studio', message };
+    void (launcher && !launcher.isDestroyed() ? dialog.showMessageBox(launcher, options) : dialog.showMessageBox(options))
+      .catch(dialogError => console.error('Unable to show the project loading error:', dialogError));
   } finally {
+    clearTimeout(splashTimer);
+    if (loadingSplash && !loadingSplash.isDestroyed()) loadingSplash.close();
     projectSwitchInProgress = false;
   }
 };
@@ -889,6 +1046,8 @@ ipcMain.on('save-project-as', async (event) => {
     }
 
     copyDirectoryContents(sourceSandbox, targetProjectDirectory);
+    const previousImages = imageProject();
+    previousImages?.writeCopy(targetProjectDirectory, currentProjectFile);
 
     const currentProjectFileName = currentProjectFile;
     const currentProjectFilePath = path.join(targetProjectDirectory, currentProjectFileName);
@@ -922,6 +1081,7 @@ ipcMain.on('save-project-as', async (event) => {
     const { sandboxDirectory: newSandbox } = prepareProjectSandbox(targetProjectFilePath);
     await clearWatchers();
     setProjectWorkspacePaths(newSandbox, targetProjectDirectory);
+    if (imageProject()) previousImages?.completeCopy(imageProject()!);
     setApprovedProjectMigration();
     setProjectFile(saveAsName);
     SettingsController.getInstance().setIsSaved(true);
@@ -960,7 +1120,10 @@ ipcMain.on('run-live', async (event, emulatorSettings?: Record<string, unknown>)
   if (!beginBuild()) return;
   console.log('..: run-live requested');
   try {
-    const compileRes = await transcodeAndCompile();
+    const compileRes = await transcodeAndCompile({
+      demoPreview: true,
+      showStartupAnimation: typeof emulatorSettings?.demoShowStartup === 'boolean' ? emulatorSettings.demoShowStartup : undefined,
+    });
 
     if (!buildStopRequested && compileRes && compileRes.gbaPath) {
       // For Play, copy the generated .gba into a temp location and launch that
@@ -1200,7 +1363,7 @@ ipcMain.handle('export-executable', () => runExclusiveExport(async () => {
       if (!fs.existsSync(metadataPath)) continue;
       try {
         const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
-        if (typeof metadata.cartridgeImage === 'string' && path.basename(metadata.cartridgeImage) === metadata.cartridgeImage && /\.(png|jpe?g|webp)$/i.test(metadata.cartridgeImage)) {
+        if (typeof metadata.cartridgeImage === 'string' && path.basename(metadata.cartridgeImage) === metadata.cartridgeImage) {
           cartridgeImage = metadata.cartridgeImage;
           break;
         }
@@ -1208,10 +1371,8 @@ ipcMain.handle('export-executable', () => runExclusiveExport(async () => {
     }
 
     if (cartridgeImage) {
-      const coverAsset = findImageAsset(ensureImageAssetCatalog(projectRoots, 'cartridge'), 'cartridge', cartridgeImage);
-      const coverFilename = coverAsset ? imageAssetFilename(coverAsset) : cartridgeImage;
-      const coverPath = projectRoots.map(root => path.join(root, 'assets', 'cartridge', coverFilename)).find(candidate => fs.existsSync(candidate));
-      if (coverPath) {
+      const cover = readCover(projectRoots, cartridgeImage);
+      if (cover) {
         const appRoot = app.getAppPath();
         const cartridgeAssets = [
           path.join(appRoot, 'src', 'renderer', 'frontend', 'src', 'img'),
@@ -1223,12 +1384,20 @@ ipcMain.handle('export-executable', () => runExclusiveExport(async () => {
         const magick = bundledImageMagick(process.resourcesPath, appRoot, path.resolve(__dirname, '../..'));
         if (baseCartridge && cartridgeShell && magick) {
           const output = path.join(destinationDir, `${name}-cartridge-cover.png`);
-          await execFileAsync(magick, [
+          const coverDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gba-cartridge-'));
+          const coverPath = path.join(coverDir, 'cover' + cover.extension);
+          try {
+            fs.writeFileSync(coverPath, cover.bytes);
+            await execFileAsync(magick, [
             baseCartridge,
             '(', coverPath, '-auto-orient', '-resize', '170x87^', '-gravity', 'center', '-extent', '170x87', '+repage', ')',
             '-gravity', 'northwest', '-geometry', '+34+33', '-compose', 'over', '-composite',
             cartridgeShell, '-gravity', 'northwest', '-geometry', '+0+0', '-compose', 'over', '-composite', `PNG32:${output}`,
-          ], { windowsHide: true });
+            ], { windowsHide: true });
+          } finally {
+            fs.rmSync(coverPath, { force: true });
+            fs.rmdirSync(coverDir);
+          }
         } else {
           console.warn('export-executable: cartridge cover composition assets are unavailable');
         }
@@ -1261,7 +1430,7 @@ ipcMain.on('compile-project', async (event)  => {
   }
 });
 
-async function transcodeAndCompile(): Promise<CompileResult> {
+async function transcodeAndCompile(options: { demoPreview?: boolean; showStartupAnimation?: boolean } = {}): Promise<CompileResult> {
   if (!windows.main || !buildControl) throw new Error('No active build session');
   const control = buildControl;
   requestSaveChanges({ source: 'build', persistToOriginal: false, markAsSaved: false });
@@ -1269,7 +1438,12 @@ async function transcodeAndCompile(): Promise<CompileResult> {
   await control.checkpoint();
   const projectDir = directoryPathProject || originalProjectDirectory || '';
   if (!projectDir) throw new Error('No active project directory');
-  const workspace = new BuildWorkspace(path.join(os.tmpdir(), 'gba-studio-temp', 'gba-studio-build'), projectDir);
+  const projectSettings = SettingsController.getInstance().getSettingsData<Record<string, unknown>>('settings');
+  const projectStartupSetting = !Array.isArray(projectSettings) && typeof projectSettings?.demoShowStartup === 'boolean'
+    ? projectSettings.demoShowStartup : true;
+  const showStartupAnimation = options.demoPreview ? options.showStartupAnimation ?? projectStartupSetting : true;
+  const isolatedDemoBuild = options.demoPreview && !showStartupAnimation;
+  const workspace = new BuildWorkspace(path.join(os.tmpdir(), 'gba-studio-temp', isolatedDemoBuild ? 'gba-studio-demo-build' : 'gba-studio-build'), projectDir);
   const config = getBuildConfig();
   let success = false;
   try {
@@ -1279,6 +1453,7 @@ async function transcodeAndCompile(): Promise<CompileResult> {
       transitionAssetDir: path.join(originalProjectDirectory || projectDir, 'assets', 'transitions'),
       cancellation: control, shouldCancel: () => control.cancelled,
       parallel: config?.parallel, includeAssets: true,
+      showStartupAnimation,
       onProgress: (message, messageKey, messageParams) => {
         if (!control.cancelled) sendMainWindowMessage('compile-progress', { status: 'running', message, messageKey, messageParams });
       },
@@ -1494,15 +1669,33 @@ ipcMain.handle('save-generated-sprite-image', async (_event, { filename, data })
 ipcMain.handle('fetch-images', async (event, folderName) => {
   if (folderName === 'transition-presets') return listTransitionPresets();
   const roots = [originalProjectDirectory, directoryPathProject];
-  const refreshCatalog = () => ensureImageAssetCatalog(roots, folderName, (asset, oldFilename) => {
-    if (windows.main && !windows.main.isDestroyed()) windows.main.webContents.send('image-asset-renamed', { asset, oldFilename });
-  }).filter(asset => asset.folder === folderName);
+  const project = imageProject();
+  const refreshCatalog = () => {
+    const physical = ensureImageAssetCatalog(roots, folderName, (asset, oldFilename) => {
+      if (windows.main && !windows.main.isDestroyed()) windows.main.webContents.send('image-asset-renamed', { asset, oldFilename });
+    }, id => !!project?.protected(id));
+    return (project?.catalog(physical) ?? physical).filter(asset => asset.folder === folderName);
+  };
   const tracksIdentities = IMAGE_ASSET_FOLDERS.includes(folderName);
   const response = startWatch(windows.main, originalProjectDirectory, folderName, tracksIdentities ? refreshCatalog : undefined);
   if (response.status !== 'success' || !tracksIdentities) return response;
-  return { ...response, assets: refreshCatalog() };
+  const assets = refreshCatalog();
+  const localPath = response.localPath ?? '';
+  const descriptors = assets.map(asset => {
+    const filename = imageAssetFilename(asset);
+    const revision = asset.fingerprint ?? asset.id;
+    const source = localPath + '/' + filename.split('/').map(encodeURIComponent).join('/') +
+      (project?.virtual(asset) ? '?session=' + project.session + '&image=' + asset.id + '&revision=' + revision : '');
+    return { id: asset.id, filename, source, revision, storage: storageOf(asset) };
+  });
+  return { ...response, fileImages: assets.map(imageAssetFilename), assets, descriptors };
 });
-ipcMain.handle('get-image-asset-catalog', () => ensureImageAssetCatalog([originalProjectDirectory, directoryPathProject]));
+ipcMain.handle('get-image-asset-catalog', () => {
+  const project = imageProject();
+  const physical = ensureImageAssetCatalog([originalProjectDirectory, directoryPathProject],
+    undefined, undefined, id => !!project?.protected(id));
+  return project?.catalog(physical) ?? physical;
+});
 
 ipcMain.handle('delete-project-sound', async (_event, filename: string, projectSource: boolean) => {
   if (typeof filename !== 'string' || !filename || filename.includes('\0') || path.basename(filename) !== filename
@@ -1527,7 +1720,12 @@ ipcMain.handle('delete-project-sound', async (_event, filename: string, projectS
 });
 
 ipcMain.handle('delete-project-sprite-asset', (_event, filename: unknown) => deleteSpriteAsset([originalProjectDirectory, directoryPathProject], filename));
-ipcMain.handle('delete-project-image-asset', (_event, folder: unknown, filename: unknown) => deleteImageAsset([originalProjectDirectory, directoryPathProject], folder, filename));
+ipcMain.handle('delete-project-image-asset', (_event, folder: unknown, filename: unknown) => {
+  const project = imageProject();
+  const asset = project?.catalog().find(a => a.folder === folder && imageAssetFilename(a) === filename);
+  if (asset && project?.protected(asset.id)) return { status: 'error', message: 'pixelImage.conflict' };
+  return deleteImageAsset([originalProjectDirectory, directoryPathProject], folder, filename);
+});
 
 ipcMain.handle('delete-project-music-asset', async (_event, filename: string) => {
   if (typeof filename !== 'string' || path.basename(filename) !== filename || !/\.(mp3|wav|mod|xm|s3m|it|mid|midi)$/i.test(filename)) return { status: 'error', message: 'Invalid music filename.' };
@@ -1623,14 +1821,14 @@ ipcMain.handle('save-music-metadata', async (_event, filename: string, metadata:
 });
 
 const cartridgeImageMimeTypes: Record<string, string> = {
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+  '.bmp': 'image/bmp', '.gif': 'image/gif', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
 };
 
 ipcMain.handle('select-cartridge-image', async () => {
   if (!originalProjectDirectory && !directoryPathProject) return { status: 'error', message: 'No project is currently open.' };
   const result = windows.main
-    ? await dialog.showOpenDialog(windows.main, { title: translateMain('dialogs.coverImage'), properties: ['openFile'], filters: [{ name: translateMain('dialogs.images'), extensions: ['png', 'jpg', 'jpeg', 'webp'] }] })
-    : await dialog.showOpenDialog({ title: translateMain('dialogs.coverImage'), properties: ['openFile'], filters: [{ name: translateMain('dialogs.images'), extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
+    ? await dialog.showOpenDialog(windows.main, { title: translateMain('dialogs.coverImage'), properties: ['openFile'], filters: [{ name: translateMain('dialogs.images'), extensions: ['png', 'bmp', 'jpg', 'jpeg', 'webp'] }] })
+    : await dialog.showOpenDialog({ title: translateMain('dialogs.coverImage'), properties: ['openFile'], filters: [{ name: translateMain('dialogs.images'), extensions: ['png', 'bmp', 'jpg', 'jpeg', 'webp'] }] });
   if (result.canceled || !result.filePaths.length) return { status: 'cancelled' };
 
   const source = result.filePaths[0];
@@ -1642,7 +1840,8 @@ ipcMain.handle('select-cartridge-image', async () => {
   const parsed = path.parse(source);
   let filename = parsed.base;
   let suffix = 1;
-  while (destinations.some(destination => fs.existsSync(path.join(destination, filename)))) {
+  const images = imageProject()?.catalog() ?? [];
+  while (findImageAsset(images, 'cartridge', filename) || destinations.some(destination => fs.existsSync(path.join(destination, filename)))) {
     filename = `${parsed.name}-${suffix}${parsed.ext}`;
     suffix += 1;
   }
@@ -1657,17 +1856,8 @@ ipcMain.handle('get-cartridge-image', async (_event, projectDirectory: string | 
   const roots = projectDirectory
     ? [path.resolve(projectDirectory)]
     : [originalProjectDirectory, directoryPathProject].filter((root): root is string => Boolean(root));
-  const asset = findImageAsset(ensureImageAssetCatalog(roots, 'cartridge'), 'cartridge', filename);
-  filename = asset ? imageAssetFilename(asset) : filename;
-  if (!/\.(png|jpe?g|webp)$/i.test(filename)) return null;
-  for (const root of roots) {
-    const imagePath = path.resolve(root, 'assets', 'cartridge', filename);
-    const relative = path.relative(path.resolve(root, 'assets', 'cartridge'), imagePath);
-    if (relative.startsWith('..') || path.isAbsolute(relative) || !fs.existsSync(imagePath)) continue;
-    const mimeType = cartridgeImageMimeTypes[path.extname(filename).toLowerCase()];
-    return `data:${mimeType};base64,${fs.readFileSync(imagePath).toString('base64')}`;
-  }
-  return null;
+  const cover = readCover(roots, filename);
+  return cover ? 'data:' + cartridgeImageMimeTypes[cover.extension] + ';base64,' + cover.bytes.toString('base64') : null;
 });
 
 ipcMain.handle('get-common-font-images', async () => {
@@ -1694,7 +1884,9 @@ ipcMain.handle('get-common-font-images', async () => {
 ipcMain.handle('read-image-bytes', async (_event, source: string) => {
   const assetPath = resolveTransitionPresetPreview(source) ?? resolveProjectImagePath(source, [originalProjectDirectory, directoryPathProject]);
 
-  const image = await fs.promises.readFile(assetPath);
+  const preview = resolveTransitionPresetPreview(source) ? undefined : imageProject()?.previewPath(source);
+  if (!preview && imagePreviewParameters(source)) throw new Error('pixelImage.stale');
+  const image = preview ?? await fs.promises.readFile(assetPath);
   return image.buffer.slice(image.byteOffset, image.byteOffset + image.byteLength);
 });
 
@@ -1706,7 +1898,8 @@ function projectImagePaletteRecord(source: string) {
     if (relative.startsWith('..') || path.isAbsolute(relative)) continue;
     const [folder] = relative.split(path.sep);
     if (!IMAGE_PALETTE_FOLDERS.some(item => item === folder)) return;
-    const asset = roots.map(candidate => findImageAsset(readImageAssetCatalog(candidate), folder, path.basename(filename))).find(Boolean);
+    const asset = imageProject()?.previewAsset(source) ?? roots.map(candidate => findImageAsset(readImageAssetCatalog(candidate), folder,
+      relative.split(path.sep).slice(1).join('/'))).find(Boolean);
     if (asset) return { asset, roots, filename };
   }
 }
@@ -1714,14 +1907,17 @@ function projectImagePaletteRecord(source: string) {
 ipcMain.handle('set-image-palette-treatment', (_event, source: unknown, value: unknown) => {
   if (typeof source !== 'string') return false;
   const record = projectImagePaletteRecord(source);
-  if (!record) return false;
+  if (!record || imageProject()?.protected(record.asset.id)) return false;
   updateImageAssetRecord(record.roots, { ...record.asset, paletteTreatment: normalizeImagePaletteTreatment(value) });
+  imageProject()?.invalidatePreview();
   return true;
 });
 
 ipcMain.handle('get-treated-image', async (_event, source: unknown) => {
   if (typeof source !== 'string' || !source.startsWith('local://')) return null;
   const record = projectImagePaletteRecord(source);
+  const virtual = record && imageProject()?.preview(record.asset);
+  if (virtual) return 'data:image/bmp;base64,' + virtual.toString('base64');
   const options = normalizeImagePaletteTreatment(record?.asset.paletteTreatment);
   if (!record || (!options.equalize && !options.limit)) return null;
   const magick = bundledImageMagick(process.resourcesPath, app.getAppPath(), path.resolve(__dirname, '../..'));
@@ -1735,8 +1931,29 @@ ipcMain.handle('select-image-editor', async () => {
   const result = windows.main ? await dialog.showOpenDialog(windows.main, options) : await dialog.showOpenDialog(options);
   return result.canceled ? null : result.filePaths[0] ?? null;
 });
-ipcMain.handle('edit-image', async (_event, source: unknown) =>
-  openExternalImageEditor(getPreferences().imageEditorPath, source, [originalProjectDirectory, directoryPathProject]));
+ipcMain.on('pixel-image-review', (event, active: boolean) => {
+  if (event.sender === windows.main?.webContents) reviewingImageSave(active);
+});
+registerImageEditor({
+  parent: () => windows.main, editor: () => getPreferences().imageEditorPath,
+  importFiles: (folder, files) => copyAssetsToProject(folder, files),
+});
+
+ipcMain.handle('edit-image', async (_event, source: unknown, internal = false) => {
+  const editor = getPreferences().imageEditorPath;
+  const project = imageProject();
+  if (typeof source !== 'string' || !project) return { success: false, error: 'invalidImage' };
+  try {
+    let asset = project.lookup({ source });
+    if (!asset) asset = project.lookup({ source }, ensureImageAssetCatalog([project.root, project.sandbox]));
+    if (!asset) return { success: false, error: 'invalidImage' };
+    if (internal || !editor || project.virtual(asset) || project.protected(asset.id)) {
+      return { success: true, mode: 'internal', id: asset.id, session: project.session, folder: asset.folder };
+    }
+    const result = await openExternalImageEditor(editor, imageSourcePath(project.root, asset), [project.root]);
+    return { ...result, mode: 'external', id: asset.id };
+  } catch { return { success: false, error: 'invalidImage' }; }
+});
 
 ipcMain.handle('load-music-editor-source', async (_event, filename: string) => {
   if (typeof filename !== 'string' || path.basename(filename) !== filename || path.extname(filename).toLowerCase() !== '.xm') return null;
@@ -2397,7 +2614,11 @@ ipcMain.handle('play-tracker-module-preview', async (_event, data: string, rawSe
 
 ipcMain.handle('rename-asset', async (_event, folderName: string, filename: string, nextFilename: string) => {
   const allowedFolders = new Set(['auto-tiles', 'backgrounds', 'backgrounds-hd', 'avatars', 'cartridge', 'emotes', 'fonts', 'musics', 'sounds', 'sprites', 'tilesets', 'ui']);
-  if (!allowedFolders.has(folderName) || path.basename(filename) !== filename || path.basename(nextFilename) !== nextFilename) {
+  const isImage = IMAGE_ASSET_FOLDERS.some(f => f === folderName);
+  if (!allowedFolders.has(folderName) || (isImage
+      ? !validImageAssetName(folderName, filename) || !validImageAssetName(folderName, nextFilename) ||
+        path.posix.dirname(filename) !== path.posix.dirname(nextFilename)
+      : path.basename(filename) !== filename || path.basename(nextFilename) !== nextFilename)) {
     return { status: 'error', message: 'Invalid asset name.' };
   }
 
@@ -2414,7 +2635,14 @@ ipcMain.handle('rename-asset', async (_event, folderName: string, filename: stri
     destination: path.join(root, 'assets', folderName, nextFilename),
   }));
 
-  if (locations.length === 0 || !locations.some(location => fs.existsSync(location.source))) {
+  const project = imageProject();
+  const images = isImage ? project?.catalog().filter(a => a.folder === folderName) ?? [] : [];
+  const image = images.find(item => imageAssetFilename(item) === filename);
+  if (image && project?.protected(image.id)) return { status: 'error', message: 'pixelImage.conflict' };
+  if (images.some(a => a !== image && (imageAssetSymbol(imageAssetFilename(a)) === imageAssetSymbol(nextFilename)
+    || a.aliases?.some(value => value.toLowerCase() === nextFilename.toLowerCase()))))
+    return { status: 'error', message: 'pixelImage.nameConflict' };
+  if (locations.length === 0 || (image?.sourceKind !== 'gbaimage' && !locations.some(location => fs.existsSync(location.source)))) {
     return { status: 'error', message: 'Asset not found.' };
   }
   if (locations.some(location => fs.existsSync(location.destination) && path.resolve(location.source) !== path.resolve(location.destination))) {
@@ -2424,7 +2652,7 @@ ipcMain.handle('rename-asset', async (_event, folderName: string, filename: stri
   try {
     if (IMAGE_ASSET_FOLDERS.includes(folderName as any)) ensureImageAssetCatalog(roots, folderName);
     locations.forEach(location => {
-      if (fs.existsSync(location.source) && path.resolve(location.source) !== path.resolve(location.destination)) {
+      if (image?.sourceKind !== 'gbaimage' && fs.existsSync(location.source) && path.resolve(location.source) !== path.resolve(location.destination)) {
         fs.renameSync(location.source, location.destination);
       }
     });
@@ -2484,7 +2712,10 @@ const copyAssetsToProject = (folderName: string, sources: string[]) => {
     const parsed = path.parse(source);
     let candidate = parsed.base;
     let suffix = 1;
-    while (destinations.some(destination => fs.existsSync(path.join(destination, candidate)))) {
+    const reserved = IMAGE_ASSET_FOLDERS.some(f => f === folderName)
+      ? imageProject()?.catalog().filter(a => a.folder === folderName) ?? [] : [];
+    while (destinations.some(destination => fs.existsSync(path.join(destination, candidate))) ||
+        reserved.some(a => imageAssetSymbol(imageAssetFilename(a)) === imageAssetSymbol(candidate))) {
       candidate = `${parsed.name}-${suffix}${parsed.ext}`;
       suffix += 1;
     }
@@ -2492,6 +2723,7 @@ const copyAssetsToProject = (folderName: string, sources: string[]) => {
     imported.push(candidate);
   }
 
+  if (IMAGE_ASSET_FOLDERS.some(f => f === folderName)) ensureImageAssetCatalog([sourceRoot, activeRoot], folderName);
   if (folderName === 'musics' || folderName === 'sounds') listAudioAssets((activeRoot ?? sourceRoot)!, folderName);
   return { status: 'success', files: imported };
 };

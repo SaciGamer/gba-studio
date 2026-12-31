@@ -1,4 +1,4 @@
-import { joinLocalAssetPath } from './localAssetUrl';
+import { joinLocalAssetPath, registerImageSources } from './localAssetUrl';
 import { imageAssetFiles } from '../../../../shared/imageAssetIdentity';
 import { renamedAssetPath, type ImageRename } from './imageAssetRename';
 
@@ -49,7 +49,10 @@ export function fetchCachedProjectImages(folder: string, scope: string): Promise
   const existing = responses.get(key);
   if (existing) return existing;
   const pending = window.electronAPI.fetchImages(folder).then((response: any) => {
-    if (response?.status !== 'success' && responses.get(key) === pending) responses.delete(key);
+    if (responses.get(key) === pending) {
+      if (response?.status === 'success') registerImageSources(response);
+      else responses.delete(key);
+    }
     return response;
   }).catch((error: unknown) => { if (responses.get(key) === pending) responses.delete(key); throw error; });
   responses.set(key, pending);
@@ -58,6 +61,16 @@ export function fetchCachedProjectImages(folder: string, scope: string): Promise
 
 const cacheKey = (folder: string, projectScope: string) => `${projectScope}::${folder}`;
 
+/** All consumers share the same revisioned URL for a catalog entry. */
+export function projectImageUrl(response: any, name: string, revision?: string | number, spriteId?: string) {
+  const descriptor = response?.descriptors?.find((entry: { filename: string }) => entry.filename === name);
+  const source: string = descriptor?.source ?? joinLocalAssetPath(response?.localPath, name);
+  const parameters: string[] = [];
+  if (spriteId) parameters.push('sprite=' + encodeURIComponent(spriteId));
+  if (revision != null) parameters.push((descriptor?.revision ? 'v=' : 'revision=') + encodeURIComponent(revision));
+  return !parameters.length ? source : source + (source.includes('?') ? '&' : '?') + parameters.join('&');
+}
+
 export function loadProjectAssetFiles(folder: string, projectScope: string): Promise<ProjectAssetFile[]> {
   const key = cacheKey(folder, projectScope);
   const cached = assetCatalogs.get(key);
@@ -65,7 +78,7 @@ export function loadProjectAssetFiles(folder: string, projectScope: string): Pro
 
   const pending = fetchCachedProjectImages(folder, projectScope).then((response: any) => {
     if (response?.status !== 'success' || !Array.isArray(response.fileImages)) return [];
-    return imageAssetFiles(response).map(asset => ({ ...asset, id: response.assets ? asset.id : asset.name.replace(/\.[^/.]+$/, ''), path: joinLocalAssetPath(response.localPath, asset.name) }));
+    return imageAssetFiles(response).map(asset => ({ ...asset, id: response.assets ? asset.id : asset.name.replace(/\.[^/.]+$/, ''), path: projectImageUrl(response, asset.name) }));
   }).catch((error: unknown) => {
     assetCatalogs.delete(key);
     throw error;
@@ -88,8 +101,10 @@ window.addEventListener('gba-studio:image-renamed', event => {
     if (!key.endsWith(`::${detail.asset.folder}`)) continue;
     responses.set(key, pending.then(response => ({ ...response,
       fileImages: response.fileImages?.map((name: string) => name === detail.oldFilename ? detail.asset.sourceFilename ?? detail.asset.filename : name),
+      descriptors: response.descriptors?.map((entry: any) => entry.id === detail.asset.id
+        ? { ...entry, filename: detail.asset.sourceFilename ?? detail.asset.filename, source: renamedAssetPath(entry.source, detail) } : entry),
       assets: response.assets?.map((asset: any) => asset.id === detail.asset.id ? detail.asset : asset),
-    })));
+    })).then(response => { registerImageSources(response); return response; }));
   }
   for (const [key, pending] of assetCatalogs) {
     if (!key.endsWith(`::${detail.asset.folder}`)) continue;

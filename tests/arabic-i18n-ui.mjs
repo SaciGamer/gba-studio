@@ -23,7 +23,7 @@ const [image]=useState(()=>{const canvas=document.createElement('canvas');canvas
 return <><h1>{t('settings.projectTitle')}</h1><div data-testid="settings" style={{width:280}}><BackgroundColorInput {...color} onChange={setColor}/></div>
 <div style={{height:180,width:800}}><Splitter><Splitter.Panel defaultSize="25%"><div data-testid="navigation">{t('events.picker.categories')}</div></Splitter.Panel><Splitter.Panel><div data-testid="technical"><PaletteSwatch colors={Array.from({length:16},(_,i)=>i%2?'#000000':'#ffffff')}/><InputNumber aria-label="coordinate" defaultValue={-12}/></div></Splitter.Panel><Splitter.Panel defaultSize="25%"><div data-testid="inspector">{t('values.sourcesTitle')}</div></Splitter.Panel></Splitter></div>
 <p data-testid="audio">{t('music.effects.choose')}</p><p data-testid="variables">{t('values.property.yTiles')}</p>
-<div data-testid="font-preview"><FontOptionPreview font="fixed8x16" fontSources={{}} paletteColors={{}}/></div>
+<div data-testid="font-preview"><FontOptionPreview font="fixed8x16" fontSources={{'common_fixed_8x16_font.bmp':'/font.bmp'}} paletteColors={{}}/></div>
 <p data-testid="interpolated">{t('events.menu.capacity',{rows:3,capacity:12,pages:2,max:32,characters:24})}</p>
 <p data-testid="fallback">{t('missing.translation.key')}</p>
 <SelectNewEvent tabIndex={0} subTabIndex={0} open={open} onOpenChange={setOpen} hideTrigger showFlowButton={false} onEventCreated={event=>window.createdEvent=event}/>
@@ -32,18 +32,24 @@ function Harness(){ const [language,setLanguage]=useState('ar_SA'); window.setLa
 window.context={userSettings:{favoriteEvents:[]},variables:{variables:[]},settings:{},settingUtils:{},elementSelected:{id:'scene',actors:[]},scenes:[],spriteResources:[],prefabs:{prefabs:[]}};
 return <ConfigProvider locale={ar} direction={getLanguageDirection(language)} theme={{token:{motion:false}}}><App><I18nProvider language={language}><main style={{padding:24}}><Controls/></main></I18nProvider></App></ConfigProvider>;}
 createRoot(document.getElementById('root')).render(<Harness/>);
-` }, bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', alias: { '@': frontend }, loader: { '.png': 'dataurl', '.jpg': 'dataurl', '.css': 'empty' }, define: { 'process.env.NODE_ENV': '"production"' }, plugins: [{ name: 'context', setup(builder) {
+` }, bundle: true, write: false, platform: 'browser', format: 'esm', jsx: 'automatic', alias: { '@': frontend }, loader: { '.png': 'dataurl', '.jpg': 'dataurl', '.css': 'empty' }, define: { 'process.env.NODE_ENV': '"production"' }, plugins: [{ name: 'context', setup(builder) {
   builder.onResolve({ filter: /AppContexts$/ }, () => ({ path: 'context', namespace: 'fixture' }));
   builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: 'export default()=>window.context;', loader: 'js' }));
 } }] });
+const worker = await build({ entryPoints: [path.join(frontend, 'components/events/glyphPreview.worker.ts')], write: false, format: 'esm' });
 const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
   const errors = []; page.on('pageerror', error => errors.push(error.message));
-  await page.setContent('<meta charset="utf-8"><div id="root"></div>');
+  const origin = 'https://gba-editor.test';
+  await page.route(origin + '/', route => route.fulfill({ contentType:'text/html',
+    body:'<meta charset="utf-8"><div id="root"></div><script type="module" src="/fixture.js"></script>' }));
+  await page.route(origin + '/fixture.js', route => route.fulfill({ contentType:'application/javascript', body:bundle.outputFiles[0].text }));
+  await page.route(origin + '/glyphPreview.worker.ts', route => route.fulfill({ contentType:'application/javascript', body:worker.outputFiles[0].text }));
+  await page.route(origin + '/font.bmp', route => route.fulfill({ path:path.resolve('tools/butano/common/graphics/common_fixed_8x16_font.bmp') }));
+  await page.goto(origin + '/');
   await page.addStyleTag({ content: fs.readFileSync(path.join(frontend, 'components/themes/globalStyles.css'), 'utf8') });
-  await page.addScriptTag({ content: bundle.outputFiles[0].text });
-  await page.waitForTimeout(300);
+  await expect(page.getByRole('heading')).toBeVisible();
   assert.deepEqual(errors, [], 'The UI must mount without runtime errors');
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
   await expect(page.locator('html')).toHaveAttribute('lang', 'ar-SA');

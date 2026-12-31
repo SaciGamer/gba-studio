@@ -25,6 +25,7 @@ export interface IMainSettings extends IBaseSettings {
     demoAudioVolume?: number;
     demoAudioMuted?: boolean;
     demoShowCPU?: boolean;
+    demoShowStartup?: boolean;
     demoJoystick?: { id: string; index: number };
     playerSpriteId?: string | null;
     uiCursorImage?: string | null;
@@ -93,6 +94,7 @@ export interface IProjectSettings extends IFileSettings {
     notes: string;
     cartridgeImage?: string | null;
     webCartridgeIntro?: boolean;
+    createdFromBlank?: boolean;
 }
 
 export interface IFileSettings extends IBaseSettings {

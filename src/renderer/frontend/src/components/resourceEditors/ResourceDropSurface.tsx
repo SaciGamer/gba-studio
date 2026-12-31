@@ -32,23 +32,23 @@ export default function ResourceDropSurface({ children, onFiles, onText, onAsset
     setHoveredTarget(null);
   };
 
-  const isInternalEditorDrag = (event: React.DragEvent<HTMLDivElement>) =>
+  const isInternalEditorDrag = (event: React.DragEvent<HTMLElement>) =>
     Array.from(event.dataTransfer.types).some(type => type === 'application/x-gba-studio-frame' || type === 'application/x-gba-studio-music-order');
-  const isInternalAssetDrag = (event: React.DragEvent<HTMLDivElement>) =>
+  const isInternalAssetDrag = (event: React.DragEvent<HTMLElement>) =>
     Array.from(event.dataTransfer.types).includes('application/x-gba-studio-asset-path');
-  const isRejectedAssetDrag = (event: React.DragEvent<HTMLDivElement>) => isInternalAssetDrag(event) && !onAssetPath;
+  const isRejectedAssetDrag = (event: React.DragEvent<HTMLElement>) => isInternalAssetDrag(event) && !onAssetPath;
 
   // Images rendered by the engine are draggable in Chromium by default. They
   // are previews, not import sources; dropping one back into the Images
   // editor must never create a duplicate asset. Real file drops still carry
   // the `Files` data type and remain accepted.
-  const isInternalPreviewDrag = (event: React.DragEvent<HTMLDivElement>) => {
+  const isInternalPreviewDrag = (event: React.DragEvent<HTMLElement>) => {
     const types = Array.from(event.dataTransfer.types);
     return !types.includes('Files') && !types.includes('application/x-gba-studio-asset-path') && (types.includes('text/uri-list') || types.includes('text/html'));
   };
-  const isRejectedFileDrag = (event: React.DragEvent<HTMLDivElement>) => !acceptFiles && Array.from(event.dataTransfer.types).includes('Files');
+  const isRejectedFileDrag = (event: React.DragEvent<HTMLElement>) => !acceptFiles && Array.from(event.dataTransfer.types).includes('Files');
 
-  const handleDrop = (event: React.DragEvent<HTMLDivElement>, targetId?: string) => {
+  const handleDrop = (event: React.DragEvent<HTMLElement>, targetId?: string) => {
     event.preventDefault();
     if (isInternalEditorDrag(event) || isInternalPreviewDrag(event) || isRejectedFileDrag(event) || isRejectedAssetDrag(event)) {
       event.stopPropagation();

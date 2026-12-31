@@ -125,13 +125,15 @@ class EJS_Download {
                     return;
                 }
 
-                // Use the provided storageCache or create a temporary one
+                // GBA Studio replaces preview ROMs at the same URL on each Play.
+                const localPreview = urlObj?.origin === "http://localhost:3000" && urlObj.pathname.startsWith("/roms/");
+
                 if (!this.storageCache) {
                     console.warn("No storageCache provided to EJS_Download, downloads will not be cached");
                 }
 
                 let cached = null;
-                if (this.storageCache) {
+                if (!localPreview && this.storageCache) {
                     cached = await this.storageCache.get(url, false, "url");
                 }
                 const now = Date.now();
@@ -170,6 +172,7 @@ class EJS_Download {
                         method,
                         headers,
                         body,
+                        cache: localPreview ? "no-store" : "default",
                         signal: controller.signal
                     });
                     clearTimeout(timer);
@@ -276,7 +279,7 @@ class EJS_Download {
                 if (this.storageCache) {
                     const key = this.storageCache.generateCacheKey(files[0].bytes);
                     const cacheItem = new EJS_CacheItem(key, files, now, type, responseType, filename, url, cacheExpiry);
-                    if (dontCache === false) {
+                    if (!dontCache && !localPreview) {
                         await this.storageCache.put(cacheItem);
                     }
                     resolve(cacheItem);

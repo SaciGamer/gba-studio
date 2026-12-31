@@ -199,6 +199,11 @@ html[data-hide-button-focus-ring='true'] button:focus-visible {
 }
 
 /* Let SVGs use the full button interior without resizing the toolbar. */
+/* Keep the visual tour spotlight from intercepting editing actions. */
+.ant-tour-mask.gba-onboarding-tour, .ant-tour-mask.gba-onboarding-tour svg > rect {
+  pointer-events: none !important;
+}
+
 .gba-floating-toolbar .ant-float-btn .ant-float-btn-body {
   width: 100%;
 }

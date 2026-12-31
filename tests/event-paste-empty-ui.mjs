@@ -8,7 +8,7 @@ function Fixture(){const[mode,setMode]=useState('scene');const[lists,setLists]=u
 const scene={id:sceneId,_resourceType:'scene',actors:[{id:actorId,name:'Actor'}],triggers:[{id:triggerId,name:'Trigger'}],script:lists.scene};
 window.eventContext={elementSelected:mode==='script'?{id:scriptId,_resourceType:'script'}:scene,settingUtils:{activeSceneObject:mode==='actor'?{sceneId,type:'actor',id:actorId}:mode==='trigger'?{sceneId,type:'trigger',id:triggerId}:null},scenes:[scene],scripts:{scripts:[]},variables:{variables:[]},userSettings:{favoriteEvents:[]},setUserSettings:()=>{},setSettingUtils:()=>{},setScenes:()=>{},setElementSelected:next=>setLists(prev=>({...prev,scene:next.script}))};
 const loop={id:loopId,version:1,command:'EVENT_WHILE',children:{then:lists.loop}};
-return <ConfigProvider><I18nProvider language={language}><div style={{width:300}}><SelectNewEvent key={mode} compact tabIndex="1" showFlowButton={mode==='scene'} {...(mode==='scene'?{}:{onEventCreated:event=>setLists(prev=>({...prev,[mode]:[...prev[mode],event]}))})} {...(mode==='loop'?{pasteDestination:{events:[loop],destination:{parentId:loopId,branch:'then'}}}:{})}/></div></I18nProvider></ConfigProvider>}
+return <ConfigProvider><I18nProvider language={language}><div style={{width:300}}><SelectNewEvent key={mode} compact={mode!=='scene'} tabIndex="1" showFlowButton={mode==='scene'} {...(mode==='scene'?{}:{onEventCreated:event=>setLists(prev=>({...prev,[mode]:[...prev[mode],event]}))})} {...(mode==='loop'?{pasteDestination:{events:[loop],destination:{parentId:loopId,branch:'then'}}}:{})}/></div></I18nProvider></ConfigProvider>}
 createRoot(document.getElementById('root')).render(<Fixture/>);` }, bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic',
   alias: { '@': frontend }, define: { 'process.env.NODE_ENV': '"production"' },
   loader: { '.css': 'empty', '.png': 'dataurl', '.jpg': 'dataurl' },
@@ -24,6 +24,14 @@ createRoot(document.getElementById('root')).render(<Fixture/>);` }, bundle: true
 
 const app=express();app.get('/app.js',(_,res)=>res.type('js').send(bundle.outputFiles[0].text));app.get('/',(_,res)=>res.send('<div id="root"></div><script src="/app.js"></script>'));const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});const browser=await chromium.launch({headless:true});
 try{const page=await browser.newPage();await page.goto('http://127.0.0.1:'+server.address().port);const paste=()=>page.getByRole('button',{name:'Paste Event',exact:true});await expect(page.getByRole('button',{name:/Add Event/})).toBeVisible();await expect(paste()).toHaveCount(0);
+const addEventStyle = () => page.getByRole('button', { name: /Add Event/ }).evaluate(button => {
+  const { backgroundColor, borderColor, color, height } = getComputedStyle(button);
+  return { backgroundColor, borderColor, color, height };
+});
+const rootButtonStyle = await addEventStyle();
+await page.evaluate(() => window.pasteMode('loop'));
+await expect.poll(addEventStyle).toEqual(rootButtonStyle);
+await page.evaluate(() => window.pasteMode('scene'));
 const source={id:'7baed7c4-9f81-4e13-a388-10787c753ccc',version:1,command:'EVENT_IF',args:{__name:'Copied condition'},children:{then:[{id:'c6f45812-942b-4dbb-98e5-b57b407bd992',version:1,command:'EVENT_WAIT',args:{frames:12}}],else:[]}};
 await page.evaluate(event=>window.copyTestEvent(event),source);
 await expect(paste()).toBeVisible();const addBounds=await page.getByRole('button',{name:/Add Event/}).boundingBox(),pasteBounds=await paste().boundingBox();assert.equal(addBounds.y,pasteBounds.y);assert.ok(pasteBounds.x>=addBounds.x+addBounds.width);assert.ok(pasteBounds.x+pasteBounds.width<=308,'paste fits beside Add Event in a narrow panel');

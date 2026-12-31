@@ -61,6 +61,19 @@ try {
   await expect.poll(readColor).toEqual([0, 0, 255, 255]);
   assert.equal(await previewCanvas.evaluate(canvas => canvas.getContext('2d').getImageData(0, 0, 1, 1).data[3]), 0);
 
+  const alias = fields.getByRole('textbox', { name: 'Alias (optional)' });
+  await expect(alias).toHaveValue('');
+  await alias.fill('Door notice');
+  await alias.press('Tab');
+  await expect.poll(() => page.evaluate(() => window.event.args.__uiAlias)).toBe('Door notice');
+  await page.evaluate(() => {
+    window.eventContext.elementSelected.script[0] = window.event;
+    window.setEvent({ ...window.event, command: 'EVENT_UI_DESTROY', args: { __collapse: true } });
+  });
+  await fields.getByRole('combobox', { name: 'UI', exact: true }).press('ArrowDown');
+  await page.locator('.ant-select-dropdown:visible').getByText('Door notice', { exact: false }).click();
+  await expect.poll(() => page.evaluate(() => window.event.args.uiId)).toBe(ids[0]);
+
   await page.evaluate(() => window.openEvents());
   await page.getByRole('menu').getByText('UI', { exact: true }).click();
   await page.getByText('UI Image Animation', { exact: true }).click();
@@ -69,7 +82,7 @@ try {
     await fields.getByRole('combobox', { name, exact: true }).press('ArrowDown');
     await page.locator('.ant-select-dropdown:visible').getByText(option, { exact: true }).click();
   };
-  await choose('UI', 'Animated Badge');
+  await choose('UI', 'Door notice');
   assert.equal(await page.evaluate(() => window.event.args.action), 'loop');
   await fields.getByRole('combobox', { name: 'Action', exact: true }).press('ArrowDown');
   const actions = page.locator('.ant-select-dropdown:visible');
@@ -90,6 +103,23 @@ try {
   await frame.press('Tab');
   await frame.hover();
   await expect.poll(readColor).toEqual([0, 0, 255, 255]);
+
+  const valueUiId = 'd7fe32b6-a162-471c-9f8e-b4d7c7b5648e';
+  await page.evaluate(id => window.setEvent({
+    id, version: 1, command: 'EVENT_UI_SET_VALUE',
+    args: { label: 'Score', value: 10, x: 0, y: 0, font: 'fixed8x16', __collapse: true },
+  }), valueUiId);
+  await alias.fill('Score counter');
+  await alias.press('Tab');
+  await expect.poll(() => page.evaluate(() => [window.event.args.__uiAlias, window.event.args.label]))
+    .toEqual(['Score counter', 'Score']);
+  await page.evaluate(() => {
+    window.eventContext.elementSelected.script.push(window.event);
+    window.setEvent({ ...window.event, command: 'EVENT_UI_DESTROY', args: { __collapse: true } });
+  });
+  await fields.getByRole('combobox', { name: 'UI', exact: true }).press('ArrowDown');
+  await page.locator('.ant-select-dropdown:visible').getByText('Score counter', { exact: false }).click();
+  await expect.poll(() => page.evaluate(() => window.event.args.uiId)).toBe(valueUiId);
 
   await page.evaluate(actorId => window.setEvent({ ...window.event, command: 'EVENT_SHOW_EMOTE', args: { actorId, size: '16', __collapse: true } }), ids[7]);
   const emote = fields.getByRole('combobox', { name: 'Emote', exact: true });

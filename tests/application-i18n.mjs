@@ -11,6 +11,7 @@ export * from './src/shared/i18n/dialogs';
 export * from './src/renderer/frontend/src/i18n/launcher';
 export * from './src/renderer/frontend/src/i18n/preferences';
 export * from './src/renderer/frontend/src/i18n/editorUi';
+export * from './src/renderer/frontend/src/i18n/onboarding';
 ` }, bundle: true, write: false, platform: 'node', format: 'esm', plugins: [{ name: 'native-boundaries', setup(builder) {
   builder.onResolve({ filter: /^electron$|^\.\/handlers\/preferenceHandlers$|^\.\/main$|^\.\/services\/(saveSettingsService|updateService)$/ }, args => ({ path: args.path, namespace: 'fixture' }));
   builder.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ loader: 'js', contents: ({
@@ -21,9 +22,9 @@ export * from './src/renderer/frontend/src/i18n/editorUi';
     './services/updateService': `export const checkForUpdates=()=>{};`,
   })[args.path] }));
 } }] });
-const { menuTemplate, saveChangesDialogOptions, mainMenuCatalogs, APP_LANGUAGES, getLanguageDirection, dialogCatalogs, launcherCatalogs, preferenceCatalogs, editorUiCatalogs } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+const { menuTemplate, saveChangesDialogOptions, mainMenuCatalogs, APP_LANGUAGES, getLanguageDirection, dialogCatalogs, launcherCatalogs, preferenceCatalogs, editorUiCatalogs, onboardingCatalogs } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 const params = value => [...value.matchAll(/\{[^{}]+\}/g)].map(match => match[0]).sort();
-for (const catalogs of [mainMenuCatalogs, dialogCatalogs, launcherCatalogs, preferenceCatalogs, editorUiCatalogs]) {
+for (const catalogs of [mainMenuCatalogs, dialogCatalogs, launcherCatalogs, preferenceCatalogs, editorUiCatalogs, onboardingCatalogs]) {
   for (const language of Object.keys(APP_LANGUAGES)) {
     assert.deepEqual(Object.keys(catalogs[language]).sort(), Object.keys(catalogs.en_US).sort());
     for (const [key, value] of Object.entries(catalogs[language])) {

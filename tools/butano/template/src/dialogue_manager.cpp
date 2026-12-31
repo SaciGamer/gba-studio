@@ -114,30 +114,35 @@ namespace
     // selected font, including spaces, and retain partially visible glyphs.
     bool generate_screen_text(bn::sprite_text_generator& generator, int x, int y,
                               const bn::string_view& text, bn::ivector<bn::sprite_ptr>& output,
-                              bool retry_with_shared_glyphs = false)
+                              bool retry_with_shared_glyphs = false, int measured_width = -1)
     {
         const int height = generator.font().item().shape_size().height();
         if(y >= 160 || y + height <= 0 || x >= 240 || text.empty()) return true;
         bn::string<256> clipped;
-        int position = x;
+        bn::string_view visible_text = text;
         int first_x = x;
-        const int text_size = text.size();
-        for(int index = 0; index < text_size && position < 240;)
+        if(x < 0 || measured_width < 0 || x + measured_width > 240)
         {
-            const int size = utf8_sequence_size(static_cast<unsigned char>(text[index]));
-            if(index + size > text_size) break;
-            bn::string<8> glyph;
-            for(int byte = 0; byte < size; ++byte) glyph.push_back(text[index++]);
-            const int advance = generator.width(glyph);
-            if(position + advance > 0)
+            int position = x;
+            const int text_size = text.size();
+            for(int index = 0; index < text_size && position < 240;)
             {
-                if(clipped.empty()) first_x = position;
-                for(char byte : glyph) clipped.push_back(byte);
+                const int size = utf8_sequence_size(static_cast<unsigned char>(text[index]));
+                if(index + size > text_size) break;
+                const bn::string_view glyph(text.data() + index, size);
+                const int advance = generator.width(glyph);
+                if(position + advance > 0)
+                {
+                    if(clipped.empty()) first_x = position;
+                    for(char byte : glyph) clipped.push_back(byte);
+                }
+                position += advance;
+                index += size;
             }
-            position += advance;
+            visible_text = clipped;
         }
         const int start = output.size();
-        if(clipped.empty() || generator.generate_top_left_optional(first_x, y, clipped, output)) return true;
+        if(visible_text.empty() || generator.generate_top_left_optional(first_x, y, visible_text, output)) return true;
         // Optional generation may leave a partial line behind. Roll it back.
         while(output.size() > start) output.pop_back();
         if(retry_with_shared_glyphs)
@@ -146,7 +151,7 @@ namespace
             // reserve half of OBJ VRAM, so reuse the font's glyph tiles when
             // the packed allocation fails, at the cost of more OAM entries.
             generator.set_one_sprite_per_character(true);
-            const bool generated = generator.generate_top_left_optional(first_x, y, clipped, output);
+            const bool generated = generator.generate_top_left_optional(first_x, y, visible_text, output);
             generator.set_one_sprite_per_character(false);
             return generated;
         }
@@ -838,6 +843,7 @@ void DialogueManager::render_variable_text()
 
 void DialogueManager::load_page()
 {
+    cached_dialogue_reveal_count = -1;
     if(paged_dialogue)
     {
         text.clear();
@@ -1140,8 +1146,9 @@ void DialogueManager::hide()
 void DialogueManager::clear_rendered()
 {
     dialogue_sprite_count = 0;
+    dialogue_frame_sprite_count = 0;
+    cached_dialogue_reveal_count = -1;
     rendered_sprites.clear();
-    rendered_frame_bg = bn::nullopt;
 #if GBA_STUDIO_FEATURE_CHOICES
     choice_render_cached = false;
 #endif
@@ -1166,6 +1173,7 @@ bool DialogueManager::animate_portrait(const UiImageAnimationEventData& data)
     if(!sprite) return false;
     if((visible || choice_visible) && portrait_playback.sprite == sprite) {
         const bool changed = portrait_playback.command(data);
+        if(changed) cached_dialogue_reveal_count = -1;
 #if GBA_STUDIO_FEATURE_CHOICES
         if(changed) choice_render_cached = false;
 #endif
@@ -1179,6 +1187,7 @@ void DialogueManager::render()
 {
     bool has_ui = false;
     bool trace_ui_render = false;
+    bool reuse_choice = false;
 #if GBA_STUDIO_FEATURE_UI
     for(UiElementState& ui : ui_elements)
     {
@@ -1270,12 +1279,34 @@ void DialogueManager::render()
             if(frame != cursor_playback.frame()) choice_render_cached = false;
         }
     }
-    // Preserve a stationary choice's sprites instead of releasing and
-    // recreating every glyph on every frame near the OAM limit.
-    if(choice_visible && choice_options_visible && choice_render_cached && frame_animation >= 8 && !closing && !has_ui && !variable_text_visible
-       && !(portrait_playback.playing && portrait_playback.speed > 0 && portrait_playback.clip->frames_count > 1)) return;
+    reuse_choice = choice_visible && choice_options_visible && choice_render_cached && frame_animation >= 8 && !closing;
 #endif
-    clear_rendered();
+    const int reveal_end = paged_dialogue && page_ready ? page_break : text.size();
+    const bool initial_page_layout = paged_dialogue && !page_ready;
+    const bool more_to_reveal = reveal_count < reveal_end;
+    const bool next_glyph_due = more_to_reveal && reveal_tick + 1 >= animation_interval;
+    const bool portrait_unchanged = cached_portrait_frame < 0 || cached_portrait_frame == portrait_playback.frame();
+    const bool reuse_dialogue = portrait_unchanged && (reuse_choice ||
+        (visible && !choice_visible && !closing && frame_animation >= 8 &&
+         cached_dialogue_reveal_count == reveal_count && !next_glyph_due));
+    if(reuse_dialogue)
+    {
+        // Remove dynamic variable text, which follows the cached dialogue.
+        while(rendered_sprites.size() > dialogue_sprite_count) rendered_sprites.pop_back();
+        if(!reuse_choice && more_to_reveal) ++reveal_tick;
+        if(cached_portrait_frame >= 0) portrait_playback.advance();
+    }
+    else
+    {
+        // Preserve the frame prefix while replacing its animated content.
+        cached_dialogue_reveal_count = -1;
+        dialogue_sprite_count = 0;
+        while(rendered_sprites.size() > dialogue_frame_sprite_count) rendered_sprites.pop_back();
+#if GBA_STUDIO_FEATURE_CHOICES
+        choice_render_cached = false;
+#endif
+    }
+    if(!visible && !choice_visible) clear_rendered();
     if(has_ui && trace_ui_render) BN_LOG("[UI] dialogue sprites cleared");
     if(!visible && !choice_visible && !variable_text_visible && !has_ui) return;
 #if GBA_STUDIO_FEATURE_UI
@@ -1285,7 +1316,7 @@ void DialogueManager::render()
 #endif
     if(has_ui && trace_ui_render) BN_LOG("[UI] render pass complete cache=", ui_rendered_sprites.size());
 #endif
-    if(!visible && !choice_visible)
+    if(reuse_dialogue || (!visible && !choice_visible))
     {
         render_variable_text();
         return;
@@ -1297,6 +1328,7 @@ void DialogueManager::render()
             visible = false;
             closing = false;
             close_finished = true;
+            clear_rendered();
             return;
         }
         if(++frame_tick >= animation_interval)
@@ -1309,6 +1341,7 @@ void DialogueManager::render()
             visible = false;
             closing = false;
             close_finished = true;
+            clear_rendered();
             return;
         }
     }
@@ -1320,8 +1353,7 @@ void DialogueManager::render()
             ++frame_animation;
         }
     }
-    const int reveal_end = paged_dialogue && page_ready ? page_break : text.size();
-    if(!closing && frame_animation >= 8 && visible && reveal_count < reveal_end)
+    if(!closing && frame_animation >= 8 && visible && more_to_reveal)
     {
         ++reveal_tick;
         if(reveal_tick >= animation_interval)
@@ -1501,6 +1533,9 @@ void DialogueManager::render()
     };
     bn::string<256> wrapped_line;
     int wrapped_line_start = 0;
+    int wrapped_line_width = 0;
+    const int centered_portrait_flow_width = first_line_right - first_line_left +
+        (centered_top_portrait ? text_area_right - (portrait_x + portrait_size + 4) : 0);
     for(int index = 0; index < display.size();)
     {
         const char character = display[index];
@@ -1516,6 +1551,7 @@ void DialogueManager::render()
         {
             push_line_start(wrapped_line_start);
             wrapped_line.clear();
+            wrapped_line_width = 0;
             ++index;
             wrapped_line_start = index;
             continue;
@@ -1523,17 +1559,17 @@ void DialogueManager::render()
 
         const int sequence_size = utf8_sequence_size(static_cast<unsigned char>(character));
         if(index + sequence_size > display.size()) break;
-        for(int byte_index = 0; byte_index < sequence_size; ++byte_index)
-            wrapped_line.push_back(display[index + byte_index]);
+        const bn::string_view glyph(display.data() + index, sequence_size);
+        const int glyph_width = generator.width(glyph);
+        for(char byte : glyph) wrapped_line.push_back(byte);
+        wrapped_line_width += glyph_width;
         index += sequence_size;
         const bool portrait_overlap_row = portrait_over_text_rows &&
             line_count >= portrait_first_overlap_row && line_count <= portrait_end_overlap_row;
-        const int centered_portrait_flow_width = first_line_right - first_line_left +
-            (centered_top_portrait ? text_area_right - (portrait_x + portrait_size + 4) : 0);
         const int current_max_line_width = portrait_overlap_row
             ? centered_top_portrait ? centered_portrait_flow_width : portrait_text_right - portrait_text_left
             : line_count == 0 && centered_top_portrait ? centered_portrait_flow_width : max_line_width;
-        if(generator.width(wrapped_line) > current_max_line_width)
+        if(wrapped_line_width > current_max_line_width)
         {
             int break_index = -1;
             for(int candidate = wrapped_line.size() - 2; !choice_visible && candidate >= 0; --candidate)
@@ -1552,6 +1588,7 @@ void DialogueManager::render()
                 bn::string<256> remainder;
                 for(int character_index = break_index + 1; character_index < wrapped_line.size(); ++character_index) remainder.push_back(wrapped_line[character_index]);
                 wrapped_line = remainder;
+                wrapped_line_width = generator.width(wrapped_line);
                 wrapped_line_start += break_index + 1;
             }
             else
@@ -1565,6 +1602,7 @@ void DialogueManager::render()
                 while(wrapped_line.size() > last_sequence_start) wrapped_line.pop_back();
                 push_line_start(wrapped_line_start);
                 wrapped_line = remainder;
+                wrapped_line_width = glyph_width;
                 wrapped_line_start += last_sequence_start;
             }
         }
@@ -1623,7 +1661,19 @@ void DialogueManager::render()
         dialogue_frame_name.append("_sprite");
         frame_image = dialogue_frame_name.c_str();
     }
-    if(render_frame && frame_image && frame_image[0] != '\0')
+    constexpr int frame_piece_count = 4;
+    const bool has_frame_asset = render_frame && frame_image && frame_image[0] != '\0';
+    const bool show_dialogue_frame = has_frame_asset && frame_y + 32 > -80 && frame_y - 32 < 80
+#if GBA_STUDIO_FEATURE_CHOICES
+        && (!choice_visible || choice_data.menu_position == 0)
+#endif
+        ;
+    if(!show_dialogue_frame || dialogue_frame_sprite_count != frame_piece_count)
+    {
+        rendered_sprites.clear();
+        dialogue_frame_sprite_count = 0;
+    }
+    if(has_frame_asset)
     {
 #if GBA_STUDIO_FEATURE_CHOICES
         if(choice_visible && choice_data.menu_position != 0)
@@ -1661,13 +1711,18 @@ void DialogueManager::render()
         }
         else
 #endif
+        if(show_dialogue_frame && dialogue_frame_sprite_count == frame_piece_count)
+        {
+            if(rendered_sprites.front().y() != frame_y)
+                for(auto& sprite : rendered_sprites) sprite.set_y(frame_y);
+        }
+        else if(show_dialogue_frame)
         {
             // Four 64x64 tiles compose the nine-sliced 240x64 dialogue frame.
-            constexpr int frame_x[4] = { -96, -32, 32, 96 };
-            for(int column = 0; column < 4; ++column)
+            constexpr int frame_x[frame_piece_count] = { -96, -32, 32, 96 };
+            for(int column = 0; column < frame_piece_count; ++column)
             {
-                if(frame_y + 32 <= -80 || frame_y - 32 >= 80) continue;
-                    auto frame = GraphicsManager::instance().create_ui_sprite_frame(frame_image, frame_x[column], frame_y, column);
+                auto frame = GraphicsManager::instance().create_ui_sprite_frame(frame_image, frame_x[column], frame_y, column);
                 if(frame.has_value())
                 {
                     frame->set_bg_priority(0);
@@ -1675,26 +1730,33 @@ void DialogueManager::render()
                     if(!rendered_sprites.full()) rendered_sprites.push_back(*frame);
                 }
             }
+            dialogue_frame_sprite_count = rendered_sprites.size();
         }
     }
 
+    bool portrait_ready = true;
+    cached_portrait_frame = -1;
     if(has_portrait && portrait_x < 240 && portrait_x + portrait_size > 0 && portrait_y < 160 && portrait_y + portrait_size > 0)
     {
         const auto* sprite = portrait_playback.sprite;
+        const int frame = portrait_playback.frame();
         auto portrait = GraphicsManager::instance().create_ui_sprite_frame(sprite ? sprite->graphics_name : avatar_image,
-            portrait_x + portrait_size / 2 - 120, portrait_y + portrait_size / 2 - 80, portrait_playback.frame());
+            portrait_x + portrait_size / 2 - 120, portrait_y + portrait_size / 2 - 80, frame);
         portrait_playback.advance();
-        if(portrait.has_value())
+        portrait_ready = portrait.has_value() && !rendered_sprites.full();
+        if(portrait_ready)
         {
+            cached_portrait_frame = int16_t(frame);
             portrait->set_horizontal_flip(portrait_playback.mirrored);
             portrait->set_bg_priority(0);
             portrait->set_z_order(-3);
-            if(!rendered_sprites.full()) rendered_sprites.push_back(*portrait);
+            rendered_sprites.push_back(*portrait);
         }
     }
 
-    if(reserve_pause && page_ready && !closing && frame_animation >= 8 && reveal_count >= page_break
-       && page_start + page_break < paged_text.size() && !rendered_sprites.full())
+    const bool show_pause = reserve_pause && page_ready && !closing && frame_animation >= 8 &&
+        reveal_count >= page_break && page_start + page_break < paged_text.size();
+    if(show_pause && !rendered_sprites.full())
     {
         const char* custom = settings ? settings->dialogue_pause_image : nullptr;
         if(custom && !pause_playback.sprite) pause_playback.reset(get_animated_image_sprite(custom, false, true));
@@ -1745,14 +1807,14 @@ void DialogueManager::render()
             int split_index = -1;
             if(line_width > first_line_right - first_line_left)
             {
-                for(int candidate = 0; candidate < paint_line.size(); ++candidate)
+                int prefix_width = 0;
+                for(int candidate = 0; candidate < paint_line.size();)
                 {
-                    if(paint_line[candidate] == ' ')
-                    {
-                        bn::string<256> candidate_left;
-                        for(int character_index = 0; character_index < candidate; ++character_index) candidate_left.push_back(paint_line[character_index]);
-                        if(generator.width(candidate_left) <= first_line_right - first_line_left) split_index = candidate;
-                    }
+                    const char character = paint_line[candidate];
+                    if(character == ' ' && prefix_width <= first_line_right - first_line_left) split_index = candidate;
+                    const int glyph_size = utf8_sequence_size(static_cast<unsigned char>(character));
+                    prefix_width += generator.width(bn::string_view(paint_line.data() + candidate, glyph_size));
+                    candidate += glyph_size;
                 }
             }
             bn::string<256> left_text;
@@ -1773,7 +1835,7 @@ void DialogueManager::render()
                 : horizontal_align && horizontal_align[0] == 'c'
                     ? first_line_left + (first_line_right - first_line_left - left_text_width) / 2
                     : first_line_left;
-            if(!left_text.empty()) text_generated = generate_screen_text(generator, left_text_x, line_y, left_text, rendered_sprites, !choice_visible) && text_generated;
+            if(!left_text.empty()) text_generated = generate_screen_text(generator, left_text_x, line_y, left_text, rendered_sprites, !choice_visible, left_text_width) && text_generated;
             if(!right_text.empty()) text_generated = generate_screen_text(generator, portrait_x + portrait_size + 4, line_y, right_text, rendered_sprites, !choice_visible) && text_generated;
             line_y += line_height;
             continue;
@@ -1791,7 +1853,7 @@ void DialogueManager::render()
                 : line_area_left + (line_area_right - line_area_left - line_width) / 2;
         if(!paint_line.empty())
         {
-            text_generated = generate_screen_text(generator, left_x, line_y, paint_line, rendered_sprites, !choice_visible) && text_generated;
+            text_generated = generate_screen_text(generator, left_x, line_y, paint_line, rendered_sprites, !choice_visible, line_width) && text_generated;
         }
         line_y += line_height;
     }
@@ -1908,35 +1970,21 @@ void DialogueManager::render()
             }
         }
         choice_render_ready = text_generated;
-        choice_render_cached = text_generated && choice_options_visible;
+        choice_render_cached = text_generated && choice_options_visible && portrait_ready;
         if(!text_generated && !choice_resource_warning) BN_LOG("[MENU] Not enough sprite resources for the visible page; confirmation waits until it can be rendered.");
         choice_resource_warning = !text_generated;
     }
     else if(choice_visible) choice_render_ready = false;
 #endif
     dialogue_sprite_count = rendered_sprites.size();
+    if(visible && !choice_visible && !closing && !initial_page_layout && frame_animation >= 8 && text_generated && portrait_ready &&
+       !show_pause && (!show_frame || dialogue_frame_sprite_count == frame_piece_count))
+        cached_dialogue_reveal_count = int16_t(reveal_count);
     render_variable_text();
 }
 
-bn::optional<bn::fixed_rect> DialogueManager::spotlight_exclusion_bounds() const
+void DialogueManager::sync_screen_fade()
 {
-    if(!visible && !choice_visible) return bn::nullopt;
-    bn::fixed left = 120, right = -120, top = 80, bottom = -80;
-    for(int index = 0; index < dialogue_sprite_count; ++index)
-    {
-        const auto& sprite = rendered_sprites[index];
-        const auto shape = sprite.shape_size();
-        const bn::fixed half_width = sprite.horizontal_scale() * shape.width() / 2;
-        const bn::fixed half_height = sprite.vertical_scale() * shape.height() / 2;
-        left = bn::min(left, sprite.x() - half_width);
-        right = bn::max(right, sprite.x() + half_width);
-        top = bn::min(top, sprite.y() - half_height);
-        bottom = bn::max(bottom, sprite.y() + half_height);
-    }
-    left = bn::max(left, bn::fixed(-120));
-    right = bn::min(right, bn::fixed(120));
-    top = bn::max(top, bn::fixed(-80));
-    bottom = bn::min(bottom, bn::fixed(80));
-    if(left >= right || top >= bottom) return bn::nullopt;
-    return bn::fixed_rect((left + right) / 2, (top + bottom) / 2, right - left, bottom - top);
+    const bool fading = GraphicsManager::instance().is_blend_fade_active();
+    for(auto& sprite : rendered_sprites) sprite.set_blending_enabled(fading);
 }

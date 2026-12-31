@@ -188,9 +188,11 @@ const App: React.FC = () => {
       if (typeof directory === 'string' && Array.isArray(filenames) && consumeRenameWatch(directory, filenames)) return;
       notifyAssetsReloaded();
     };
+    window.addEventListener('gba-studio:image-revision', notifyAssetsReloaded);
     window.electronAPI.on('reload-assets', reloadAssets);
     window.electronAPI.on('update-images', handleWatchedAssets);
     return () => {
+      window.removeEventListener('gba-studio:image-revision', notifyAssetsReloaded);
       window.electronAPI.removeListener('reload-assets', reloadAssets);
       window.electronAPI.removeListener('update-images', handleWatchedAssets);
     };
@@ -229,12 +231,14 @@ const App: React.FC = () => {
     window.electronAPI.on('window-blurred', handleWindowBlurred);
     window.electronAPI.on('window-focused', handleWindowFocused);
     window.electronAPI.on('open-preferences', handleOpenPreferences);
+    window.addEventListener('gba-studio:preferences', handleOpenPreferences);
 
     // Limpa os listeners ao desmontar o componente
     return () => {
       window.electronAPI.removeListener('window-blurred', handleWindowBlurred);
       window.electronAPI.removeListener('window-focused', handleWindowFocused);
       window.electronAPI.removeListener('open-preferences', handleOpenPreferences);
+      window.removeEventListener('gba-studio:preferences', handleOpenPreferences);
     };
   }, []);
   // Efeito PRETO/BRANCO tela inativa END -------------------------
@@ -326,6 +330,7 @@ const App: React.FC = () => {
                 <Route path="/launcher" element={<Launcher />} />
                 <Route path="/engine" element={<Engine />} />
                 <Route path="/splash" element={<SplashScreen />} />
+                <Route path="/project-loading" element={<SplashScreen loadingProject />} />
                 <Route path="/emulator" element={<Emulator />} />
                 <Route path="/runtime-monitor" element={<RuntimeMonitor />} />
                 <Route path="/about" element={<About />} />

@@ -14,6 +14,8 @@ export interface IPreferences {
     gameWorldRecenterScenes?: boolean;
     gameWorldRecenterActors?: boolean;
     gameWorldRecenterTriggers?: boolean;
+    engineTourPending?: boolean;
+    dismissedBeginnerTours?: string[];
 }
 export interface IRecentProject {
     path: string;

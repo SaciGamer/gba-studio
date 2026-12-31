@@ -15,6 +15,7 @@ export function createProjectStruct(basePath: string, template?: string): void {
   console.log('..: createProjectStruct basePath:', basePath);
   const projectName = basePath.split(path.sep).filter(Boolean).pop() || '';
   projectSettings = { ...defaultProjectSettings, id: randomUUID(), projectFormatVersion: PROJECT_FORMAT_VERSION };
+  if (template === 'blank') projectSettings.createdFromBlank = true;
   projectSettings.name = projectName;
   projectSettings._version = packageJson.version;
   console.log('..: createProjectStruct projectName:', projectSettings.name);

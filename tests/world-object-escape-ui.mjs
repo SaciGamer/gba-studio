@@ -51,6 +51,10 @@ try {
       assert.equal(selection.utils.tileEditLayerId, 4, 'Layer shortcuts must preserve the object editing layer');
       assert.equal(selection.utils.activeSceneObject.type, type);
     }
+    for (const options of [{ repeat: true }, { isComposing: true }]) {
+      await page.evaluate(init => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', ...init })), options);
+      assert.equal((await page.evaluate(() => window.currentSelection())).utils.activeSceneObject.type, type);
+    }
     await page.keyboard.press('Escape');
     const { utils, scene } = await page.evaluate(() => window.currentSelection());
     assert.equal(utils.activeSceneObject, null);

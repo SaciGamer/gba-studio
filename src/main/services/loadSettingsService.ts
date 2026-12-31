@@ -2,7 +2,7 @@ import path from 'path';
 import fs from 'fs';
 import { directoryPathProject, originalProjectDirectory } from '@/main';
 import { ensureImageAssetCatalog } from './imageAssetCatalog';
-import { mapImageAssetReferences } from '../../shared/imageAssetIdentity';
+import { imageAssetFilename, mapImageAssetReferences } from '../../shared/imageAssetIdentity';
 import { createSpriteResource, migrateSpriteIdentities } from '../../shared/spriteIdentity';
 import { normalizeLegacyDialogue } from '../../shared/events/eventCatalog';
 
@@ -28,21 +28,17 @@ export async function loadSettings(filePath: string): Promise<any[]>{
     // than presenting duplicate rows that both edit/delete the same palette.
     const parsed = parsedFiles.filter(file => file.resource._resourceType !== 'palette' ||
       !latestPalettes.has(file.resource.id) || latestPalettes.get(file.resource.id) === file).map(file => file.resource);
-    const spriteRoot = path.join(directory, 'assets', 'sprites');
-    const discoverSprites = async (folder: string): Promise<void> => {
-      if (!fs.existsSync(folder)) return;
-      for (const entry of await fs.promises.readdir(folder, { withFileTypes: true })) {
-        const fullPath = path.join(folder, entry.name);
-        if (entry.isDirectory()) await discoverSprites(fullPath);
-        else if (entry.isFile() && /\.(png|bmp|gif|jpe?g)$/i.test(entry.name)) {
-          const filename = path.relative(spriteRoot, fullPath).replace(/\\/g, '/');
-          if (!parsed.some(resource => resource._resourceType === 'sprite' && !resource._deleted
-              && (resource.sourceFolder ?? 'sprites') === 'sprites' && resource.filename === filename)) parsed.push(createSpriteResource(filename));
-        }
-      }
-    };
-    await discoverSprites(spriteRoot);
-    resources.push(...migrateSpriteIdentities(parsed).map(resource => JSON.stringify(mapImageAssetReferences(resource, imageAssets))));
+    const resolved = mapImageAssetReferences(parsed, imageAssets);
+    // The catalog includes recursive physical sheets and layered documents
+    // whose logical BMP has never been written to the assets directory.
+    for (const asset of imageAssets) {
+      if (asset.folder !== 'sprites') continue;
+      const filename = imageAssetFilename(asset);
+      if (!resolved.some(resource => resource._resourceType === 'sprite' && !resource._deleted
+        && (resource.sourceFolder ?? 'sprites') === 'sprites' && resource.filename === filename))
+        resolved.push(createSpriteResource(filename));
+    }
+    resources.push(...migrateSpriteIdentities(resolved).map(resource => JSON.stringify(resource)));
 
     console.log(`..: Project resources loaded: ${resources.length}`);
     

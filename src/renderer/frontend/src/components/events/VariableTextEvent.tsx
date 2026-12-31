@@ -1,3 +1,4 @@
+import { projectImageUrl } from '@/utils/projectAssetCache';
 import { isActiveProjectEntry } from '../../../../../shared/projectCollectionEntries';
 import { imageAssetFilenameFromResponse } from '../../../../../shared/imageAssetIdentity';
 import CoordinateInputs from './CoordinateInputs';
@@ -24,7 +25,7 @@ export default function VariableTextEvent({ event, onValueChange }: Props) {
   const { t } = useI18n();
   const { variables: globalVariables, settings } = useAppContexts();
   const parameters = useScriptParameterVariables();
-  const variables = { variables: [...parameters, ...globalVariables.variables].filter(isActiveProjectEntry) };
+  const variables = { variables: [...parameters, ...globalVariables.variables.filter(isActiveProjectEntry)] };
   const [fontSources, setFontSources] = useState<Record<string, string>>({});
   const [paletteColors, setPaletteColors] = useState<Record<string, string>>({});
   const [assetReloadVersion, setAssetReloadVersion] = useState(0);
@@ -69,7 +70,7 @@ export default function VariableTextEvent({ event, onValueChange }: Props) {
       ];
       if (fontsResponse?.status === 'success') {
         customByFont.forEach(([font, filename]) => {
-          if (filename) { const resolved = imageAssetFilenameFromResponse(fontsResponse, filename); sources[PREVIEW_FONTS[font].image] = resolved ? `${fontsResponse.localPath}/${resolved}` : ''; }
+          if (filename) { const resolved = imageAssetFilenameFromResponse(fontsResponse, filename); sources[PREVIEW_FONTS[font].image] = resolved ? projectImageUrl(fontsResponse, resolved) : ''; }
         });
       }
       if (!mounted) return;

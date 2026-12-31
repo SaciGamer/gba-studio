@@ -147,7 +147,8 @@ function WorldGraphCanvas({ resetPanelSize, setShowFloatButton, showFloatButton,
   const { token } = theme.useToken();
   const { message, modal } = App.useApp();
   const { t } = useI18n();
-  const { scenes, setScenes, scripts, setScripts, backgrounds, settingUtils, setSettingUtils, elementSelected, setElementSelected, userSettings, setUserSettings } = useAppContexts();
+  const { scenes, setScenes, scripts, setScripts, backgrounds, settingUtils, setSettingUtils, elementSelected: selectedResource, setElementSelected, userSettings, setUserSettings } = useAppContexts();
+  const elementSelected = selectedResource?._resourceType === 'scene' ? selectedResource : null;
   const [instance, setInstance] = useState<ReactFlowInstance<SceneFlowNode, TransitionEdge> | null>(null);
   const [showConnections, setShowConnections] = useState(true);
   const [snapToGrid, setSnapToGrid] = useState(true);

@@ -5,8 +5,7 @@ import type { AppLanguage } from '../../shared/i18n/languages';
 import { readProjectIdentity } from './projectIdentity';
 import { exportWebPackage } from './WebExportService';
 import type { EmulatorAppearance } from '../../shared/emulatorPresentation';
-import { readImageAssetCatalog } from './imageAssetCatalog';
-import { findImageAsset, imageAssetFilename } from '../../shared/imageAssetIdentity';
+import { readCover } from './pixelImage/cover';
 
 export interface WebExportContext {
   busy: boolean;
@@ -79,13 +78,10 @@ export async function runWebExport(dependencies: {
       for (const metadata of cartridgeIntro ? metadataByRoot : []) {
         const reference = metadata.cartridgeImage;
         if (typeof reference !== 'string' || !reference || path.basename(reference) !== reference) continue;
-        const asset = findImageAsset(roots.flatMap(readImageAssetCatalog), 'cartridge', reference);
-        const filename = asset ? imageAssetFilename(asset) : reference;
-        if (path.basename(filename) !== filename || !/\.(png|jpe?g|webp)$/i.test(filename)) continue;
-        const source = roots.map(directory => path.join(directory, 'assets/cartridge', filename)).find(candidate => fs.existsSync(candidate));
-        if (source) {
-          cartridgeCover = path.join(snapshot, 'cover' + path.extname(filename));
-          fs.copyFileSync(source, cartridgeCover);
+        const cover = readCover(roots, reference);
+        if (cover) {
+          cartridgeCover = path.join(snapshot, 'cover' + cover.extension);
+          fs.writeFileSync(cartridgeCover, cover.bytes);
           break;
         }
       }

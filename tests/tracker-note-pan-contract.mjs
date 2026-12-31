@@ -14,7 +14,8 @@ assert.match(beatEditor, /MusicDial label=\{t\('music\.inspector\.panAria'\)\} m
 assert.match(beatEditor, /onChange=\{value => props\.onNotePanChange\(selectedNote\.row, selectedChannel, quantizeTrackerNotePan\(value \/ 100\)\)\}/);
 assert.match(panel, /<MusicDial panScale label=\{t\('music\.inspector\.panAria'\)\} min=\{-1\} max=\{1\} step=\{0\.25\} value=\{notePanDraft\} disabled=\{noteSelection\.panEditable === false\} onChange=\{value => setNotePanDraft\(quantizeTrackerNotePan\(value\)\)\} onChangeComplete=\{value => editNote\(\{ pan: quantizeTrackerNotePan\(value\) \}\)\} \/>/);
 assert.match(workspace, /pan: number;/);
-assert.match(viewer, /encodeTrackerNotePan\(info\.format, pan\)/);
+assert.match(viewer, /if \(!info \|\| info\.format === 'unknown'\) return [^\n]+;\s+const supportedFormat = info\.format;/);
+assert.match(viewer, /encodeTrackerNotePan\(supportedFormat, pan\)/);
 assert.match(pan, /format === 'MOD'[\s\S]*effect: 14/);
 assert.match(pan, /format === 'XM'[\s\S]*effect: 8/);
 assert.match(pan, /format === 'S3M'[\s\S]*effect: 19/);

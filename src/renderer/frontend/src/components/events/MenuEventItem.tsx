@@ -33,7 +33,8 @@ export default function MenuEventItem({ maximized, onToggleMaximize, event, even
   const warningLabel = eventWarningMessage(event, t, events);
 	const isDisabled = event.args?.__comment === true;
 	const isAutomatic = event.args?.__automatic === true;
-  const { elementSelected } = useAppContexts();
+  const { elementSelected: selectedResource } = useAppContexts();
+  const elementSelected = selectedResource?._resourceType === 'scene' ? selectedResource : null;
   const panCameraUnsupported = event.command === 'EVENT_PAN_CAMERA'
     && (elementSelected?.sceneType === ETypeScene.LOGO || elementSelected?.sceneType === ETypeScene.POINTNCLICK);
 

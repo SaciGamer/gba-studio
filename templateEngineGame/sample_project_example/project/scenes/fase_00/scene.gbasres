@@ -15508,7 +15508,8 @@
       "moveSpeed": 0.25,
       "prefabId": "34d8fec9-9845-4439-9304-ba0ffef7002e",
       "keepRunningWhileOffscreen": false,
-      "onUpdateScript": []
+      "onUpdateScript": [],
+      "collideActors": false
     }
   ],
   "tileAnimations": [

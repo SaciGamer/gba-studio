@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { EVENT_DEFAULTS } from '../../../../shared/events/eventCatalog';
 import { EEvents } from '@/components/events/interfaces/IEvents';
-import type { IScriptsElement } from '@/providers/contexts/interfaces/ISceneElement';
+import type { IArgs, IScriptsElement } from '@/providers/contexts/interfaces/ISceneElement';
 
 export function createSceneFadeIn(): IScriptsElement {
   return { id: uuidv4(), command: EEvents.FADE_IN, args: { ...(EVENT_DEFAULTS.EVENT_FADE_IN as Record<string, unknown>), __automatic: true, __comment: false } };
@@ -18,7 +18,7 @@ export function reconcileSceneFadeIn(previous: readonly IScriptsElement[], next:
     const automatic = event === first;
     if ((event.args?.__automatic === true) === automatic) return event;
     changed = true;
-    const args = { ...event.args };
+    const args: IArgs = { ...event.args };
     if (automatic) args.__automatic = true;
     else delete args.__automatic;
     return { ...event, args };

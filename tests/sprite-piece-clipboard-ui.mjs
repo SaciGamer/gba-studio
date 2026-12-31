@@ -31,7 +31,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);` }, loader: { '.
 const app = express();
 app.get('/test.js', (_, res) => res.type('js').send(bundle.outputFiles[0].text));
 app.get(['/sheet.png', '/other.png'], (_, res) => res.type('svg').send('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><path fill="red" d="M0 0h8v16H0z"/><path fill="blue" d="M8 0h8v16H8z"/></svg>'));
-app.get('/', (_, res) => res.send('<div id="root" style="height:950px"></div><script>window.electronAPI={fetchImages:async()=>({status:"success",localPath:location.origin,fileImages:["sheet.png","other.png"]}),readImageBytes:async source=>Array.from(new Uint8Array(await(await fetch(source)).arrayBuffer()))};</script><script src="/test.js"></script>'));
+app.get('/', (_, res) => res.send('<div id="root" style="height:950px"></div><script>window.electronAPI={fetchImages:async folder=>({status:"success",localPath:location.origin,fileImages:folder==="sprites"?["sheet.png","other.png"]:[]}),readImageBytes:async source=>Array.from(new Uint8Array(await(await fetch(source)).arrayBuffer()))};</script><script src="/test.js"></script>'));
 const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
 const browser = await chromium.launch({ headless: true });
 try {
@@ -39,6 +39,7 @@ try {
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   const warnings = []; page.on('console', message => { if (message.text().includes('findDOMNode')) warnings.push(message.text()); });
   await page.goto(`http://127.0.0.1:${server.address().port}`);
+  await page.getByTestId('sprite-sidebar').getByText('sheet.png', { exact: true }).click();
   const frame = n => page.locator(`[data-canvas-frame-id="${id(n)}"]`).getByRole('button').first();
   const read = () => page.evaluate(() => window.resources[0].playerAnimationStates[0].animations);
   await frame(3).click();

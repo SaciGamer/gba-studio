@@ -1,3 +1,4 @@
+import { joinLocalAssetPath } from '@/utils/localAssetUrl';
 import { useI18n } from '@/i18n/I18n';
 import { Dropdown, Flex, Form, Segmented, Select, Space, Switch, Tabs, Typography } from "antd";
 import StepInputNumber, { InputNumber } from '../StepInputNumber';
@@ -27,7 +28,8 @@ interface LayerEventProps {
 
 export function ChangeLayerEvent({ event, onValueChange }: LayerEventProps) {
   const { t } = useI18n();
-	const { elementSelected, backgrounds, settingUtils } = useAppContexts();
+	const { elementSelected: selectedResource, backgrounds, settingUtils } = useAppContexts();
+	const elementSelected = selectedResource?._resourceType === 'scene' ? selectedResource : null;
 	const args = event?.args as IChangeBackgroundArgs;
 	const isHDScene = elementSelected?.sceneType === ETypeScene.LOGO || elementSelected?.sceneType === ETypeScene.POINTNCLICK;
 	const layerId = isHDScene ? 2 : args?.layerId ?? 0;
@@ -56,7 +58,7 @@ export function ChangeLayerEvent({ event, onValueChange }: LayerEventProps) {
 				style={{ height: 40 }}
 				options={[{ value: null, label: t("backgrounds.events.noBackground") }, ...selectableBackgrounds.map(background => ({
 					value: background.id,
-					label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 36, lineHeight: 1 }}><img src={`${background.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath}/${background.filename}`} alt="" style={{ display: 'block', flex: '0 0 36px', width: 36, height: 24, objectFit: 'cover', imageRendering: 'pixelated' }} />{background.name}</span>,
+					label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 36, lineHeight: 1 }}><img src={joinLocalAssetPath(background.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath, background.filename)} alt="" style={{ display: 'block', flex: '0 0 36px', width: 36, height: 24, objectFit: 'cover', imageRendering: 'pixelated' }} />{background.name}</span>,
 				}))]}
 			/>
 		</Form.Item>
@@ -77,7 +79,7 @@ export function MoveLayerEvent({ event, onValueChange }: LayerEventProps) {
       {/* Move Layer */}
       <Flex style={{ flex: 1, textAlign: 'start' }}>
         <Form.Item label="X" style={{ flex: 1 }}>
-					<InputNumber
+					<InputNumber<number>
 						addonBefore="X"
 							defaultValue={0}
 							placeholder="X"
@@ -87,7 +89,7 @@ export function MoveLayerEvent({ event, onValueChange }: LayerEventProps) {
 				</Form.Item>
 
 				<Form.Item label="Y" style={{ flex: 1, marginLeft: "10px"  }}>
-					<InputNumber
+					<InputNumber<number>
 							addonBefore="Y"
 							defaultValue={0}
 							placeholder="Y"
@@ -99,7 +101,7 @@ export function MoveLayerEvent({ event, onValueChange }: LayerEventProps) {
 
 			<Flex>
 				<Form.Item label={t("backgrounds.events.speedx")} style={{ flex: 1 }}>
-					<InputNumber
+					<InputNumber<number>
 							addonBefore="Speed X"
 							defaultValue={0}
 							placeholder={t("backgrounds.events.speedx")}
@@ -109,7 +111,7 @@ export function MoveLayerEvent({ event, onValueChange }: LayerEventProps) {
 				</Form.Item>
 
 				<Form.Item label={t("backgrounds.events.speedy")} style={{ flex: 1, marginLeft: "10px"  }}>
-					<InputNumber
+					<InputNumber<number>
 							addonBefore="Speed Y"
 							defaultValue={0}
 							placeholder={t("backgrounds.events.speedy")}

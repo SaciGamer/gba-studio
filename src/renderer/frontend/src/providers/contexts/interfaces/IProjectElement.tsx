@@ -8,6 +8,7 @@ export interface IProjectSettings extends IFileSettings {
     notes: string;
     cartridgeImage?: string | null;
     webCartridgeIntro?: boolean;
+    createdFromBlank?: boolean;
 }
 
 export interface ProjectContextType {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +8,12 @@ import express from 'express';
 import { chromium } from '@playwright/test';
 import { exportWebPackage } from '../dist/main/services/WebExportService.js';
 import { runWebExport } from '../dist/main/services/WebExportController.js';
+import { ImageProject } from '../dist/main/services/pixelImage/project.js';
+import { readCover } from '../dist/main/services/pixelImage/cover.js';
+import { decodeRaster } from '../dist/main/services/pixelImage/raster.js';
+import { createDocument, paintLayer } from '../dist/shared/pixelImage/model.js';
+import { plane, readPixel, withAlpha } from '../dist/shared/pixelImage/surface.js';
+import { cartridgeCrop } from '../dist/shared/pixelImage/viewport.js';
 
 const root = process.cwd();
 const stage = await fs.mkdtemp(path.join(os.tmpdir(), 'gba-web-test-'));
@@ -180,6 +186,56 @@ try {
   const customized = await decompress(controllerResult.filePath);
   assert.deepEqual(customized.find(file => file.path === 'intro/cover.png').data, customCover);
   assert(customized.find(file => file.path === 'index.html').data.toString().includes('class="cover"'));
+
+  // The launcher and the web exporter must also resolve a closed project by UUID.
+  const cover = new ImageProject({ root: projectRoot, sandbox: projectRoot, state: path.join(stage, 'profile') });
+  const coverId = randomUUID();
+  const coverName = 'Cover #1.bmp';
+  const recipe = { name: coverName, folder: 'cartridge', width: 340, height: 200, mode: 'rgba', outputProfile: 'cover',
+    grid: { width: 8, height: 8, x: 0, y: 0 } };
+  const base = createDocument(recipe, 'Base', coverId);
+  assert.deepEqual(cartridgeCrop(base), { x: 0, y: 13, width: 340, height: 174 });
+  assert.deepEqual(cartridgeCrop({ width: 240, height: 87 }), { x: 35, y: 0, width: 170, height: 87 });
+  const saveCover = (image, expected = null) => {
+    const batch = { session: cover.session, _resourceType: 'image-edits', changes: [{ id: coverId, expected, image }] };
+    cover.persist(cover.prepare(batch, cover.physical(), 'save').plan, 'game.gbaproj', () => {});
+  };
+  const drawCover = (rgb, expected) => {
+    const label = { ...paintLayer('Label', plane(340, 174, 4, withAlpha(rgb, 128))), y: 13 };
+    const hidden = { ...paintLayer('Hidden', plane(340, 200, 4, withAlpha(0xff0000))), visible: false };
+    saveCover({ folder: 'cartridge', filename: coverName, storage: 'gbaimage', revision: randomUUID(),
+      document: { ...base, layers: [...base.layers, label, hidden] } }, expected);
+  };
+  const checkCover = async rgb => {
+    const fromLauncher = readCover([projectRoot], coverId);
+    assert.equal(fromLauncher.extension, '.png');
+    assert.deepEqual(readCover([projectRoot], coverName).bytes, fromLauncher.bytes);
+    const { pixels } = decodeRaster(fromLauncher.bytes).raster;
+    assert.equal(readPixel(pixels, 0, 12), 0);
+    assert.equal(readPixel(pixels, 0, 13), withAlpha(rgb, 128));
+    assert.equal(readPixel(pixels, 339, 186), withAlpha(rgb, 128));
+    assert.equal(readPixel(pixels, 339, 187), 0);
+    assert.equal((await run()).success, true);
+    const entries = await decompress(controllerResult.filePath);
+    assert.deepEqual(entries.find(file => file.path === 'intro/cover.png').data, fromLauncher.bytes);
+    assert(!entries.some(file => /\.gbaimage$/i.test(file.path)));
+    return fromLauncher.bytes;
+  };
+  await fs.writeFile(path.join(projectRoot, 'game.gbaproj'), JSON.stringify({ id: projectId, _resourceType: 'project', cartridgeImage: coverId }));
+  drawCover(0x12abef);
+  await fs.access(path.join(projectRoot, 'project/image-sources', coverId + '.gbaimage'));
+  await assert.rejects(fs.access(path.join(projectRoot, 'assets/cartridge', coverName)));
+  const initialCover = await checkCover(0x12abef);
+  drawCover(0x931cab, cover.open({ id: coverId }).fingerprint);
+  const editedCover = await checkCover(0x931cab);
+  assert.notDeepEqual(initialCover, editedCover, 'Updating the same resource must refresh its cover');
+  const latest = cover.open({ id: coverId });
+  saveCover({ ...latest.image, storage: 'bmp', convert: true, revision: randomUUID() }, latest.fingerprint);
+  cover.close();
+  await assert.rejects(fs.access(path.join(projectRoot, 'project/image-sources', coverId + '.gbaimage')));
+  assert.deepEqual(await checkCover(0x931cab), editedCover);
+  assert.equal(readCover([projectRoot], '../custom.png'), undefined);
+
   if (process.argv[2]) {
     await exportWebPackage({ ...options, destination: path.join(stage, 'other.zip'), projectId: otherProjectId, cartridgeIntro: false, emulatorSettings: { ...configuredSettings, demoShowMenu: false, demoShowLicense: true } });
     await decompress(path.join(stage, 'other.zip'), path.join(stage, 'other'));
@@ -197,8 +253,17 @@ try {
     page.on('pageerror', error => errors.push(String(error)));
     await page.goto(origin);
     const frame = page.frames().find(frame => frame.url().includes('/nested/game/'));
+    // A full-size GBA ROM can exceed Chromium's response body cache.
+    // Check the exact bytes loaded by the core, including after a re-publish.
+    const loadedRom = () => frame.evaluate(async () => {
+      const emulator = window.EJS_emulator;
+      const bytes = emulator.gameManager.FS.readFile('/' + emulator.fileName);
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+      return Array.from(digest, n => n.toString(16).padStart(2, '0')).join('');
+    });
     await frame.locator('#play').click();
     await frame.waitForFunction(() => window.EJS_emulator?.started === true, undefined, { timeout: 60000 });
+    assert.equal(await loadedRom(), createHash('sha256').update(romBytes).digest('hex'));
     const inherited = await frame.evaluate(() => ({ controls: window.EJS_defaultControls, joystick: window.EJS_gbaStudioGamepad, color: window.EJS_emulator.config.color, background: window.EJS_backgroundColor, shader: window.EJS_emulator.preGetSetting('shader'), menu: window.EJS_emulator.config.showBottomMenu, rightClick: window.EJS_emulator.config.buttonOpts.rightClick.visible, gamepadButton: window.EJS_emulator.config.buttonOpts.gamepad.visible, settingsButton: window.EJS_emulator.config.buttonOpts.settings.visible, fullscreen: window.EJS_emulator.config.buttonOpts.fullscreen.visible }));
     assert.deepEqual(inherited.controls[0][7].keyboardValues, ['k', 'd']);
     assert.deepEqual(inherited.joystick, configuredSettings.demoJoystick);
@@ -285,7 +350,8 @@ try {
     const updatedDownload = page.waitForResponse(response => response.url() === origin + '/nested/game/' + updatedAsset && response.request().method() === 'GET');
     await frame.locator('#play').click();
     await frame.waitForFunction(() => window.EJS_emulator?.started === true, undefined, { timeout: 60000 });
-    assert.deepEqual(await (await updatedDownload).body(), updatedBytes);
+    assert.equal((await updatedDownload).ok(), true);
+    assert.equal(await loadedRom(), createHash('sha256').update(updatedBytes).digest('hex'));
     assert.equal(await frame.evaluate(() => window.EJS_emulator.gameManager.getSaveFilePath()), runtime.savePath);
     assert.deepEqual(await frame.evaluate(() => {
       const manager = window.EJS_emulator.gameManager;

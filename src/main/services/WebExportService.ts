@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { webIntroCSS, installWebIntro } from './WebIntro';
 import { randomUUID, createHash } from 'node:crypto';
 import { deflateRawSync } from 'node:zlib';
+import { setTimeout as delay } from 'node:timers/promises';
 import { APP_LANGUAGES, type AppLanguage } from '../../shared/i18n/languages';
 import { mgbaLicense, gbaStudioLicense } from '../../shared/webExportLicenses';
 import { emulatorPresentation, type EmulatorAppearance } from '../../shared/emulatorPresentation';
@@ -47,8 +48,21 @@ export async function zipWebDirectory(directory: string, destination: string): P
   const index = Buffer.concat(central), end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50); end.writeUInt16LE(count, 8); end.writeUInt16LE(count, 10); end.writeUInt32LE(index.length, 12); end.writeUInt32LE(offset, 16);
   const temporary = destination + '.' + randomUUID() + '.tmp';
-  try { await fs.writeFile(temporary, Buffer.concat([...local, index, end]), { flag: 'wx' }); await fs.rename(temporary, destination); }
-  finally { await fs.rm(temporary, { force: true }); }
+  try {
+    await fs.writeFile(temporary, Buffer.concat([...local, index, end]), { flag: 'wx' });
+    // A Windows reader may still have the previous ZIP open immediately after previewing it.
+    // Retry the same atomic replacement, keeping the previous package intact on failure.
+    const deadline = Date.now() + 6500;
+    for (let attempt = 0; ; attempt++) {
+      try { await fs.rename(temporary, destination); break; }
+      catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (process.platform !== 'win32' || Date.now() >= deadline || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw error;
+        if (!attempt && (await fs.stat(destination).catch(() => undefined))?.isDirectory()) throw error;
+        await delay(Math.min(320, 20 * 2 ** attempt));
+      }
+    }
+  } finally { await fs.rm(temporary, { force: true }); }
 }
 
 export async function exportWebPackage(options: { rom: string; dataDirectory: string; introDirectory?: string; cartridgeCover?: string; cartridgeIntro?: boolean; destination: string; title: string; projectId: string; language: AppLanguage; emulatorSettings?: Record<string, unknown>; appearance?: EmulatorAppearance }): Promise<void> {

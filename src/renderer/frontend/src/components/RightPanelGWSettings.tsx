@@ -1,3 +1,4 @@
+import useSceneObjectSnapSize from '@/utils/useSceneObjectSnapSize';
 import { INPUT_MAP_SCENE_TYPES, sceneInputActions, resolveSceneInputMap } from '../../../../shared/inputMap';
 import { WarningField } from './WarningIndicator';
 import { hasAssetReferenceWarning } from '../../../../shared/events/sceneReferenceCleanup';
@@ -185,7 +186,7 @@ export const CombatConfigEditor: React.FC<{
       {fields.map(([field, label, max]) => (
         <Flex key={field} vertical style={{ minWidth: 108, flex: '1 1 108px' }}>
           <Typography.Text type="secondary">{label}</Typography.Text>
-          <InputNumber aria-label={label} min={0} max={max} value={config[field]} onChange={value => update(field, value)} />
+          <InputNumber<number> precision={0} aria-label={label} min={0} max={max} value={config[field]} onChange={value => update(field, value)} />
         </Flex>
       ))}
     </Flex>
@@ -199,7 +200,7 @@ export const ShooterConfigEditor: React.FC<{
   const { t } = useI18n();
   const config = settings.shooterConfig ?? {};
   const updateNumber = (field: 'playerHitPoints' | 'defaultDamage' | 'bossHitPoints', value: number | null) => {
-    setSettings(previous => ({ ...previous, shooterConfig: { ...(previous.shooterConfig ?? {}), [field]: value ?? 0 }, _saved: false }));
+    setSettings(previous => ({ ...previous, shooterConfig: { ...(previous.shooterConfig ?? {}), [field]: value ?? (field === 'bossHitPoints' ? 1 : 0) }, _saved: false }));
   };
   const updateWave = (defaultWaveId: string) => {
     setSettings(previous => ({ ...previous, shooterConfig: { ...(previous.shooterConfig ?? {}), defaultWaveId }, _saved: false }));
@@ -218,15 +219,15 @@ export const ShooterConfigEditor: React.FC<{
     <Flex wrap="wrap" gap={8}>
       <Flex vertical style={{ minWidth: 108, flex: '1 1 108px' }}>
         <Typography.Text type="secondary">{t("world.defaults.playerHp")}</Typography.Text>
-        <InputNumber aria-label={t("world.defaults.shooterPlayerHp")} min={0} max={255} value={config.playerHitPoints} onChange={value => updateNumber('playerHitPoints', value)} />
+        <InputNumber<number> precision={0} aria-label={t("world.defaults.shooterPlayerHp")} min={0} max={255} value={config.playerHitPoints} onChange={value => updateNumber('playerHitPoints', value)} />
       </Flex>
       <Flex vertical style={{ minWidth: 108, flex: '1 1 108px' }}>
         <Typography.Text type="secondary">{t("world.defaults.defaultDamage")}</Typography.Text>
-        <InputNumber aria-label={t("world.defaults.shooterDefaultDamage")} min={0} max={255} value={config.defaultDamage} onChange={value => updateNumber('defaultDamage', value)} />
+        <InputNumber<number> precision={0} aria-label={t("world.defaults.shooterDefaultDamage")} min={0} max={255} value={config.defaultDamage} onChange={value => updateNumber('defaultDamage', value)} />
       </Flex>
       <Flex vertical style={{ minWidth: 108, flex: '1 1 108px' }}>
         <Typography.Text type="secondary">{t("world.defaults.bossHp")}</Typography.Text>
-        <InputNumber aria-label={t("world.defaults.shooterBossHp")} min={1} max={65535} value={config.bossHitPoints} onChange={value => updateNumber('bossHitPoints', value)} />
+        <InputNumber<number> precision={0} aria-label={t("world.defaults.shooterBossHp")} min={1} max={65535} value={config.bossHitPoints} onChange={value => updateNumber('bossHitPoints', value)} />
       </Flex>
     </Flex>
   </Space>;
@@ -245,15 +246,7 @@ const GameSettingsForm: React.FC<IGameSettingsForm> = ({ controllerView }) => {
     settings, setSettings,
     scenes, spriteResources,
   } = useAppContexts();
-  const [positionSnap, setPositionSnap] = useState<8 | 16>(8);
-  useEffect(() => {
-    let active = true;
-    const apply = (preferences: any) => setPositionSnap(preferences?.sceneObjectSnapSize === 16 ? 16 : 8);
-    void window.electronAPI.loadPreferences?.().then(preferences => { if (active) apply(preferences); });
-    const changed = (event: Event) => apply((event as CustomEvent).detail);
-    window.addEventListener('gba-studio:game-world-preferences', changed);
-    return () => { active = false; window.removeEventListener('gba-studio:game-world-preferences', changed); };
-  }, []);
+  const positionSnap = useSceneObjectSnapSize();
   const positionBounds = (scene: ISceneSettings | undefined, axis: 'width' | 'height') => {
     const sprite = spriteResources.find(item => item.id === initialPlayerSpriteId(scene, settings));
     const size = Number(axis === 'width' ? sprite?.playerFrameWidth ?? 16 : sprite?.playerFrameHeight ?? 16);
@@ -428,31 +421,22 @@ const GameSettingsForm: React.FC<IGameSettingsForm> = ({ controllerView }) => {
         {/* Movement Speed - Dynamic */}
         {customSpeed ? (
           <Form.Item label={t("world.defaults.movementSpeed")} style={{ flex: 1, minWidth: 0, textAlign: 'center', marginBottom: 0 }}>
-            <InputNumber
+            <InputNumber<number>
               aria-label={t("world.defaults.movementSpeed")}
               style={{ width: '100%' }}
               min={0.00}
               max={10.0}
               step={0.0625}
               placeholder={t("world.defaults.pixelsPerFrame")}
-              value={settings.startMoveSpeed || 0}
-              formatter={(formatterValue) => formatterValue ? `${parseFloat(formatterValue)}` : ''}
-              parser={displayValue => displayValue?.replace(/[^0-9.]/g, "")}
-              onChange={(changeValue) => {
-                if (isNaN(changeValue) || changeValue === "" || changeValue <= 0.00) {
-                  form.setFieldsValue({
-                    startMoveSpeed: ''
-                  });
-                } else {
-                  handleCustomUpdate({ startMoveSpeed: Number(changeValue) });
-                }
-
-                console.log("Custom moviment speed:", form.getFieldValue("startMoveSpeed"));
+              value={Number(settings.startMoveSpeed) || 0}
+              formatter={(value, { userTyping, input }) => userTyping ? input : value == null ? '' : String(Number(value))}
+              onChange={value => {
+                form.setFieldsValue({ startMoveSpeed: value });
+                if (value !== null && value > 0) handleCustomUpdate({ startMoveSpeed: value });
               }}
               onBlur={() => {
-                console.log('..: form.item onBlur moveSpeed:', form.getFieldValue("startMoveSpeed"));
-                const value = form.getFieldValue("startMoveSpeed");
-                if (isNaN(value) || value === "" || value <= 0) {
+                const value = Number(form.getFieldValue('startMoveSpeed'));
+                if (!Number.isFinite(value) || value <= 0) {
                   handleCustomUpdate({ startMoveSpeed: 1 });
                   setCustomSpeed(false);
                 }

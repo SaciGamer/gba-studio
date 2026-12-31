@@ -1,8 +1,11 @@
 import PaletteColorPicker from '../PaletteColorPicker';
-import { fetchCachedProjectImages, projectAssetRevision, loadCachedProjectResource } from '@/utils/projectAssetCache';
+import { ImageDirtyMark, ImageLibraryActions, PendingImages } from './image/ImageLibrary';
+import { ImageContext } from './image/ImageContext';
+import { imageLibraryFolders } from './image/presets';
+import { fetchCachedProjectImages, projectAssetRevision, projectImageUrl, loadCachedProjectResource } from '@/utils/projectAssetCache';
 import NameInput from '../NameHover';
-import { applyImageAssetRename, imageAssetFilename, type ImageAssetIdentity } from '../../../../../shared/imageAssetIdentity';
-import { IMAGE_PALETTE_LIMITS, normalizeImagePaletteTreatment, type ImagePaletteTreatment } from '../../../../../shared/imagePaletteTreatment';
+import { applyImageAssetRename, imageAssetFilename, type ImageAssetFolder, type ImageAssetIdentity } from '../../../../../shared/imageAssetIdentity';
+import { IMAGE_PALETTE_LIMITS, IMAGE_PALETTE_FOLDERS, normalizeImagePaletteTreatment, type ImagePaletteTreatment } from '../../../../../shared/imagePaletteTreatment';
 import { clearProjectAssetFileCache } from '@/utils/projectAssetCache';
 import { renamedAssetPath } from '@/utils/imageAssetRename';
 import { clearPaletteTransparentImageCache, getImagePaletteColors, loadPaletteTransparentImage } from '@/utils/paletteTransparency';
@@ -12,7 +15,9 @@ import { PaletteSwatch } from '../PaletteSwatch';
 import { isModalOpen } from '@/utils/isModalOpen';
 import { defaultSfxParameters, generateSfx, encodePcm16Wav } from '@/utils/sfxGenerator';
 import { AudioOutlined, FolderOpenOutlined, PlayCircleOutlined, PlusOutlined, StopOutlined, UndoOutlined } from '@/components/common/EditorIcons';
+import { usePanelActionTooltip } from '@/components/common/PanelSearchButton';
 import { App, Button, Card, Divider, Drawer, Dropdown, Empty, Flex, Image, Input, List, Segmented, Space, Spin, Switch, Tag, theme, Tooltip, Typography } from 'antd';
+import { Plus } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { getLanguageDirection, useI18n } from '@/i18n/I18n';
@@ -43,15 +48,19 @@ const configs: Record<Exclude<AssetEditorKind, 'palettes'>, { titleKey: string; 
   sounds: { titleKey: 'editor.sounds', descriptionKey: 'resources.sounds.description', folder: 'sounds', media: 'audio' },
 };
 
-interface AssetItem { id: string; name: string; url: string; extension: string; group?: 'Backgrounds' | 'Backgrounds HD' | 'Autotiles' | 'Avatars' | 'Tiles' | 'Emotes' | 'Transitions'; projectSource?: boolean; musicRole?: 'original' | 'project'; paletteTreatment?: ImagePaletteTreatment }
+interface AssetItem { id: string; name: string; url: string; extension: string; group?: 'Backgrounds' | 'Backgrounds HD' | 'Autotiles' | 'Tiles' | 'Fonts' | 'Covers' | 'Transitions'; folder?: ImageAssetFolder; native?: boolean; sourceSize?: number; projectSource?: boolean; musicRole?: 'original' | 'project'; paletteTreatment?: ImagePaletteTreatment }
 
 const imageGroupKeys: Record<NonNullable<AssetItem['group']>, string> = {
   Backgrounds: 'backgrounds.library.backgrounds', 'Backgrounds HD': 'backgrounds.library.hd', Autotiles: 'backgrounds.library.autotiles',
-  Avatars: 'backgrounds.library.avatars', Tiles: 'backgrounds.library.tiles', Emotes: 'backgrounds.library.emotes',
+  Tiles: 'backgrounds.library.tiles', Fonts: 'pixelImage.folder.fonts', Covers: 'pixelImage.folder.cartridge',
   Transitions: 'backgrounds.library.transitions',
 };
 
-const realAssetPath = (url: string) => decodeURIComponent(url.replace(/^local:\/\/+/, '').split(/[?#]/, 1)[0]);
+const imageFolders = [...imageLibraryFolders, 'transition-presets'] as const;
+const imageDropFolders = [...imageLibraryFolders, 'avatars', 'emotes', 'ui'];
+const imageGroups = Object.keys(imageGroupKeys) as NonNullable<AssetItem['group']>[];
+
+const realAssetPath = (url: string) => decodeURIComponent(url.replace(/^local:\/\/(?:localhost(?=\/))?/, '').split(/[?#]/, 1)[0]);
 const bytesToBase64 = (bytes: Uint8Array) => {
   let binary = '';
   for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, Math.min(bytes.length, offset + 0x8000)));
@@ -92,6 +101,7 @@ function PaletteGrid({ colors, editable, onChange }: { colors: string[]; editabl
 }
 
 function PaletteEditor() {
+  const headerActionTooltip = usePanelActionTooltip();
   const { token } = theme.useToken();
   const { message, modal } = App.useApp();
   const { t, language } = useI18n();
@@ -215,7 +225,16 @@ function PaletteEditor() {
       onLibraryBackgroundClick={deselectPaletteOnBlank}
       searchOpen={searchOpen}
       onToggleSearch={() => { setSearchOpen(previous => !previous); if (searchOpen) setSearch(''); }}
-      libraryActions={<><Tooltip title={t("music.interface.create16ColorPalette")}><Button aria-label={t("music.interface.create16ColorPalette")} icon={<PlusOutlined />} size="small" type="text" onClick={createPalette} /></Tooltip><Tooltip title={t("music.interface.resetSelectedPaletteToDefault")}><Button aria-label={t("music.interface.resetSelectedPaletteToDefault")} disabled={draft.custom} icon={<UndoOutlined />} size="small" type="text" onClick={resetPalette} /></Tooltip></>}
+      libraryActions={<>
+        <Tooltip {...headerActionTooltip} title={t("music.interface.create16ColorPalette")}>
+          <Button aria-label={t("music.interface.create16ColorPalette")} icon={<PlusOutlined />} size="small" type="text" onClick={createPalette} />
+        </Tooltip>
+        <Tooltip {...headerActionTooltip} title={t("music.interface.resetSelectedPaletteToDefault")}>
+          <span style={{ display: 'inline-flex' }}>
+            <Button aria-label={t("music.interface.resetSelectedPaletteToDefault")} disabled={draft.custom} icon={<UndoOutlined />} size="small" type="text" onClick={resetPalette} />
+          </span>
+        </Tooltip>
+      </>}
       library={<>{searchOpen && <Input allowClear value={search} placeholder={t("world.library.search")} onChange={event => setSearch(event.target.value)} style={{ marginBottom: 8, background: token.colorBgBase }} />}<List size="small" split={false} dataSource={visiblePalettes} renderItem={(palette, index) => <React.Fragment key={palette.id}>
         {(index === 0 || Boolean(palette.custom) !== Boolean(visiblePalettes[index - 1].custom)) && <Divider orientation={groupAlignment} plain style={{ margin: '8px 0' }}>{t(palette.custom ? 'resources.paletteGroupCustom' : 'resources.paletteGroupDefault')}</Divider>}
         <List.Item onClick={() => selectPalette(palette.id)} style={{ cursor: 'pointer', borderRadius: token.borderRadius, paddingInline: 8, background: palette.id === selectedId ? token.colorPrimaryBg : undefined }}><Flex align="center" justify="space-between" style={{ width: '100%', minWidth: 0 }}><Flex align="center" gap={8} style={{ minWidth: 0 }}><span aria-label={t("music.interface.palettePreview", { value0: String(palette.name) })} style={{ width: 30, height: 30, flex: '0 0 30px', display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gridTemplateRows: 'repeat(4, 1fr)', overflow: 'hidden', border: '1px solid #888', borderRadius: 2 }}>{palette.colors.slice(0, 16).map((color, index) => <i key={index} style={{ background: color }} />)}</span><Typography.Text ellipsis>{palette.name}</Typography.Text></Flex></Flex></List.Item></React.Fragment>} /></>}
@@ -231,6 +250,7 @@ function PaletteEditor() {
 }
 
 function AssetLibraryAssetsEditor({ kind, musicWorkspaceMode = false }: { kind: Exclude<AssetEditorKind, 'palettes'>; musicWorkspaceMode?: boolean }) {
+  const headerActionTooltip = usePanelActionTooltip();
   const { token } = theme.useToken();
   const { message, modal } = App.useApp();
   const { t, language } = useI18n();
@@ -238,6 +258,7 @@ function AssetLibraryAssetsEditor({ kind, musicWorkspaceMode = false }: { kind: 
   const { userSettings, setUserSettings, setSettingUtils, settingUtils, setScenes, setSettings, setProject, setScripts, setPrefabs, setBackgrounds, setSpriteResources, setElementSelected } = useAppContexts();
   const musicWorkspace = useOptionalMusicEditorWorkspace();
   const config = configs[kind];
+  const imageSession = React.useContext(ImageContext);
   const [items, setItems] = useState<AssetItem[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -310,7 +331,7 @@ function AssetLibraryAssetsEditor({ kind, musicWorkspaceMode = false }: { kind: 
     if (kind !== 'images') setLoading(true);
     try {
       const responses = kind === 'images'
-        ? await Promise.all(['backgrounds', 'backgrounds-hd', 'auto-tiles', 'avatars', 'tilesets', 'emotes', 'transition-presets'].map(folder => fetchCachedProjectImages(folder, settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '')))
+        ? await Promise.all(imageFolders.map(folder => fetchCachedProjectImages(folder, settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '')))
         : kind === 'music'
           ? [await fetchCachedProjectImages('musics', settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '')]
         : [await fetchCachedProjectImages(config.folder, settingUtils.projectPathFile ?? settingUtils.localImagePath ?? '')];
@@ -322,9 +343,11 @@ function AssetLibraryAssetsEditor({ kind, musicWorkspaceMode = false }: { kind: 
           return {
             id: asset?.id ?? `${responseIndex}:${name}`,
             name,
-            url: `${response.localPath}/${encodeURIComponent(name)}${kind === 'images' ? `?revision=${projectAssetRevision()}` : ''}`,
-            extension: name.includes('.') ? name.split('.').pop()!.toUpperCase() : '',
-            group: kind === 'images' ? (['Backgrounds', 'Backgrounds HD', 'Autotiles', 'Avatars', 'Tiles', 'Emotes', 'Transitions'][responseIndex] as AssetItem['group']) : undefined,
+            url: kind === 'images' ? projectImageUrl(response, name, projectAssetRevision()) : `${response.localPath}/${encodeURIComponent(name)}`,
+            folder: asset?.folder ?? (kind === 'images' ? imageFolders[responseIndex] : undefined),
+            native: asset?.sourceKind === 'gbaimage', sourceSize: asset?.sourceSize,
+            extension: asset?.sourceKind === 'gbaimage' ? 'GBAIMAGE' : name.includes('.') ? name.split('.').pop()!.toUpperCase() : '',
+            group: kind === 'images' ? imageGroups[responseIndex] : undefined,
             paletteTreatment: asset?.paletteTreatment,
             musicRole: kind === 'music' ? 'original' as const : undefined,
           };
@@ -483,15 +506,14 @@ function AssetLibraryAssetsEditor({ kind, musicWorkspaceMode = false }: { kind: 
   }, [kind, load, message, modal, musicWorkspace, musicWorkspaceMode, t]);
 
   const handleFiles = (filePaths: string[], targetId?: string) => {
-    const allowed = kind === 'images' ? /\.(png|jpg|jpeg|gif|bmp)$/i : kind === 'music' ? /\.(mp3|wav|mod|xm|s3m|it|mid|midi)$/i : /\.(wav|raw|mp3|ogg)$/i;
+    const allowed = kind === 'images' ? /\.(png|jpg|jpeg|gif|bmp|webp)$/i : kind === 'music' ? /\.(mp3|wav|mod|xm|s3m|it|mid|midi)$/i : /\.(wav|raw|mp3|ogg)$/i;
     const compatible = filePaths.filter(filePath => allowed.test(filePath));
     if (compatible.length === 0) {
       message.warning(kind === 'music' ? t('music.assets.noCompatibleFiles') : t("music.assets.noCompatibleFiles"));
       return;
     }
     if (compatible.length !== filePaths.length) message.warning(kind === 'music' ? t('music.assets.someFilesIgnored') : t("music.assets.someFilesIgnored"));
-    const imageFolders = new Set(['backgrounds', 'backgrounds-hd', 'auto-tiles', 'avatars', 'tilesets', 'emotes']);
-    const destinationFolder = kind === 'images' && targetId && imageFolders.has(targetId) ? targetId : config.folder;
+    const destinationFolder = kind === 'images' && targetId && imageDropFolders.includes(targetId) ? targetId : config.folder;
     void importDropped(destinationFolder, compatible);
   };
 
@@ -503,7 +525,7 @@ function AssetLibraryAssetsEditor({ kind, musicWorkspaceMode = false }: { kind: 
     const removeSelected = () => {
       if (!selectedItem || selectedItem.group === 'Transitions' || deletingImage.current || isModalOpen()) return;
       const asset = selectedItem;
-      const folder = asset.group === 'Backgrounds HD' ? 'backgrounds-hd' : asset.group === 'Autotiles' ? 'auto-tiles' : asset.group === 'Avatars' ? 'avatars' : asset.group === 'Tiles' ? 'tilesets' : asset.group === 'Emotes' ? 'emotes' : 'backgrounds';
+      const folder = asset.folder ?? 'backgrounds';
       deletingImage.current = true;
       modal.confirm({
         title: t('world.confirmDelete', { name: asset.name }),
@@ -531,7 +553,7 @@ function AssetLibraryAssetsEditor({ kind, musicWorkspaceMode = false }: { kind: 
     window.addEventListener('gba-studio:image-delete-request', removeSelected);
     return () => window.removeEventListener('gba-studio:image-delete-request', removeSelected);
   }, [kind, selectedItem, modal, message, t, setBackgrounds]);
-  const selectedItemPath = selectedItem ? realAssetPath(selectedItem.url) : '';
+  const selectedItemPath = selectedItem?.native ? `project/image-sources/${selectedItem.id}.gbaimage` : selectedItem ? realAssetPath(selectedItem.url) : '';
   const openProjectSfx = async (item: AssetItem) => {
     if (openingProjectSfx.current === item.id) return;
     openingProjectSfx.current = item.id;
@@ -774,15 +796,16 @@ function AssetLibraryAssetsEditor({ kind, musicWorkspaceMode = false }: { kind: 
   useEffect(() => {
     if (kind !== 'images' || !selectedItem) return;
     let cancelled = false;
-    void loadCachedProjectResource(settingUtils.projectPathFile ?? '', `image-size:${selectedItem.url}`, () => window.electronAPI.readImageBytes(selectedItem.url)).then((bytes: ArrayBuffer) => {
+    if (selectedItem.native && selectedItem.sourceSize) { setImageFileSize(selectedItem.sourceSize); return; }
+    void loadCachedProjectResource<ArrayBuffer>(settingUtils.projectPathFile ?? '', `image-size:${selectedItem.url}`, () => window.electronAPI.readImageBytes(selectedItem.url)).then(bytes => {
       if (!cancelled) setImageFileSize(bytes.byteLength);
     }).catch(() => { if (!cancelled) setImageFileSize(null); });
     return () => { cancelled = true; };
-  }, [kind, selectedItem?.id, selectedItem?.name, selectedItem?.url]);
+  }, [kind, selectedItem?.id, selectedItem?.name, selectedItem?.url, selectedItem?.native, selectedItem?.sourceSize, settingUtils.projectPathFile]);
 
   const commitAssetName = async () => {
     if (!selectedItem || selectedItem.group === 'Transitions' || !assetNameDraft.trim()) return;
-    const folder = selectedItem.group === 'Backgrounds HD' ? 'backgrounds-hd' : selectedItem.group === 'Autotiles' ? 'auto-tiles' : selectedItem.group === 'Avatars' ? 'avatars' : selectedItem.group === 'Tiles' ? 'tilesets' : selectedItem.group === 'Emotes' ? 'emotes' : config.folder;
+    const folder = selectedItem.folder ?? config.folder;
     const nextName = `${assetNameDraft.trim()}${selectedItem.name.match(/\.[^/.]+$/)?.[0] ?? ''}`;
     if (nextName === selectedItem.name) return;
     const result = await window.electronAPI.renameAsset(folder, selectedItem.name, nextName);
@@ -795,7 +818,7 @@ function AssetLibraryAssetsEditor({ kind, musicWorkspaceMode = false }: { kind: 
       const update = (previous: any) => applyImageAssetRename(previous, result.asset, selectedItem.name);
       for (const setter of [setScenes, setSettings, setProject, setScripts, setPrefabs, setBackgrounds, setSpriteResources, setUserSettings, setElementSelected]) setter?.(update);
     }
-    const groupIndex = selectedItem.group === 'Backgrounds HD' ? 1 : selectedItem.group === 'Autotiles' ? 2 : selectedItem.group === 'Avatars' ? 3 : selectedItem.group === 'Tiles' ? 4 : selectedItem.group === 'Emotes' ? 5 : 0;
+    const groupIndex = selectedItem.group ? imageGroups.indexOf(selectedItem.group) : 0;
     const nextId = result.asset?.id ?? `${groupIndex}:${nextName}`;
     setItems(previous => previous.map(item => item.id === selectedItem.id ? {
       ...item, id: nextId, name: nextName,
@@ -835,12 +858,14 @@ function AssetLibraryAssetsEditor({ kind, musicWorkspaceMode = false }: { kind: 
         <Typography.Text type="secondary">{t("music.interface.path")}</Typography.Text>
         <Typography.Text type="secondary" copyable={{ text: selectedItemPath }} style={{ overflowWrap: 'anywhere' }}>{selectedItemPath}</Typography.Text>
       </Space>
-      {selectedItem.projectSource ? <Tag color="purple">{t('sfx.projectSource')}</Tag> : <Button block icon={<FolderOpenOutlined />} onClick={() => window.electronAPI.send('open-project-folder', selectedItemPath.slice(0, Math.max(selectedItemPath.lastIndexOf('/'), selectedItemPath.lastIndexOf('\\'))))}>{t("music.interface.openImageFolder")}</Button>}
-      {kind === 'images' && selectedItem.group !== 'Transitions' && <EditImageButton source={selectedItem.url} />}
+      {selectedItem.native ?
+        <Button block icon={<FolderOpenOutlined />} onClick={() => void imageSession?.request('reveal', { id: selectedItem.id }).catch(imageSession.error)}>{t('pixelImage.reveal')}</Button>
+        : selectedItem.projectSource ? <Tag color="purple">{t('sfx.projectSource')}</Tag> : <Button block icon={<FolderOpenOutlined />} onClick={() => window.electronAPI.send('open-project-folder', selectedItemPath.slice(0, Math.max(selectedItemPath.lastIndexOf('/'), selectedItemPath.lastIndexOf('\\'))))}>{t("music.interface.openImageFolder")}</Button>}
+      {kind === 'images' && selectedItem.group !== 'Transitions' && <EditImageButton source={selectedItem.url} origin={{ view: 'images' }} />}
       {kind === 'images' && selectedItem.group !== 'Transitions' && <>
         <Divider style={{ margin: '8px 0' }} />
         <Typography.Text strong>{t('images.palette.title')}</Typography.Text>
-        {window.electronAPI.setImagePaletteTreatment && <>
+        {window.electronAPI.setImagePaletteTreatment && IMAGE_PALETTE_FOLDERS.some(folder => folder === selectedItem.folder) && <>
           <Flex justify="space-between" align="center" gap={8}>
             <Typography.Text>{t('images.palette.equalize')}</Typography.Text>
             <Switch aria-label={t('images.palette.equalize')} checked={imagePaletteTreatment.equalize} disabled={savingImagePalette}
@@ -949,27 +974,45 @@ function AssetLibraryAssetsEditor({ kind, musicWorkspaceMode = false }: { kind: 
       onLibraryBackgroundClick={deselectAssetOnBlank}
       searchOpen={searchOpen}
       onToggleSearch={musicWorkspaceMode ? undefined : () => { setSearchOpen(previous => !previous); if (searchOpen) setSearch(''); }}
-      libraryActions={!musicWorkspaceMode && kind === 'music' ? <Dropdown menu={{ items: [
+      libraryActions={kind === 'images' ? (
+        <ImageLibraryActions folder={selectedItem?.group === 'Transitions' ? 'backgrounds' : selectedItem?.folder} />
+      ) : !musicWorkspaceMode && kind === 'music' ? <Dropdown menu={{ items: [
         { key: 'MOD', label: t('music.create.mod'), title: t('music.create.moduleHelp') },
         { key: 'XM', label: t('music.create.xm'), title: t('music.create.xmHelp') },
         { key: 'S3M', label: t('music.create.s3m'), title: t('music.create.moduleHelp') },
         { key: 'IT', label: t('music.create.it'), title: t('music.create.moduleHelp') },
-      ], onClick: ({ key }) => { if (['MOD', 'XM', 'S3M', 'IT'].includes(key)) void createNewBeat(key as EditableTrackerFormat); } }}><Button size="small" type="primary" icon={<PlusOutlined />}>{t("music.interface.newMusic")}</Button></Dropdown> : !musicWorkspaceMode && kind === 'sounds' ? <Tooltip title={t('sfx.generate')} color={token.colorBorder}><Button size="small" type="text" aria-label={t('sfx.generate')} icon={<PlusOutlined />} style={{ padding: 4, borderRadius: token.borderRadius, color: '#fff' }} onClick={() => { void createNewSfx(); }} /></Tooltip> : undefined}
+      ], onClick: ({ key }) => { if (['MOD', 'XM', 'S3M', 'IT'].includes(key)) void createNewBeat(key as EditableTrackerFormat); } }}><Button size="small" type="primary" icon={<PlusOutlined />}>{t("music.interface.newMusic")}</Button></Dropdown> : !musicWorkspaceMode && kind === 'sounds' ? (
+        <Tooltip {...headerActionTooltip} title={t('sfx.generate')}>
+          <Button type="text" size="small" aria-label={t('sfx.generate')} icon={<Plus size="1em" aria-hidden />} onClick={() => { void createNewSfx(); }} />
+        </Tooltip>
+      ) : undefined}
       hideLibrary={musicWorkspaceMode}
       hideHeader={musicWorkspaceMode}
-      library={musicWorkspaceMode ? null : <>{searchOpen && <Input allowClear value={search} placeholder={t('common.search')} onChange={event => setSearch(event.target.value)} style={{ marginBottom: 8, background: token.colorBgBase }} />}{loading ? <Flex justify="center" style={{ padding: 24 }}><Spin /></Flex> : <List size="small" split={false} rowKey="id" dataSource={filtered} locale={{ emptyText: t('common.noItems') }} renderItem={(item, index) => {
+      library={musicWorkspaceMode ? null : <>
+        {kind === 'images' && <PendingImages permanent={new Set(items.map(item => item.id))} />}
+        {searchOpen && <Input allowClear value={search} placeholder={t('common.search')} onChange={event => setSearch(event.target.value)} style={{ marginBottom: 8, background: token.colorBgBase }} />}{loading ? <Flex justify="center" style={{ padding: 24 }}><Spin /></Flex> : <List size="small" split={false} rowKey="id" dataSource={filtered} locale={{ emptyText: t('common.noItems') }} renderItem={(item, index) => {
         const previous = filtered[index - 1];
         const musicGroupChanged = kind === 'music' && item.musicRole !== previous?.musicRole;
         return <React.Fragment key={item.id}>
           {kind === 'images' && (index === 0 || item.group !== previous?.group) && <Divider orientation={groupAlignment} plain style={{ margin: '8px 0' }}>{item.group ? t(imageGroupKeys[item.group]) : ''}</Divider>}
           {kind === 'sounds' && (index === 0 || item.projectSource !== previous?.projectSource) && <Divider orientation={groupAlignment} plain style={{ margin: '8px 0' }}>{t(item.projectSource ? 'sfx.projectGroup' : 'sfx.assetsGroup')}</Divider>}
           {musicGroupChanged && <Divider orientation={groupAlignment} plain style={{ margin: '8px 0' }}>{t(`music.library.${item.musicRole}`)}</Divider>}
-          <List.Item draggable={kind === 'images' && item.group !== 'Transitions'} onDragStart={event => { if (item.group === 'Transitions') { event.preventDefault(); return; } event.dataTransfer.effectAllowed = 'copy'; event.dataTransfer.setData('application/x-gba-studio-asset-path', realAssetPath(item.url)); }} onClick={() => {
-        assetSelectionExplicit.current = true;
-        if (item.id === selected) return;
-        const select = () => { assetSelectionExplicit.current = true; setSelected(item.id); if (musicWorkspaceMode && musicWorkspace) musicWorkspace.selectAsset(item.id); };
-        if (kind === 'sounds') void withSfxNavigation(select); else select();
-      }} style={{ cursor: kind === 'images' ? 'grab' : 'pointer', borderRadius: token.borderRadius, padding: '4px 8px', background: item.id === selected ? token.colorPrimaryBg : undefined }}><Flex justify="space-between" align="center" style={{ width: '100%' }}><Typography.Text ellipsis type={kind === 'music' && !item.projectSource && !isTrackerExtension(item.extension) ? 'secondary' : undefined}>{item.name.replace(/\.[^/.]+$/, '')}{kind === 'sounds' && item.projectSource && item.name === sfxSourceFilename && sfxDirty ? ' *' : ''}</Typography.Text>{kind === 'music' && item.projectSource && <Tag color="purple">{t("music.interface.project")}</Tag>}</Flex></List.Item>
+          <List.Item draggable={kind === 'images' && item.group !== 'Transitions' && !item.native} onDragStart={event => { if (item.group === 'Transitions') { event.preventDefault(); return; } event.dataTransfer.effectAllowed = 'copy'; event.dataTransfer.setData('application/x-gba-studio-asset-path', realAssetPath(item.url)); }} onClick={() => {
+            assetSelectionExplicit.current = true;
+            if (item.id === selected) return;
+            const select = () => { assetSelectionExplicit.current = true; setSelected(item.id); if (musicWorkspaceMode && musicWorkspace) musicWorkspace.selectAsset(item.id); };
+            if (kind === 'sounds') void withSfxNavigation(select); else select();
+          }} style={{ cursor: kind === 'images' ? 'grab' : 'pointer', borderRadius: token.borderRadius, padding: '4px 8px', background: item.id === selected ? token.colorPrimaryBg : undefined }}>
+            <Flex justify="space-between" align="center" gap={item.native ? 6 : undefined} style={{ width: '100%', minWidth: 0 }}>
+              <Typography.Text ellipsis style={{ minWidth: 0 }} type={kind === 'music' && !item.projectSource && !isTrackerExtension(item.extension) ? 'secondary' : undefined}>
+                {item.name.replace(/\.[^/.]+$/, '')}
+                {kind === 'images' && <ImageDirtyMark id={item.id} />}
+                {kind === 'sounds' && item.projectSource && item.name === sfxSourceFilename && sfxDirty ? ' *' : ''}
+              </Typography.Text>
+              {item.native && <Tag color="blue" dir="ltr" style={{ margin: 0, flexShrink: 0 }}>.gbaimage</Tag>}
+              {kind === 'music' && item.projectSource && <Tag color="purple">{t("music.interface.project")}</Tag>}
+            </Flex>
+          </List.Item>
         </React.Fragment>;
       }} />}</>}
       inspector={musicWorkspaceMode || sfxGeneratorOpen || !selectedItem ? undefined : inspector}
@@ -985,6 +1028,7 @@ function AssetLibraryAssetsEditor({ kind, musicWorkspaceMode = false }: { kind: 
           { id: 'avatars', label: t('images.avatars') },
           { id: 'tilesets', label: t('images.tiles') },
           { id: 'emotes', label: t('images.emotes') },
+          ...['ui', 'fonts', 'cartridge'].map(id => ({ id, label: t('pixelImage.folder.' + id) })),
         ] : undefined}
       >
       {kind === 'sounds' && sfxGeneratorOpen ? <SfxGenerator key={sfxEditorRevision} sourceDocument={sfxSourceDocument} sourceFilename={sfxSourceFilename} saveRef={sfxSaveRef} onDirtyChange={onSfxDirtyChange} onSaved={(filename, document) => {

@@ -1,3 +1,4 @@
+import { joinLocalAssetPath } from '@/utils/localAssetUrl';
 import useEventPreviewPosition from './useEventPreviewPosition';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -17,7 +18,8 @@ import { AntdToken } from '../common/AntDToken';
 export default function BackgroundAnimationEvent({ event, onValueChange }: { event: IScriptsElement; onValueChange: (id: string, args: IArgs) => void }) {
   const { t } = useI18n();
   const { token } = AntdToken();
-  const { elementSelected, backgrounds, settingUtils } = useAppContexts();
+  const { elementSelected: selectedResource, backgrounds, settingUtils } = useAppContexts();
+  const elementSelected = selectedResource?._resourceType === 'scene' ? selectedResource : null;
   const args = event.args ?? {};
   const speedUnit = args.speedUnit === 'seconds' ? 'seconds' : 'frames';
   const duration = Number(args.durationFrames ?? 10);
@@ -46,7 +48,7 @@ export default function BackgroundAnimationEvent({ event, onValueChange }: { eve
     let cancelled = false;
     setImage(null);
     if (background) {
-      const path = `${background.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath}/${background.filename}`;
+      const path = joinLocalAssetPath(background.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath, background.filename);
       void (background.hd ? loadCachedImage(path) : loadPaletteTransparentImage(path)).then(value => { if (!cancelled) setImage(value); }).catch(() => undefined);
     }
     return () => { cancelled = true; };
@@ -104,7 +106,7 @@ export default function BackgroundAnimationEvent({ event, onValueChange }: { eve
   return <div ref={body}>
     <Form layout="vertical">
       <Form.Item label={t('events.bgTransform.layer')}><Segmented block value={bitmap ? 2 : Number(args.layerId ?? 0)} options={(bitmap ? [2] : [0, 1, 2, 3]).map(id => ({ value: id, label: `${t('events.bgTransform.layer')} ${id}` }))} onChange={layerId => update({ layerId })} /></Form.Item>
-      <Form.Item label={t('events.bgAnimation.image')}><Select aria-label={t('events.bgAnimation.image')} showSearch optionFilterProp="label" value={args.backgroundId || undefined} onChange={backgroundId => update({ backgroundId })} options={[bitmap].map(hd => ({ label: t(hd ? 'events.bgAnimation.hd' : 'events.bgAnimation.normal'), options: backgrounds.filter(item => !item._deleted && Boolean(item.hd) === hd).map(item => ({ value: item.id, label: item.name, image: `${item.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath}/${item.filename}` })) }))} optionRender={option => (option.data as { image?: string }).image ? <Space><img src={(option.data as { image?: string }).image} alt="" style={{ width: 40, height: 28, objectFit: 'contain', imageRendering: 'pixelated' }} />{option.label}</Space> : option.label} /></Form.Item>
+      <Form.Item label={t('events.bgAnimation.image')}><Select aria-label={t('events.bgAnimation.image')} showSearch optionFilterProp="label" value={args.backgroundId || undefined} onChange={backgroundId => update({ backgroundId })} options={[bitmap].map(hd => ({ label: t(hd ? 'events.bgAnimation.hd' : 'events.bgAnimation.normal'), options: backgrounds.filter(item => !item._deleted && Boolean(item.hd) === hd).map(item => ({ value: item.id, label: item.name, image: joinLocalAssetPath(item.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath, item.filename) })) }))} optionRender={option => (option.data as { image?: string }).image ? <Space><img src={(option.data as { image?: string }).image} alt="" style={{ width: 40, height: 28, objectFit: 'contain', imageRendering: 'pixelated' }} />{option.label}</Space> : option.label} /></Form.Item>
       {background?.hd && !bitmap && <Typography.Paragraph type="secondary">{t('events.bgAnimation.regularHint')}</Typography.Paragraph>}
       <Form.Item label={t('events.bgAnimation.direction')}><Segmented block value={args.direction ?? 'horizontal'} options={['horizontal', 'vertical'].map(value => ({ value, label: t(`events.bgAnimation.${value}`) }))} onChange={direction => update({ direction })} /></Form.Item>
       <Flex gap={8} align="flex-end">{number('frameWidth', Number(args.frameWidth) || (background?.hd ? 240 : 256), 8, 512)}{number('frameHeight', Number(args.frameHeight) || (background?.hd ? 160 : 256), 8, 512)}</Flex>

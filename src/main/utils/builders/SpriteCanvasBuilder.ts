@@ -6,11 +6,12 @@ import { promisify } from 'node:util';
 import { createSpriteCanvasPlan, GBA_OBJ_GRAPHICS_BYTES } from './spriteCanvasPlan';
 import { composeSpriteCanvas, encodeSpriteBmp, indexedPixelIndices } from './spriteCanvasPixels';
 import { DiskAssetCache, assetConverterSignature } from './DiskAssetCache';
+import { compactSpriteStrip } from '../../../shared/compactSpriteStrip';
 
 export async function materializeSpriteCanvas(resource: any, sourcePath: string, graphicsDir: string, magickPath: string, sourceFingerprint?: string, sharedCache?: DiskAssetCache, cancellation?: BuildCancellation, paletteSlots: Array<string[] | undefined> = []): Promise<boolean> {
     const execute = managedExecFile(cancellation);
     await cancellation?.checkpoint();
-    const cache = sharedCache ?? new DiskAssetCache(path.dirname(graphicsDir), '.generated-graphics-cache.json', path.dirname(sourcePath), assetConverterSignature('sprite-canvas-v3', magickPath));
+    const cache = sharedCache ?? new DiskAssetCache(path.dirname(graphicsDir), '.generated-graphics-cache.json', path.dirname(sourcePath), assetConverterSignature('sprite-canvas-v4', magickPath));
     const key = String(resource.id ?? resource.filename);
     const fingerprint = sourceFingerprint ?? '';
     const cached = sourceFingerprint ? cache.restore(key, fingerprint, result => typeof result.graphicsName === 'string'
@@ -45,9 +46,21 @@ export async function materializeSpriteCanvas(resource: any, sourcePath: string,
             for (let pixel = 0; pixel < indices.length; pixel++) if (!indices[pixel]) rgba[pixel * 4 + 3] = 0;
         }
         const canvas = composeSpriteCanvas(rgba, width, height, plan, paletteSlots, indices);
+        // Legacy sheets without clips can still address their original cells directly.
+        const parts = plan.partsColumns * plan.partsRows;
+        const packed = plan.animations.length
+            ? compactSpriteStrip(canvas, plan.frameWidth, plan.frameHeight, plan.frames.length, plan.orientation, parts)
+            : null;
+        if (packed) {
+            plan.width = packed.width;
+            plan.height = packed.height;
+            plan.idleFrame = packed.indices[plan.idleFrame / parts];
+            for (const animation of plan.animations)
+                animation.frames = animation.frames.map(index => packed.indices[index / parts]);
+        }
         let bitmap: Buffer;
         try {
-            bitmap = encodeSpriteBmp(canvas, plan.width, plan.height);
+            bitmap = encodeSpriteBmp(packed?.pixels ?? canvas, plan.width, plan.height);
         } catch (error) {
             const detail = error instanceof Error ? error.message : String(error);
             throw new Error(`Sprite "${resource.name || resource.filename || resource.id}" (source: ${sourcePath}, id: ${resource.id}): ${detail}`);

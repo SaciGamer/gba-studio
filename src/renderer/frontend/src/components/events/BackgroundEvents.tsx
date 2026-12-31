@@ -1,3 +1,4 @@
+import { joinLocalAssetPath } from '@/utils/localAssetUrl';
 import { WarningField } from '../WarningIndicator';
 import useAppContexts from '@/providers/contexts/AppContexts';
 import { ETypeScene, IScriptsElement } from '@/providers/contexts/interfaces/ISceneElement';
@@ -34,7 +35,7 @@ export function ChangeDefaultPalettesEvent({ event, onValueChange }: BackgroundE
           const label = `${t('events.defaultPalettes.slot')} ${index}`;
           const effectiveId = ids[index] ?? settings?.colorPaletteIds?.[index];
           const missingPalette = Boolean(effectiveId && !library.some(palette => palette.id === effectiveId));
-          return <WarningField key={index} warning={missingPalette} message={t('settings.missingPalette', { id: effectiveId })}><Tooltip title={`${label}: ${selected?.name ?? t('events.defaultPalettes.empty')}`}>
+          return <WarningField key={index} warning={missingPalette} message={t('settings.missingPalette', { id: effectiveId ?? '' })}><Tooltip title={`${label}: ${selected?.name ?? t('events.defaultPalettes.empty')}`}>
             <Select status={missingPalette ? 'warning' : undefined} className={`palette-slot-select${ids[index] ? '' : ' palette-slot-default'}`} aria-label={label} value={ids[index] ?? '__default__'} suffixIcon={null}
               labelRender={() => selected ? <PaletteSwatch colors={selected.colors} /> : <EmptyPaletteSlot index={index} />}
               placeholder={selected ? <PaletteSwatch colors={selected.colors} /> : <EmptyPaletteSlot index={index} />}
@@ -116,7 +117,7 @@ export function CurrentBackgroundThumbnail({ eventId, layerId, width = 64, heigh
     >{t("backgrounds.events.empty")}</div>;
   }
 
-  const imageSource = `${background.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath}/${background.filename}`;
+  const imageSource = joinLocalAssetPath(background.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath, background.filename);
   if (greenSwap) return <GreenSwapThumbnail src={imageSource} width={width} height={height} alt={background.name} />;
   return <img
     src={imageSource}
@@ -135,7 +136,8 @@ const UnavailablePaletteSlot = () => {
 
 export function VisibleBackgroundEvent({ event, onValueChange }: BackgroundEventProps) {
   const { t } = useI18n();
-  const { elementSelected } = useAppContexts();
+  const { elementSelected: selectedResource } = useAppContexts();
+  const elementSelected = selectedResource?._resourceType === 'scene' ? selectedResource : null;
   const args = event?.args as IVisibleBackgroundArgs;
   const singleLayer = elementSelected?.sceneType === ETypeScene.LOGO || elementSelected?.sceneType === ETypeScene.POINTNCLICK;
   const layerId = singleLayer ? 2 : args?.layerId ?? 0;
@@ -154,7 +156,8 @@ export function VisibleBackgroundEvent({ event, onValueChange }: BackgroundEvent
 
 export function ChangePaletteBackgroundEvent({ event, onValueChange }: BackgroundEventProps) {
   const { t } = useI18n();
-  const { palettes, settings, elementSelected, backgrounds, settingUtils } = useAppContexts();
+  const { palettes, settings, elementSelected: selectedResource, backgrounds, settingUtils } = useAppContexts();
+  const elementSelected = selectedResource?._resourceType === 'scene' ? selectedResource : null;
   const availablePalettes = getPaletteSlotOptions(palettes.palettes.length ? palettes.palettes : loadPaletteLibrary(), settings?.colorPaletteIds);
   const args = event?.args as IChangePaletteBackgroundArgs;
   const singleLayer = elementSelected?.sceneType === ETypeScene.LOGO || elementSelected?.sceneType === ETypeScene.POINTNCLICK;
@@ -193,7 +196,7 @@ export function ChangePaletteBackgroundEvent({ event, onValueChange }: Backgroun
       }
     };
     image.onerror = () => { if (!cancelled) setPaletteSlotCount(16); };
-    image.src = `${currentBackground.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath}/${currentBackground.filename}`;
+    image.src = joinLocalAssetPath(currentBackground.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath, currentBackground.filename);
     return () => { cancelled = true; };
   }, [currentBackground?.filename, currentBackground?.hd, settingUtils.localImagePath, settingUtils.localImagePathHD]);
 
@@ -222,7 +225,7 @@ export function ChangePaletteBackgroundEvent({ event, onValueChange }: Backgroun
         const selectedPalette = availablePalettes.find(palette => palette.id === (paletteId ?? `__slot__:${index}`));
         const tooltip = unavailable ? undefined : (selectedPalette?.name ?? 'Select Palette');
         const label = `${t('events.defaultPalettes.slot')} ${index}`;
-        return <WarningField key={index} warning={missingPalette} message={t('settings.missingPalette', { id: savedId })}><Tooltip title={tooltip} placement="left">
+        return <WarningField key={index} warning={missingPalette} message={t('settings.missingPalette', { id: savedId ?? '' })}><Tooltip title={tooltip} placement="left">
           <Select status={missingPalette ? 'warning' : undefined} disabled={unavailable}
             className={`palette-slot-select${savedId ? '' : ' palette-slot-default'}`} aria-label={label}
             suffixIcon={null} value={paletteId ?? '__default__'}

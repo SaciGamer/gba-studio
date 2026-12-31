@@ -20216,7 +20216,8 @@
       "anchor": "center",
       "direction": "right",
       "showCollider": true,
-      "keepRunningWhileOffscreen": false
+      "keepRunningWhileOffscreen": false,
+      "collideActors": false
     }
   ],
   "spawnPoints": [],

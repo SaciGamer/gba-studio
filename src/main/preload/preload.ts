@@ -50,7 +50,21 @@ const electronAPI = {
   getHistoryLimit: () => ipcRenderer.invoke('get-history-limit'),
   selectImageEditor: () => ipcRenderer.invoke('select-image-editor'),
   setImageEditorPath: (value: string) => ipcRenderer.invoke('set-image-editor-path', value),
-  editImage: (source: string) => ipcRenderer.invoke('edit-image', source),
+  editImage: (source: string, internal = false) => ipcRenderer.invoke('edit-image', source, internal),
+  reviewingImageSave: (active: boolean) => ipcRenderer.send('pixel-image-review', active),
+  imageEditor: {
+    request: (session, command, input) => ipcRenderer.invoke('pixel-image', session, command, input),
+    onChange: callback => {
+      const listener = (_event: unknown, data: Parameters<typeof callback>[0]) => callback(data);
+      ipcRenderer.on('pixel-image-change', listener);
+      return () => ipcRenderer.removeListener('pixel-image-change', listener);
+    },
+    onError: callback => {
+      const listener = (_event: unknown, data: Parameters<typeof callback>[0]) => callback(data);
+      ipcRenderer.on('pixel-image-error', listener);
+      return () => ipcRenderer.removeListener('pixel-image-error', listener);
+    },
+  } satisfies import('../../shared/pixelImage/contracts').ImageEditorAPI,
   setHistoryLimit: (limit: number) => ipcRenderer.invoke('set-history-limit', limit),
   clearTempProjectData: () => ipcRenderer.invoke('clear-temp-project-data'),
   getBuildConfig: () => ipcRenderer.invoke('get-build-config'),
@@ -69,6 +83,7 @@ const electronAPI = {
   createProjectPath: (projectPath: any, template?: string) => ipcRenderer.invoke('create-project-path', projectPath, template),
   checkProjectFile: (projectPath: any) => ipcRenderer.invoke('check-project-file', projectPath),
   loadPreferences: loadSharedPreferences,
+  dismissOnboardingTour: (kind: 'engine' | 'beginner', projectId?: string): Promise<void> => ipcRenderer.invoke('dismiss-onboarding-tour', kind, projectId),
   setEmulatorPreferences: (values: { emulatorPauseWhenHidden: boolean }) => ipcRenderer.invoke('set-emulator-preferences', values),
   setGameWorldPreferences: (values: { panInertia: boolean; movementMode: 'free' | 'grid'; sceneObjectSnapSize?: 8 | 16; recenterEnabled?: boolean; recenterScenes?: boolean; recenterActors?: boolean; recenterTriggers?: boolean }) => ipcRenderer.invoke('set-game-world-preferences', values),
   removePreferences: (key: any, value: any) => ipcRenderer.invoke('removePreferences', key, value),

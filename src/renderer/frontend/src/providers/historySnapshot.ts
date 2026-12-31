@@ -1,6 +1,7 @@
 /** Project state uses immutable updates. Copy each new branch once and share
  * unchanged branches between history entries, without serializing the project.
- * Save acknowledgements do not create edits; restored resources are dirty.
+ * Image handles are functions, so their immutable pixel buffers remain opaque.
+ * Save acknowledgements do not create edits. Restored resources are dirty.
  */
 export function createHistorySnapshotCache() {
   const copies = new WeakMap<object, unknown>();

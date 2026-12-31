@@ -37,7 +37,11 @@ import { isTrackerMusic, readAudioAssets } from '../../services/audioAssetCatalo
 
 import { bundledImageMagick } from '../bundledImageMagick';
 
+import { decodeRaster, encodeBmp } from '../../services/pixelImage/raster';
+import { assetEntries, type PreparedSources } from '../../services/pixelImage/build';
+
 export interface AssetCopyOptions {
+  images?: PreparedSources;
   onProgress?: (message: string, key: string, name: string) => void;
   overwrite?: boolean;
   preserveStructure?: boolean;
@@ -48,6 +52,8 @@ export interface AssetCopyOptions {
 export class AssetBuilder {
   private readonly execFileAsync: ReturnType<typeof managedExecFile>;
   private sourceAssetDir: string | undefined;
+  private imageSources?: PreparedSources;
+  private readonly logicalNames = new Map<string, string>();
   private buildDir: string;
   private __dirname: string;
   private readonly magickPath?: string;
@@ -64,7 +70,7 @@ export class AssetBuilder {
   }
   public hasPreparedGraphic(name: string): boolean { return this.preparedGraphics.has(name); }
   public async materializeBackgroundAnimations(resources: ResourceFile[], assetsDir: string): Promise<JsonResourceDefault[]> {
-    const frames = await materializeBackgroundAnimations(resources, assetsDir, this.getGraphicsDir(), this.getMagickPath(), this.cancellation);
+    const frames = await materializeBackgroundAnimations(resources, assetsDir, this.getGraphicsDir(), this.getMagickPath(), this.cancellation, this.imageSources?.paths);
     for (const frame of frames) this.preparedGraphics.add(path.parse(String(frame.filename)).name);
     return frames;
   }
@@ -160,9 +166,12 @@ export class AssetBuilder {
     this.musicSymbols.clear();
     this.soundSymbols.clear();
     this.sourceAssetDir = sourceAssetDir;
+    this.imageSources = options.images;
+    this.logicalNames.clear();
+    for (const [name, file] of this.imageSources?.paths ?? []) this.logicalNames.set(file, 'assets:/' + name);
     this.tilesetSourcePaths.clear();
     this.backgroundSourcePaths.clear();
-    const hasSourceAssets = fs.existsSync(sourceAssetDir);
+    const hasSourceAssets = fs.existsSync(sourceAssetDir) || !!this.imageSources?.paths.size;
     if (!hasSourceAssets && !usage) {
       console.warn('..: Asset directory not found:', sourceAssetDir);
       return { copiedCount: 0, skippedCount: 0 };
@@ -198,7 +207,7 @@ export class AssetBuilder {
     const toolSignature = assetConverterSignature('asset-conversion-v2', this.getMagickPath());
     const projectScope = readProjectIdentity(path.dirname(sourceAssetDir)) || path.resolve(sourceAssetDir);
     const assetCache = new DiskAssetCache(this.buildDir, '.asset-copy-cache.json', projectScope, toolSignature);
-    const spriteCache = new DiskAssetCache(this.buildDir, '.generated-graphics-cache.json', projectScope, toolSignature + ':sprite-canvas-v3');
+    const spriteCache = new DiskAssetCache(this.buildDir, '.generated-graphics-cache.json', projectScope, toolSignature + ':sprite-canvas-v4');
     const spriteSources: Array<{ folder: string; filename: string; path: string }> = [];
     const animatedImages = new Set(resourceFiles.map(file => animatedImageSource(file.jsonContent))
       .filter(asset => asset !== undefined).map(asset => `${asset.folder}/${asset.symbol}`));
@@ -240,12 +249,14 @@ export class AssetBuilder {
       return [[`${asset.folder}/${asset.sourceFilename ?? asset.filename}`, normalizeImagePaletteTreatment(asset.paletteTreatment)] as const];
     }));
     const walk = async (dir: string, relativeBase: string, resourceFiles: ResourceFile[]) => {
-      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      const entries = assetEntries(dir, relativeBase, this.imageSources);
 
       for (const entry of entries) {
         await this.cancellation?.checkpoint();
-        const sourcePath = path.join(dir, entry.name);
         const relativePath = path.join(relativeBase, entry.name);
+        const logicalPath = relativePath.replace(/\\/g, '/');
+        const temporary = this.imageSources?.paths.get(logicalPath);
+        const sourcePath = temporary ?? path.join(dir, entry.name);
 
         if (entry.isDirectory()) {
           // The launcher uses cartridge covers. The transition compiler reads
@@ -294,7 +305,7 @@ export class AssetBuilder {
             audioSources.set(collisionKey, relativePath);
             if (isTrackerModule) this.validateTrackerModule(sourcePath, ext);
             const sourceBytes = fs.readFileSync(sourcePath);
-            const cacheKey = path.relative(sourceAssetDir, sourcePath).replace(/\\/g, '/');
+            const cacheKey = logicalPath;
             const fingerprint = crypto.createHash('sha256').update(sourceBytes)
               .update(JSON.stringify(['butano-audio-v1', path.relative(this.buildDir, destination)]))
               .digest('hex');
@@ -318,7 +329,7 @@ export class AssetBuilder {
             copiedCount++;
             continue;
           }
-          const treatment = imageTreatments.get(`${assetCategory}/${entry.name}`);
+          const treatment = temporary ? undefined : imageTreatments.get(logicalPath);
           const treat = (treatment?.equalize || treatment?.limit) && IMAGE_PALETTE_FOLDERS.some(folder => folder === assetCategory);
           const isImage = ['.png', '.bmp', '.gif', '.jpg', '.jpeg'].includes(ext) || (Boolean(treat) && ext === '.webp');
           if (isImage && (assetCategory === 'emotes' || assetCategory === 'avatars' || assetCategory === 'ui')) {
@@ -346,7 +357,7 @@ export class AssetBuilder {
             if (stdout.trim() !== '16 16') throw new Error(`Dialogue pause indicator "${entry.name}" must be 16×16 pixels.`);
           }
           if (isImage && assetCategory === 'sprites') {
-            spriteSources.push({ folder: assetCategory, filename: path.relative(spriteDir, sourcePath).replace(/\\/g, '/'), path: sourcePath });
+            spriteSources.push({ folder: assetCategory, filename: logicalPath.slice('sprites/'.length), path: sourcePath });
             continue;
           }
           if (isImage && (assetCategory === 'tilesets' || assetCategory === 'auto-tiles')) {
@@ -357,7 +368,7 @@ export class AssetBuilder {
           // Palette graphics are editor sources. Build-time palette remapping
           // uses the colors stored in palette resources and generated swatches.
           if (isImage && assetCategory === 'palettes') continue;
-          const outputFilename = preparedSource !== sourcePath ? this.sanitizeFilename(path.parse(filename).name + '.bmp') : filename;
+          const outputFilename = temporary || preparedSource !== sourcePath ? this.sanitizeFilename(path.parse(filename).name + '.bmp') : filename;
           const relForDest = assetCategory === 'avatars'
             ? `avatar_${outputFilename}`
             : preserveStructure ? path.join(path.dirname(relativePath), outputFilename) : outputFilename;
@@ -383,7 +394,7 @@ export class AssetBuilder {
             skippedCount++;
             continue;
           }
-          const cacheKey = path.relative(sourceAssetDir, sourcePath).replace(/\\/g, '/');
+          const cacheKey = logicalPath;
           const resource: any = resourceFile?.jsonContent;
           const resourceFingerprint = { playerFrameHeight: resource?.playerFrameHeight, autoColor: resource?.autoColor, tileColors: resource?.tileColors };
           const fingerprint = crypto.createHash('sha256')
@@ -489,7 +500,7 @@ export class AssetBuilder {
       }
       skippedCount++;
     }
-    for (const entry of fs.readdirSync(graphicsDir, { withFileTypes: true })) {
+    if (fs.existsSync(graphicsDir)) for (const entry of fs.readdirSync(graphicsDir, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.startsWith('gbas_canvas_')) continue;
       const extension = path.extname(entry.name).toLowerCase();
       const stem = path.parse(entry.name).name;
@@ -605,16 +616,16 @@ export class AssetBuilder {
     ] as const;
     const fontsDir = path.join(projectAssetsDir, 'fonts');
     const commonGraphicsDir = path.join(this.buildDir, 'common', 'graphics');
-    if (!fs.existsSync(fontsDir)) return;
+    if (!fs.existsSync(fontsDir) && !this.imageSources?.paths.size) return;
     fs.mkdirSync(commonGraphicsDir, { recursive: true });
 
     for (const [settingKey, targetFilename, width, height] of overrides) {
       const selected = typeof settings?.[settingKey] === 'string' ? settings[settingKey] : '';
       if (!selected || path.basename(selected) !== selected || !/\.(png|bmp|gif|jpe?g|webp)$/i.test(selected)) continue;
-      const sourcePath = path.join(fontsDir, selected);
+      const sourcePath = this.imageSources?.paths.get('fonts/' + selected) ?? path.join(fontsDir, selected);
       if (!fs.existsSync(sourcePath) || !fs.statSync(sourcePath).isFile()) continue;
       const targetPath = path.join(commonGraphicsDir, targetFilename);
-      await this.convertFontWithMagick(sourcePath, targetPath);
+      await this.prepareFontBitmap(sourcePath, targetPath);
       this.expandMappedFont(targetPath, sourcePath, width, height);
       // Butano discovers graphics through the descriptor beside the bitmap.
       // Keep the same metadata used by the bundled common fonts, regardless
@@ -655,10 +666,17 @@ export class AssetBuilder {
     fs.writeFileSync(filename, expanded);
   }
 
-  private async convertFontWithMagick(sourcePath: string, destinationPath: string): Promise<void> {
-    const indexedTransparency = path.extname(sourcePath).toLowerCase() === '.bmp'
-      ? this.readIndexedBmpTransparentPixels(sourcePath)
-      : null;
+  private async prepareFontBitmap(sourcePath: string, destinationPath: string): Promise<void> {
+    // Requantizing a two-color sheet with no transparent texels can assign
+    // both entries of a 1bpp palette to visible pixels, leaving no index 0.
+    // Indexed fonts already have an explicit transparency convention. Preserve
+    // their indices, including separate entries with identical RGB values.
+    const bytes = fs.readFileSync(sourcePath);
+    if (bytes.toString('ascii', 0, 2) === 'BM' && bytes.readUInt16LE(28) <= 8 ||
+        bytes.length > 26 && bytes.readUInt32BE(0) === 0x89504e47 && bytes[25] === 3) {
+      fs.writeFileSync(destinationPath, encodeBmp(decodeRaster(bytes).raster));
+      return;
+    }
     await this.execFileAsync(this.getMagickPath(), [
       sourcePath,
       '-background', 'none',
@@ -669,132 +687,6 @@ export class AssetBuilder {
       '-type', 'Palette',
       `BMP3:${destinationPath}`,
     ]);
-    if (indexedTransparency) this.applyBmpTransparentPixels(destinationPath, indexedTransparency);
-  }
-
-  /**
-   * Reads the indexed-color transparency convention used by Butano fonts:
-   * source palette index 0 is transparent. Rows are returned top-to-bottom so
-   * they can be applied after ImageMagick normalizes the bitmap for the build.
-   */
-  private readIndexedBmpTransparentPixels(filename: string): { width: number; height: number; transparent: boolean[] } | null {
-    const data = fs.readFileSync(filename);
-    if (data.length < 54 || data.toString('ascii', 0, 2) !== 'BM') return null;
-    const dibSize = data.readUInt32LE(14);
-    const width = data.readInt32LE(18);
-    const signedHeight = data.readInt32LE(22);
-    const bitDepth = data.readUInt16LE(28);
-    const compression = data.readUInt32LE(30);
-    if (bitDepth > 8) return null;
-    if (width <= 0 || signedHeight === 0 || ![1, 4, 8].includes(bitDepth) || compression !== 0) {
-      throw new Error(`Unsupported indexed BMP font format: ${filename}`);
-    }
-
-    const height = Math.abs(signedHeight);
-    const topDown = signedHeight < 0;
-    const pixelsOffset = data.readUInt32LE(10);
-    const paletteOffset = 14 + dibSize;
-    const colorsUsed = dibSize >= 40 ? data.readUInt32LE(46) : 0;
-    const paletteCount = colorsUsed || (1 << bitDepth);
-    const rowStride = Math.floor((width * bitDepth + 31) / 32) * 4;
-    if (paletteCount < 1 || paletteOffset + paletteCount * 4 > pixelsOffset || pixelsOffset + rowStride * height > data.length) {
-      throw new Error(`Invalid indexed BMP font data: ${filename}`);
-    }
-
-    const transparent = new Array<boolean>(width * height);
-    for (let y = 0; y < height; y += 1) {
-      const sourceY = topDown ? y : height - 1 - y;
-      const rowOffset = pixelsOffset + sourceY * rowStride;
-      for (let x = 0; x < width; x += 1) {
-        let index: number;
-        if (bitDepth === 8) index = data[rowOffset + x];
-        else if (bitDepth === 4) index = (data[rowOffset + (x >> 1)] >> ((x & 1) === 0 ? 4 : 0)) & 0x0f;
-        else index = (data[rowOffset + (x >> 3)] >> (7 - (x & 7))) & 1;
-        if (index >= paletteCount) throw new Error(`Invalid palette index in BMP font: ${filename}`);
-        transparent[y * width + x] = index === 0;
-      }
-    }
-    return { width, height, transparent };
-  }
-
-  /**
-   * Marks the source transparent pixels as palette index 0 in the build-only
-   * BMP. If ImageMagick assigned index 0 to a visible color, that color is
-   * moved to an unused palette slot first so visible glyph pixels stay opaque.
-   */
-  private applyBmpTransparentPixels(filename: string, source: { width: number; height: number; transparent: boolean[] }): void {
-    const data = fs.readFileSync(filename);
-    if (data.length < 54 || data.toString('ascii', 0, 2) !== 'BM') {
-      throw new Error(`ImageMagick did not produce a BMP font: ${filename}`);
-    }
-    const dibSize = data.readUInt32LE(14);
-    const width = data.readInt32LE(18);
-    const signedHeight = data.readInt32LE(22);
-    const bitDepth = data.readUInt16LE(28);
-    const compression = data.readUInt32LE(30);
-    const height = Math.abs(signedHeight);
-    if (width !== source.width || height !== source.height || ![1, 4, 8].includes(bitDepth) || compression !== 0) {
-      throw new Error(`ImageMagick produced an unsupported BMP font layout: ${filename}`);
-    }
-
-    const topDown = signedHeight < 0;
-    const pixelsOffset = data.readUInt32LE(10);
-    const paletteOffset = 14 + dibSize;
-    const colorsUsed = dibSize >= 40 ? data.readUInt32LE(46) : 0;
-    const paletteCount = colorsUsed || Math.floor((pixelsOffset - paletteOffset) / 4);
-    const rowStride = Math.floor((width * bitDepth + 31) / 32) * 4;
-    if (paletteCount < 2 || paletteOffset + paletteCount * 4 > pixelsOffset || pixelsOffset + rowStride * height > data.length) {
-      throw new Error(`Invalid converted BMP font data: ${filename}`);
-    }
-
-    const readPixelIndex = (rowOffset: number, x: number): number => {
-      if (bitDepth === 8) return data[rowOffset + x];
-      if (bitDepth === 4) return (data[rowOffset + (x >> 1)] >> ((x & 1) === 0 ? 4 : 0)) & 0x0f;
-      return (data[rowOffset + (x >> 3)] >> (7 - (x & 7))) & 1;
-    };
-    const writePixelIndex = (rowOffset: number, x: number, index: number): void => {
-      if (bitDepth === 8) {
-        data[rowOffset + x] = index;
-      } else if (bitDepth === 4) {
-        const byteOffset = rowOffset + (x >> 1);
-        const shift = (x & 1) === 0 ? 4 : 0;
-        data[byteOffset] = (data[byteOffset] & ~(0x0f << shift)) | ((index & 0x0f) << shift);
-      } else {
-        const byteOffset = rowOffset + (x >> 3);
-        const shift = 7 - (x & 7);
-        data[byteOffset] = (data[byteOffset] & ~(1 << shift)) | ((index & 1) << shift);
-      }
-    };
-
-    const usedByVisiblePixels = new Set<number>();
-    for (let y = 0; y < height; y += 1) {
-      const targetY = topDown ? y : height - 1 - y;
-      const rowOffset = pixelsOffset + targetY * rowStride;
-      for (let x = 0; x < width; x += 1) {
-        if (!source.transparent[y * width + x]) usedByVisiblePixels.add(readPixelIndex(rowOffset, x));
-      }
-    }
-
-    const replacementIndex = usedByVisiblePixels.has(0)
-      ? Array.from({ length: paletteCount - 1 }, (_, index) => index + 1).find(index => !usedByVisiblePixels.has(index))
-      : undefined;
-    if (usedByVisiblePixels.has(0) && replacementIndex === undefined) {
-      throw new Error(`Custom font uses all palette entries and has no transparent slot: ${filename}`);
-    }
-    if (replacementIndex !== undefined) {
-      data.copy(data, paletteOffset + replacementIndex * 4, paletteOffset, paletteOffset + 4);
-    }
-
-    for (let y = 0; y < height; y += 1) {
-      const targetY = topDown ? y : height - 1 - y;
-      const rowOffset = pixelsOffset + targetY * rowStride;
-      for (let x = 0; x < width; x += 1) {
-        const index = readPixelIndex(rowOffset, x);
-        if (source.transparent[y * width + x]) writePixelIndex(rowOffset, x, 0);
-        else if (replacementIndex !== undefined && index === 0) writePixelIndex(rowOffset, x, replacementIndex);
-      }
-    }
-    fs.writeFileSync(filename, data);
   }
 
   /**
@@ -865,7 +757,7 @@ export class AssetBuilder {
             background?.filename ? path.join(graphics, this.toBmpFilename(background.filename)) : undefined,
           ]);
           for (const filename of filenames) {
-            if (filename) { hash.update(filename.startsWith(this.buildDir + path.sep) ? 'build:/' + path.relative(this.buildDir, filename).replace(/\\/g, '/') : this.sourceAssetDir && filename.startsWith(this.sourceAssetDir + path.sep) ? 'assets:/' + path.relative(this.sourceAssetDir, filename).replace(/\\/g, '/') : filename); hash.update(fs.existsSync(filename) ? fs.readFileSync(filename) : '<missing>'); }
+            if (filename) { hash.update(this.logicalNames.get(filename) ?? (filename.startsWith(this.buildDir + path.sep) ? 'build:/' + path.relative(this.buildDir, filename).replace(/\\/g, '/') : this.sourceAssetDir && filename.startsWith(this.sourceAssetDir + path.sep) ? 'assets:/' + path.relative(this.sourceAssetDir, filename).replace(/\\/g, '/') : filename)); hash.update(fs.existsSync(filename) ? fs.readFileSync(filename) : '<missing>'); }
           }
         }
         const fingerprint = hash.digest('hex');

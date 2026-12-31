@@ -1,4 +1,5 @@
-import { LinkOutlined, SearchOutlined } from '@/components/common/EditorIcons';
+import { LinkOutlined } from '@/components/common/EditorIcons';
+import PanelSearchButton from '@/components/common/PanelSearchButton';
 import { App, Button, Empty, Flex, Input, Layout, Table, Tag, theme, Typography } from 'antd';
 import React, { useMemo, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
@@ -116,12 +117,12 @@ function updateEventAtPath(events: IScriptsElement[] | undefined, path: Dialogue
     }
 
     const branch = rest[0];
-    if (branch !== 'then' && branch !== 'else') return event;
+    if ((branch !== 'then' && branch !== 'else') || !event.children?.[branch]) return event;
     return {
       ...event,
       children: {
-        ...(event.children ?? {}),
-        [branch]: updateEventAtPath(event.children?.[branch], rest.slice(1), textPath, text),
+        ...event.children,
+        [branch]: updateEventAtPath(event.children[branch], rest.slice(1), textPath, text),
       },
     };
   });
@@ -151,12 +152,12 @@ export default function DialogueReviewEditor({ onOpenScene }: { onOpenScene?: (s
       collectRows(scene.playerHit2Script, scene.id, scene.name, t('events.attentionLocation.hitGroup', { group: 2 }), sceneTarget('playerHit2Script'), result, t);
       collectRows(scene.playerHit3Script, scene.id, scene.name, t('events.attentionLocation.hitGroup', { group: 3 }), sceneTarget('playerHit3Script'), result, t);
       (scene.actors ?? []).forEach(actor => {
-        if (!actor.id) return;
-        const scripts = actor as typeof actor & Record<string, IScriptsElement[] | undefined>;
-        const actorTarget = (scriptKey: DialogueActorScriptKey): DialogueTarget => ({ type: 'actor', objectId: actor.id, scriptKey });
-        collectRows(scripts.onInteractScript, scene.id, scene.name, `${actor.name || t('values.actor')} / ${t('events.attentionLocation.interact')}`, actorTarget('onInteractScript'), result, t);
-        collectRows(scripts.onInitScript, scene.id, scene.name, `${actor.name || t('values.actor')} / ${t('events.attentionLocation.init')}`, actorTarget('onInitScript'), result, t);
-        collectRows(scripts.onUpdateScript, scene.id, scene.name, `${actor.name || t('values.actor')} / ${t('events.attentionLocation.update')}`, actorTarget('onUpdateScript'), result, t);
+        const objectId = actor.id;
+        if (!objectId) return;
+        const actorTarget = (scriptKey: DialogueActorScriptKey): DialogueTarget => ({ type: 'actor', objectId, scriptKey });
+        collectRows(actor.onInteractScript, scene.id, scene.name, `${actor.name || t('values.actor')} / ${t('events.attentionLocation.interact')}`, actorTarget('onInteractScript'), result, t);
+        collectRows(actor.onInitScript, scene.id, scene.name, `${actor.name || t('values.actor')} / ${t('events.attentionLocation.init')}`, actorTarget('onInitScript'), result, t);
+        collectRows(actor.onUpdateScript, scene.id, scene.name, `${actor.name || t('values.actor')} / ${t('events.attentionLocation.update')}`, actorTarget('onUpdateScript'), result, t);
       });
       (scene.triggers ?? []).forEach(trigger => {
         const triggerTarget = (scriptKey: DialogueTriggerScriptKey): DialogueTarget => ({ type: 'trigger', objectId: trigger.id, scriptKey });
@@ -178,21 +179,25 @@ export default function DialogueReviewEditor({ onOpenScene }: { onOpenScene?: (s
   }, [scenes, search, t]);
 
   const updateDialogueText = (row: DialogueRow, text: string) => {
+    const { target } = row;
     setScenes(previous => previous.map(scene => {
-      if (scene.id !== row.sceneId) return scene;
-      if (row.target.type === 'actor') {
-        return { ...scene, actors: (scene.actors ?? []).map(actor => actor.id === row.target.objectId
-          ? { ...actor, [row.target.scriptKey]: updateEventAtPath((actor as any)[row.target.scriptKey], row.path, row.textPath, text) }
+      if (scene._deleted || scene.id !== row.sceneId) return scene;
+      if (target.type === 'actor') {
+        if (!scene.actors?.some(actor => actor.id === target.objectId && actor[target.scriptKey])) return scene;
+        return { ...scene, actors: (scene.actors ?? []).map(actor => actor.id === target.objectId
+          ? { ...actor, [target.scriptKey]: updateEventAtPath(actor[target.scriptKey], row.path, row.textPath, text) }
           : actor), _saved: false };
       }
-      if (row.target.type === 'trigger') {
-        return { ...scene, triggers: (scene.triggers ?? []).map(trigger => trigger.id === row.target.objectId
-          ? { ...trigger, [row.target.scriptKey]: updateEventAtPath(trigger[row.target.scriptKey], row.path, row.textPath, text) }
+      if (target.type === 'trigger') {
+        if (!scene.triggers?.some(trigger => trigger.id === target.objectId && trigger[target.scriptKey])) return scene;
+        return { ...scene, triggers: (scene.triggers ?? []).map(trigger => trigger.id === target.objectId
+          ? { ...trigger, [target.scriptKey]: updateEventAtPath(trigger[target.scriptKey], row.path, row.textPath, text) }
           : trigger), _saved: false };
       }
+      if (!scene[target.scriptKey]) return scene;
       return {
         ...scene,
-        [row.target.scriptKey]: updateEventAtPath(scene[row.target.scriptKey], row.path, row.textPath, text),
+        [target.scriptKey]: updateEventAtPath(scene[target.scriptKey], row.path, row.textPath, text),
         _saved: false,
       };
     }));
@@ -214,12 +219,12 @@ export default function DialogueReviewEditor({ onOpenScene }: { onOpenScene?: (s
   return (
     <DialogueEditorShell
       title={t('editor.dialogues')}
-      search={searchOpen && <Input allowClear prefix={<SearchOutlined />} value={search} placeholder={t('common.search')} onChange={event => setSearch(event.target.value)} />}
-      actions={<SearchOutlined style={{ padding: 4, borderRadius: token.borderRadius, backgroundColor: searchOpen ? token.colorPrimary : 'transparent', cursor: 'pointer' }} onClick={() => { setSearchOpen(previous => !previous); if (searchOpen) setSearch(''); }} />}
+      search={searchOpen && <Input allowClear value={search} placeholder={t('common.search')} onChange={event => setSearch(event.target.value)} />}
+      actions={<PanelSearchButton open={searchOpen} onToggle={() => { setSearchOpen(previous => !previous); if (searchOpen) setSearch(''); }} />}
     >
       <ResourceDropSurface onFiles={() => undefined} onText={createDialogueFromText} acceptFiles={false} hint={t('common.dropTextDialogue')}>
       {rows.length === 0 ? <Empty description={t('common.noItems')} /> : (
-        <Table rowKey={getRowKey} dataSource={rows} expandable={{ defaultExpandAllRows: true }} pagination={{ pageSize: 20 }} columns={[
+        <Table rowKey={getRowKey} dataSource={rows} expandable={{ defaultExpandAllRows: true }} pagination={{ defaultPageSize: 20 }} columns={[
           { title: t("dialogue.interface.ref"), key: 'ref', width: 56, onCell: subdialogueCell, render: (_value, row: DialogueRow) => <Button type="text" size="small" aria-label={t("dialogue.interface.openScene", { value0: String(row.scene) })} title={t("dialogue.interface.openScene", { value0: String(row.scene) })} icon={<LinkOutlined />} onClick={() => onOpenScene?.(row.sceneId)} /> },
           { title: t("dialogue.interface.scene"), dataIndex: 'scene', width: 180, onCell: subdialogueCell },
           { title: t("values.triggerName"), dataIndex: 'owner', width: 140, onCell: subdialogueCell },

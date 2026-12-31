@@ -1,3 +1,4 @@
+import { joinLocalAssetPath } from '@/utils/localAssetUrl';
 import { coordinatePixels } from '../../../../../shared/events/coordinateUnits';
 import useEventPreviewPosition from './useEventPreviewPosition';
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -49,7 +50,7 @@ export default function BackgroundTransformPreview({ event, layerId, children }:
       const change = previous.filter((item: IScriptsElement) => item.command === 'EVENT_CHANGE_LAYER').at(-1);
       const backgroundId = change?.args?.backgroundId ?? layer?.backgroundId;
       const background = backgrounds.find(item => item.id === backgroundId && !item._deleted);
-      const image = background ? await loadPaletteTransparentImage(`${background.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath}/${background.filename}`) : null;
+      const image = background ? await loadPaletteTransparentImage(joinLocalAssetPath(background.hd ? settingUtils.localImagePathHD : settingUtils.localImagePath, background.filename)) : null;
       const composed = document.createElement('canvas');
       composed.width = Math.max(240, Number(scene.width) || 240);
       composed.height = Math.max(160, Number(scene.height) || 160);
