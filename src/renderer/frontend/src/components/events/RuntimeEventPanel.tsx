@@ -1,4 +1,5 @@
 import { joinLocalAssetPath } from '@/utils/localAssetUrl';
+import { collectReferenceLocations } from '@/utils/referenceLocations';
 import PaletteColorPicker from '../PaletteColorPicker';
 import { initialPlayerSpriteId } from '../../../../../shared/playerSprite';
 import ActorCopyPropertiesFields from './ActorCopyPropertiesFields';
@@ -43,7 +44,8 @@ import NumericEventInput from '../NumericEventInput';
 import { NUMERIC_EVENT_FIELDS } from '../../../../../shared/numericEventFields';
 import { normalizeNumericValue, NUMERIC_CONSTANTS } from '../../../../../shared/numericValues';
 import ActorMotionSpeedControl from './ActorMotionSpeedControl';
-import React, { startTransition, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { SceneEventActivity } from './SceneEventActivity';
 import { createPortal } from 'react-dom';
 import { EEvents } from './interfaces/IEvents';
 import { CurrentBackgroundThumbnail } from './BackgroundEvents';
@@ -719,6 +721,7 @@ function HBlankPreviewArea({ eventId, layerId, preset, intensity, options, child
 /** Inspector for runtime events that previously appeared as unconfigurable nodes. */
 export default function RuntimeEventPanel({ event, customTitle, onValueChange }: Props) {
   const { t } = useI18n();
+  const sceneEventActive = useContext(SceneEventActivity);
   const eventScript = useContext(EventScriptContext);
   const self = useActorSelf();
   const { elementSelected: selectedResource, scenes: allScenes, scripts: reusableScripts, variables: globalVariables, settings, settingUtils, spriteResources, prefabs } = useAppContexts();
@@ -754,6 +757,13 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
   const [dialoguePreviewTarget, setDialoguePreview] = useState<DialoguePreviewTarget | null>(null);
   const [uiElementPreviewAnchor, setUiElementPreviewAnchor] = useState<DOMRect | null>(null);
   const [uiAnimationPreviewAnchor, setUiAnimationPreviewAnchor] = useState<DOMRect | null>(null);
+  useLayoutEffect(() => {
+    if (sceneEventActive) return;
+    setDialoguePreview(null);
+    setUiElementPreviewAnchor(null);
+    setUiAnimationPreviewAnchor(null);
+    setSfxModalOpen(false);
+  }, [sceneEventActive]);
   useEffect(() => {
     if (event.args?.__collapse) return;
     setDialoguePreview(null);
@@ -1482,7 +1492,8 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
     return source.label ? `${source.label}: ${displayed}` : String(displayed);
   };
   const uiImageOptions = (spriteResources ?? []).filter(sprite => !sprite._deleted)
-    .map(sprite => ({ value: sprite.id, label: sprite.name || sprite.id }));
+    .map(sprite => ({ value: sprite.id, label: sprite.name || sprite.id }))
+    .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true }));
   const selectedUiImage = actorFrameThumbnails[args.spriteId];
   const findUiSprite = (id?: string): ISpriteSettings | undefined => spriteResources?.find(sprite => !sprite._deleted && sprite.id === id);
   const uiSpriteSource = (sprite: ISpriteSettings) => {
@@ -1496,42 +1507,91 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
     const source = uiSpriteSource(sprite);
     if (source && clip) return { sprite, source, clip, speed: previewNumericLiteral(sprite.playerAnimSpeed, 6, 0, 60) };
   };
+  type UiSourceOwner = { sceneName?: string; type?: 'actor' | 'trigger'; name?: string; scriptName?: string };
+  const showUiSourceOwner = event.command === EEvents.UI_DESTROY;
   const uiSources: Array<{ value: string; label: string; text: string; image?: string; spriteId?: string; x: number; y: number; font: string }> = [];
-  const collectUiEvents = (items: any[], imagesOnly = false) => items.forEach(item => {
-    if (!item || typeof item !== 'object') return;
-    if (item.command === EEvents.UI_SET_IMAGE && item.args?.__comment !== true) {
+  const sourceLabel = (label: string, owner?: UiSourceOwner) => {
+    if (!showUiSourceOwner || !owner) return label;
+    const ownerType = owner.type
+      ? t(owner.type === 'actor' ? 'world.tools.actor' : 'world.tools.trigger')
+      : undefined;
+    return [
+      owner.sceneName,
+      ownerType && `(${ownerType}) ${owner.name ?? ''}`.trim(),
+      owner.scriptName && t('world.references.script', { name: owner.scriptName }),
+      label,
+    ].filter(Boolean).join(' → ');
+  };
+  const collectUiEvents = (items: any[], imagesOnly = false, owner?: UiSourceOwner) => {
+    items.forEach(item => {
+      if (!item || typeof item !== 'object') return;
       const sourceArgs = item.args ?? {};
-      uiSources.push({ value: item.id, label: uiImageOptions.find(option => option.value === sourceArgs.spriteId)?.label ?? t('events.EVENT_UI_SET_IMAGE'),
-        text: '', spriteId: sourceArgs.spriteId ?? '', image: actorFrameThumbnails[sourceArgs.spriteId], x: coordinatePixels(sourceArgs, 'x'), y: coordinatePixels(sourceArgs, 'y'), font: 'fixed8x16' });
-    }
-    if (!imagesOnly && (item.command === EEvents.UI_SET_TEXT || item.command === EEvents.UI_SET_VALUE)) {
-      const sourceArgs = item.args ?? {};
-      const truncateLabel = (value: unknown) => {
-        const text = String(value ?? '');
-        return text.length > 24 ? `${text.slice(0, 23)}…` : text;
-      };
-      const label = item.command === EEvents.UI_SET_TEXT
-        ? `UI: ${truncateLabel(sourceArgs.text)}`
-        : `UI-Var: ${truncateLabel(sourceArgs.label)}`;
-      uiSources.push({ value: item.id, label: label.trim(), text: item.command === EEvents.UI_SET_TEXT ? String(sourceArgs.text ?? '') : uiValueText(sourceArgs), x: coordinatePixels(sourceArgs, 'x'), y: coordinatePixels(sourceArgs, 'y'), font: sourceArgs.font ?? 'fixed8x16' });
-    }
-    if (item.children?.then) collectUiEvents(item.children.then, imagesOnly);
-    if (item.children?.else) collectUiEvents(item.children.else, imagesOnly);
-  });
-  const collectSceneUiEvents = (scene: any, imagesOnly: boolean) => {
-    collectUiEvents(scene.script ?? [], imagesOnly);
-    Object.values(scene.eventGraphs ?? {}).forEach((graph: any) => collectUiEvents(graph.nodes ?? [], imagesOnly));
-    [...(scene.triggers ?? []), ...(scene.actors ?? [])].forEach((entry: any) => {
-      ['script', 'onEnterScript', 'onLeaveScript', 'onInteractScript', 'onInitScript', 'onUpdateScript'].forEach(key => collectUiEvents(entry[key] ?? [], imagesOnly));
+      const alias = typeof sourceArgs.__uiAlias === 'string' ? sourceArgs.__uiAlias.trim() : '';
+      if (item.command === EEvents.UI_SET_IMAGE && item.args?.__comment !== true) {
+        const imageName = uiImageOptions.find(option => option.value === sourceArgs.spriteId)?.label ?? t('events.EVENT_UI_SET_IMAGE');
+        uiSources.push({ value: item.id, label: sourceLabel(alias || imageName, owner),
+          text: '', spriteId: sourceArgs.spriteId ?? '', image: actorFrameThumbnails[sourceArgs.spriteId], x: coordinatePixels(sourceArgs, 'x'), y: coordinatePixels(sourceArgs, 'y'), font: 'fixed8x16' });
+      }
+      if (!imagesOnly && (item.command === EEvents.UI_SET_TEXT || item.command === EEvents.UI_SET_VALUE)) {
+        const truncateLabel = (value: unknown) => {
+          const text = String(value ?? '');
+          return text.length > 24 ? `${text.slice(0, 23)}…` : text;
+        };
+        const label = item.command === EEvents.UI_SET_TEXT
+          ? `UI: ${truncateLabel(sourceArgs.text)}`
+          : alias || `UI-Var: ${truncateLabel(sourceArgs.label)}`;
+        uiSources.push({ value: item.id, label: sourceLabel(label.trim(), owner), text: item.command === EEvents.UI_SET_TEXT ? String(sourceArgs.text ?? '') : uiValueText(sourceArgs), x: coordinatePixels(sourceArgs, 'x'), y: coordinatePixels(sourceArgs, 'y'), font: sourceArgs.font ?? 'fixed8x16' });
+      }
+      if (item.children?.then) collectUiEvents(item.children.then, imagesOnly, owner);
+      if (item.children?.else) collectUiEvents(item.children.else, imagesOnly, owner);
     });
+  };
+  const collectOwnedUiEvents = (entry: any, owner: UiSourceOwner, imagesOnly: boolean) => {
+    for (const key of ['script', 'onEnterScript', 'onLeaveScript', 'onInteractScript', 'onInitScript', 'onUpdateScript']) {
+      collectUiEvents(entry[key] ?? [], imagesOnly, owner);
+    }
+  };
+  const collectSceneUiEvents = (scene: any, imagesOnly: boolean) => {
+    const sceneName = scene.name || scene.id;
+    collectUiEvents(scene.script ?? [], imagesOnly, { sceneName });
+    Object.values(scene.eventGraphs ?? {}).forEach((graph: any) => collectUiEvents(graph.nodes ?? [], imagesOnly, { sceneName }));
+    scene.triggers?.forEach((trigger: any) => collectOwnedUiEvents(trigger, { sceneName, type: 'trigger', name: trigger.name }, imagesOnly));
+    scene.actors?.forEach((actor: any) => collectOwnedUiEvents(actor, { sceneName, type: 'actor', name: actor.name }, imagesOnly));
   };
   if (elementSelected) collectSceneUiEvents(elementSelected, false);
   if ([EEvents.UI_IMAGE_ANIMATION, EEvents.UI_ANIMATE, EEvents.UI_ANIMATION_STOP, EEvents.UI_HIDE, EEvents.UI_SHOW, EEvents.UI_DESTROY].includes(event.command as EEvents)) {
     allScenes?.filter(scene => !scene._deleted && scene.id !== elementSelected?.id).forEach(scene => collectSceneUiEvents(scene, true));
-    reusableScripts?.scripts?.filter(script => !script._deleted).forEach(script => {
-      collectUiEvents(script.events ?? [], true);
-      Object.values(script.eventGraphs ?? {}).forEach(graph => collectUiEvents(graph.nodes ?? [], true));
+    const scripts = reusableScripts?.scripts?.filter(script => !script._deleted) ?? [];
+    scripts.forEach(script => {
+      const firstSource = uiSources.length;
+      collectUiEvents(script.events ?? [], !showUiSourceOwner);
+      Object.values(script.eventGraphs ?? {}).forEach(graph => collectUiEvents(graph.nodes ?? [], !showUiSourceOwner));
+      if (!showUiSourceOwner || uiSources.length === firstSource) return;
+
+      const locations = collectReferenceLocations(allScenes ?? [], scripts, script.id, 'script');
+      const callers = new Map(locations.map(location => [
+        JSON.stringify([location.sceneId, location.sceneObject?.type, location.sceneObject?.id, location.scriptId]),
+        location,
+      ]));
+      // A reusable script can create the same UI from multiple owners.
+      const caller = callers.size === 1 ? locations[0] : undefined;
+      const callerScene = allScenes?.find(scene => scene.id === caller?.sceneId);
+      const callerObject = caller?.sceneObject;
+      const objects = callerObject?.type === 'actor' ? callerScene?.actors : callerScene?.triggers;
+      const owner = {
+        sceneName: caller?.scene,
+        type: callerObject?.type,
+        name: objects?.find(object => object.id === callerObject?.id)?.name,
+        scriptName: script.name || script.id,
+      };
+      for (let index = firstSource; index < uiSources.length; index += 1) {
+        uiSources[index].label = sourceLabel(uiSources[index].label, owner);
+      }
     });
+  }
+  if (showUiSourceOwner && selectedResource?._resourceType === 'prefab') {
+    const source = selectedResource.type === 'actor' ? selectedResource.actor : selectedResource.trigger;
+    if (source) collectOwnedUiEvents(source, { type: selectedResource.type, name: selectedResource.name }, false);
   }
   if (event.command === EEvents.UI_IMAGE_ANIMATION && eventScript) collectUiEvents(eventScript, true);
   const uniqueUiSources = Array.from(new Map(uiSources.map(source => [source.value, source])).values());
@@ -1592,6 +1652,12 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
     <NumericEventInput label={t('events.cameraFollow.height')} min={0} max={160} value={args.deadZoneHeight ?? 0}
       onChange={deadZoneHeight => update({ deadZoneHeight })} style={{ flex: 1, minWidth: 0 }} />
   </Flex>;
+
+  const uiAliasField = () => <Form.Item label={t('events.ui.alias')}>
+    <DebouncedTextField aria-label={t('events.ui.alias')} dir="auto"
+      value={typeof args.__uiAlias === 'string' ? args.__uiAlias : ''}
+      onCommit={__uiAlias => update({ __uiAlias })} />
+  </Form.Item>;
 
   switch (event.command) {
     case EEvents.CAMERA_STOP_FOLLOW:
@@ -1930,6 +1996,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
                 labelRender={({ value, label }) => pickerOption(actorFrameThumbnails[String(value)], label)}
                 onChange={spriteId => update({ spriteId })} />
             </Form.Item>
+            {uiAliasField()}
             <Form.Item label={t('music.inspector.position')}>
               <CoordinateInputs args={args} onChange={update} min={[0, 0]} max={[240, 160]} />
             </Form.Item>
@@ -2070,6 +2137,7 @@ export default function RuntimeEventPanel({ event, customTitle, onValueChange }:
                 <Input value={args.label ?? ''} placeholder={t("dialogue.events.score")} onChange={event => update({ label: event.target.value })} />
               </Form.Item>
               {number(t("music.envelope.value"), 'value', -99999999, 99999999, 0)}
+              {uiAliasField()}
             </> : <Form.Item label={t("scripts.type.string")}>
               <VariableTextArea rows={3} value={args.text ?? ''} variables={variables.variables}
                 onDraftChange={value => publishLivePreviewDraft(event.id, 'uiText', value === undefined ? undefined : resolveVariablePreview(value))}

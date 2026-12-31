@@ -4,6 +4,7 @@ import { Button, Flex, Input, Modal, Popconfirm, Select, Space, Tabs, Timeline, 
 import { useI18n } from '@/i18n/I18n';
 import { projectImageUrl } from '@/utils/projectAssetCache';
 import { loadPaletteTransparentImage } from '@/utils/paletteTransparency';
+import { imageAssetFiles, imageAssetStem } from '../../../../shared/imageAssetIdentity';
 import { BLOB47_HOLE_PREVIEW_PARTS, BLOB47_MASK_INDEX, BLOB47_MASKS, BLOB47_PART_GROUPS, getBlob47Mask } from '@/utils/blobAutoTile';
 
 export interface AutoTileSlot {
@@ -197,6 +198,7 @@ const TilesetAutoTileView: React.FC<TilesetAutoTileViewProps> = ({ slots, autoTi
   const [slotCountCustomized, setSlotCountCustomized] = useState(slots.length > 0);
   const [activePart, setActivePart] = useState(centerPartIndex);
   const [sourceImages, setSourceImages] = useState<Record<string, AutoTileTilesetImage>>({});
+  const [sourceImageErrors, setSourceImageErrors] = useState<Record<string, 'missing' | 'unreadable'>>({});
   const sourceCanvasRef = useRef<HTMLCanvasElement>(null);
   const sourceViewportRef = useRef<HTMLDivElement>(null);
   const sourcePanStartRef = useRef<{ x: number; y: number; scrollLeft: number; scrollTop: number } | null>(null);
@@ -207,6 +209,7 @@ const TilesetAutoTileView: React.FC<TilesetAutoTileViewProps> = ({ slots, autoTi
   useEffect(() => {
     imageLoadCache.current.clear();
     setSourceImages({});
+    setSourceImageErrors({});
   }, [assetReloadVersion]);
   useEffect(() => {
     if (openConfigurationSignal !== lastConfigurationSignal.current) {
@@ -367,9 +370,11 @@ const TilesetAutoTileView: React.FC<TilesetAutoTileViewProps> = ({ slots, autoTi
     const task = (async () => {
       const autoTileData = await window.electronAPI.fetchImages('auto-tiles');
       if (autoTileData.status !== 'success' || !autoTileData.fileImages) return null;
-      const filename = autoTileData.fileImages.find((file: string) => file.replace(/\.[^/.]+$/, '') === autoTileId);
-      if (!filename) return null;
-      const source = projectImageUrl(autoTileData, filename);
+      const catalogAssets = imageAssetFiles(autoTileData);
+      const asset = catalogAssets.find(entry => entry.id === autoTileId)
+        ?? catalogAssets.find(entry => imageAssetStem(entry.name) === autoTileId);
+      if (!asset) return null;
+      const source = projectImageUrl(autoTileData, asset.name);
       const imageElement = new Image();
       await new Promise<void>((resolve, reject) => {
         imageElement.onload = () => resolve();
@@ -389,13 +394,22 @@ const TilesetAutoTileView: React.FC<TilesetAutoTileViewProps> = ({ slots, autoTi
   const slotSourceIdsKey = slotSourceIds.join('|');
   useEffect(() => {
     let cancelled = false;
-    Promise.all(slotSourceIds.map(async id => [id, await loadAutoTileImage(id)] as const)).then(entries => {
+    Promise.all(slotSourceIds.map(async id => {
+      try {
+        const image = await loadAutoTileImage(id);
+        return [id, image, image ? null : 'missing'] as const;
+      } catch (error) {
+        console.error('Error loading autotile source image:', error);
+        return [id, null, 'unreadable'] as const;
+      }
+    })).then(entries => {
       if (cancelled) return;
+      setSourceImageErrors(Object.fromEntries(entries.filter(([, image, error]) => !image && error).map(([id, , error]) => [id, error])) as Record<string, 'missing' | 'unreadable'>);
       setSourceImages(previous => ({
         ...previous,
-        ...Object.fromEntries(entries.filter((entry): entry is readonly [string, AutoTileTilesetImage] => Boolean(entry[1])).map(([id, image]) => [id, image!])),
+        ...Object.fromEntries(entries.filter((entry): entry is readonly [string, AutoTileTilesetImage, null] => Boolean(entry[1])).map(([id, image]) => [id, image])),
       }));
-    }).catch(error => console.error('Error loading autotile source image:', error));
+    });
     return () => { cancelled = true; };
   }, [slotSourceIdsKey, loadAutoTileImage]);
 
@@ -602,7 +616,15 @@ const TilesetAutoTileView: React.FC<TilesetAutoTileViewProps> = ({ slots, autoTi
               })}
               </div>
             </div>
-          </div> : <Typography.Text type="secondary">{t('tiles.autoTileNoTiles')}</Typography.Text>}
+          </div> : <Typography.Text type={sourceImageErrors[activeAutoTileId] ? 'danger' : 'secondary'} role={sourceImageErrors[activeAutoTileId] ? 'alert' : undefined}>
+            {sourceImageErrors[activeAutoTileId] === 'missing'
+              ? t('tiles.autoTileImageMissing')
+              : sourceImageErrors[activeAutoTileId] === 'unreadable'
+                ? t('tiles.autoTileImageUnreadable')
+                : activeSourceImage && imageWidth > 0 && imageHeight > 0
+                  ? t('tiles.autoTileImageTooSmall', { size: activeTileSize, width: imageWidth, height: imageHeight })
+                  : t('tiles.autoTileNoTiles')}
+          </Typography.Text>}
         </Space>
       </Space>
     </AutoTileConfigurationFrame>

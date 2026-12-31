@@ -18149,7 +18149,8 @@
             "variableId": "__LOCAL__:B"
           }
         }
-      ]
+      ],
+      "collideActors": false
     },
     {
       "spriteId": "f7d732cf-3516-4c3e-84ee-02692108000d",
@@ -18363,7 +18364,8 @@
       "height": 8,
       "anchor": "center",
       "direction": "right",
-      "keepRunningWhileOffscreen": false
+      "keepRunningWhileOffscreen": false,
+      "collideActors": false
     },
     {
       "spriteId": "f7d732cf-3516-4c3e-84ee-02692108000d",
@@ -18577,7 +18579,8 @@
       "height": 8,
       "anchor": "center",
       "direction": "right",
-      "keepRunningWhileOffscreen": false
+      "keepRunningWhileOffscreen": false,
+      "collideActors": false
     },
     {
       "id": "7bd1b7a8-3047-4cbe-8bfe-eddcdda5136b",
@@ -18589,7 +18592,8 @@
       "height": 8,
       "anchor": "center",
       "direction": "right",
-      "spriteId": "60de6192-7ba6-45fc-bdde-3b2ddc010b46"
+      "spriteId": "60de6192-7ba6-45fc-bdde-3b2ddc010b46",
+      "collideActors": false
     }
   ]
 }

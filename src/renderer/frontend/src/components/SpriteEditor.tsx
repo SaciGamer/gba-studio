@@ -4,7 +4,6 @@ import { localizeEditorOptions } from '@/i18n/editorUi';
 import EditImageButton from './EditImageButton';
 import { ImageContext, requestImage } from './resourceEditors/image/ImageContext';
 import type { ImageOrigin } from './resourceEditors/image/ImageSession';
-import { IconButton } from './resourceEditors/image/controls';
 import { Plus } from 'lucide-react';
 import { imageAssetFilename, imageAssetStem, type ImageAssetIdentity } from '../../../../shared/imageAssetIdentity';
 import PointerSlider from './PointerSlider';
@@ -20,7 +19,8 @@ import ActorOriginOverlay from './ActorOriginOverlay';
 import { getLanguageDirection, useI18n } from '@/i18n/I18n';
 import { IMainSettings, ISpriteAnimation, ISpriteAnimationState, ISpriteCanvasFrame, ISpriteFramePiece } from '@/providers/contexts/interfaces/ISettingElement';
 import { ISpriteSettings } from '@/providers/contexts/interfaces/ISpriteElement';
-import { AimOutlined, ArrowDownOutlined, ArrowUpOutlined, BorderInnerOutlined, CaretRightOutlined, CopyOutlined, DeleteOutlined, PlusOutlined, SearchOutlined, TableOutlined, VerticalAlignBottomOutlined, VerticalAlignTopOutlined, ZoomInOutlined, ZoomOutOutlined } from '@/components/common/EditorIcons';
+import { AimOutlined, ArrowDownOutlined, ArrowUpOutlined, BorderInnerOutlined, CaretRightOutlined, CopyOutlined, DeleteOutlined, PlusOutlined, TableOutlined, VerticalAlignBottomOutlined, VerticalAlignTopOutlined, ZoomInOutlined, ZoomOutOutlined } from '@/components/common/EditorIcons';
+import PanelSearchButton, { usePanelActionTooltip } from '@/components/common/PanelSearchButton';
 import { App, Button, Checkbox, Tree, Divider, Empty, Flex, Input, List, Popconfirm, Select, Space, Spin, Splitter, Tag, theme, Tooltip, Typography } from 'antd';
 import StepInputNumber, { InputNumber } from './StepInputNumber';
 import { PauseOutlined, PlaySquareOutlined, StepBackwardOutlined, StepForwardOutlined } from '@/components/common/EditorIcons';
@@ -126,9 +126,16 @@ const animationsForType = (type: string, existing: ISpriteAnimation[] = [], flip
       }]
       : []),
   ]);
+  const equivalentKeys = [
+    ['idle', 'idle-right', 'static'],
+    ['moving', 'moving-right', 'running'],
+  ];
+  const keyOf = (animation: ISpriteAnimation) => normalizeCursorAnimation(type, animation).key ?? animation.id;
   return definitions.map(definition => {
-    const current = existing.find(animation => (normalizeCursorAnimation(type, animation).key ?? animation.id) === definition.key)
-      ?? (definition.key === 'idle' ? existing.find(animation => animation.key === 'static') : undefined);
+    const aliases = equivalentKeys.find(keys => keys.includes(definition.key));
+    const current = existing.find(animation => keyOf(animation) === definition.key)
+      ?? existing.find(animation => aliases?.includes(keyOf(animation))
+        && !definitions.some(target => target.key === keyOf(animation)));
     return current
       ? { ...current, key: definition.key, name: definition.name, type: definition.type }
       // Every generated animation starts with one editable frame slot. This
@@ -142,7 +149,7 @@ const SpriteEditor: React.FC = () => {
   const imageSession = React.useContext(ImageContext);
   const { message, modal } = App.useApp();
   const { t, language } = useI18n();
-  const tooltipSide = getLanguageDirection(language) === 'rtl' ? 'left' : 'right';
+  const headerActionTooltip = usePanelActionTooltip();
   const animationDisplayName = (animation: ISpriteAnimation) => {
     const animationKey = animation.key ?? animation.name.trim().toLowerCase().replace(/\s+/g, '-');
     const key = `sprites.animation.${animationKey}`;
@@ -182,7 +189,7 @@ const SpriteEditor: React.FC = () => {
   const [hoveredFrameKey, setHoveredFrameKey] = useState<string | null>(null);
   const isDraggingFrame = draggedCanvasFrameId !== null;
   const [animationCanvasBackground, setAnimationCanvasBackground] = useState<string | null>(null);
-  const [animationCanvasPreview, setAnimationCanvasPreview] = useState<{ source: string; width: number; height: number } | null>(null);
+  const [animationCanvasPreview, setAnimationCanvasPreview] = useState<Awaited<ReturnType<typeof composeAnimationCanvas>>>(null);
   const [sourceSelectionPreview, setSourceSelectionPreview] = useState<string | null>(null);
   const [canvasHoverPosition, setCanvasHoverPosition] = useState<{ x: number; y: number } | null>(null);
   const [expandedStateIds, setExpandedStateIds] = useState<string[]>([]);
@@ -336,8 +343,10 @@ const SpriteEditor: React.FC = () => {
   }, [selectedPieceId]);
 
   useEffect(() => {
-    const cancelTileAction = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || (!isPlacingPiece && !selectionStart && !isReplacingPiece)) return;
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (isPlaying) setIsPlaying(false);
+      if (!isPlacingPiece && !selectionStart && !isReplacingPiece) return;
       event.preventDefault();
       setIsPlacingPiece(false);
       setSelectionStart(null);
@@ -349,9 +358,9 @@ const SpriteEditor: React.FC = () => {
       }
       sourcePointerId.current = null;
     };
-    document.addEventListener('keydown', cancelTileAction);
-    return () => document.removeEventListener('keydown', cancelTileAction);
-  }, [isPlacingPiece, selectionStart, isReplacingPiece]);
+    document.addEventListener('keydown', handleEscape);
+    return () => document.removeEventListener('keydown', handleEscape);
+  }, [isPlaying, isPlacingPiece, selectionStart, isReplacingPiece]);
 
   const selectedSpriteResource = spriteResources.find(sprite => sprite.id === selectedId && !sprite._deleted) ?? null;
   const stripOrientation = selectedSpriteResource?.playerAnimationStripOrientation ?? 'horizontal';
@@ -823,9 +832,9 @@ const SpriteEditor: React.FC = () => {
     const firstAnimation = state.animations[0];
     setSelectedStateId(state.id);
     setSelectedPieceId(null);
+    setSelectedPieceIds([]);
     setSelectedAnimationId(firstAnimation?.id ?? '');
     setSelectedCanvasFrameId(firstAnimation?.canvasFrames?.[0]?.id ?? null);
-    if (state.id !== selectedState?.id) setIsPlaying(false);
   };
 
   const addState = () => {
@@ -846,17 +855,35 @@ const SpriteEditor: React.FC = () => {
   };
 
   const changeAnimationType = (type: string) => {
-    if (!selectedState) return;
+    if (!selectedState || type === selectedState.type || isModalOpen()) return;
     const nextAnimations = animationsForType(type, selectedState.animations, flipRightToCreateLeftFacingFrames, frameWidth, frameHeight);
-    updateSettings({
-      playerAnimationStates: animationStates.map(state => state.id === selectedState.id
-        ? { ...state, type, animations: nextAnimations }
-        : state),
-      playerAnimations: nextAnimations,
-    });
-    setAnimationPreset(type);
-    setSelectedAnimationId(nextAnimations[0]?.id ?? '');
-    setSelectedCanvasFrameId(null);
+    const applyChange = () => {
+      updateSettings({
+        playerAnimationStates: animationStates.map(state => state.id === selectedState.id
+          ? { ...state, type, animations: nextAnimations }
+          : state),
+        playerAnimations: nextAnimations,
+      });
+      setAnimationPreset(type);
+      const nextAnimation = nextAnimations.find(animation => animation.id === selectedAnimation?.id) ?? nextAnimations[0];
+      setSelectedAnimationId(nextAnimation?.id ?? '');
+      setSelectedCanvasFrameId(nextAnimation?.canvasFrames?.some(frame => frame.id === selectedCanvasFrameId)
+        ? selectedCanvasFrameId : nextAnimation?.canvasFrames?.[0]?.id ?? null);
+    };
+    const removed = selectedState.animations.filter(animation =>
+      !nextAnimations.some(next => next.id === animation.id)
+      && (animation.frames?.length || (animation.canvasFrames?.length ?? 0) > 1
+        || animation.canvasFrames?.some(frame => frame.pieces.length)));
+    if (removed.length) {
+      modal.confirm({
+        title: t('sprites.interface.animationType'),
+        content: t('sprites.animationTypeRemoveClips', { names: removed.map(animationDisplayName).join(', ') }),
+        cancelText: t('common.cancel'),
+        onOk: applyChange,
+      });
+    } else {
+      applyChange();
+    }
   };
 
   const changeFlipRightToCreateLeftFacingFrames = (checked: boolean) => {
@@ -1585,9 +1612,11 @@ const SpriteEditor: React.FC = () => {
           <Typography.Text strong style={{ color: '#fff' }}>{t("sprites.interface.sprites")}</Typography.Text>
           </Flex>
           <Flex align="center" gap={2}>
-            <IconButton size="small" icon={Plus} label={t('pixelImage.new')}
-              onClick={() => requestImage({ create: 'sprites', origin: imageOrigin(null) })} />
-            <Tooltip placement={tooltipSide} title={t("common.search")} color={token.colorBorder}><SearchOutlined style={{ padding: 4, borderRadius: token.borderRadius, backgroundColor: spriteSearchOpen ? token.colorPrimary : 'transparent', cursor: 'pointer' }} onClick={() => { setSpriteSearchOpen(previous => !previous); if (spriteSearchOpen) setSpriteSearch(''); }} /></Tooltip>
+            <Tooltip {...headerActionTooltip} title={t('pixelImage.new')}>
+              <Button type="text" size="small" aria-label={t('pixelImage.new')} icon={<Plus size="1em" aria-hidden />}
+                onClick={() => requestImage({ create: 'sprites', origin: imageOrigin(null) })} />
+            </Tooltip>
+            <PanelSearchButton open={spriteSearchOpen} onToggle={() => { setSpriteSearchOpen(previous => !previous); if (spriteSearchOpen) setSpriteSearch(''); }} />
           </Flex>
         </Flex>
         {sidebarSections.sprites && spriteSearchOpen && <Input
@@ -1658,8 +1687,10 @@ const SpriteEditor: React.FC = () => {
             <Typography.Text strong style={{ color: '#fff' }}>{t("sprites.interface.animationStates")}</Typography.Text>
           </Flex>
           <Flex gap={4}>
-            <Tooltip title={t('sprites.addState')}><PlusOutlined role="button" tabIndex={0} aria-label={t('sprites.addState')} onClick={addState} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); addState(); } }} style={{ padding: 4, cursor: 'pointer' }} /></Tooltip>
-            <Tooltip title={t('sprites.searchStates')}><Button type="text" size="small" aria-label={t('sprites.searchStates')} aria-pressed={stateSearchOpen} icon={<SearchOutlined />} style={{ padding: 4, borderRadius: token.borderRadius, background: stateSearchOpen ? token.colorPrimary : 'transparent' }} onClick={() => { setStateSearchOpen(value => !value); setStateSearch(''); }} /></Tooltip>
+            <Tooltip {...headerActionTooltip} title={t('sprites.addState')}>
+              <Button type="text" size="small" aria-label={t('sprites.addState')} icon={<Plus size="1em" aria-hidden />} onClick={addState} />
+            </Tooltip>
+            <PanelSearchButton label={t('sprites.searchStates')} open={stateSearchOpen} onToggle={() => { setStateSearchOpen(value => !value); setStateSearch(''); }} />
           </Flex>
         </Flex>
         {sidebarSections.states && stateSearchOpen && <Input autoFocus aria-label={t('sprites.searchStates')} placeholder={t('sprites.searchStates')} value={stateSearch} allowClear onChange={event => setStateSearch(event.target.value)} style={{ margin: '4px 8px', width: 'calc(100% - 16px)', background: token.colorBgBase, border: `1px solid ${token.colorBorder}` }} />}
@@ -1691,7 +1722,6 @@ const SpriteEditor: React.FC = () => {
             if (!animation) return;
             setSelectedStateId(state.id); setSelectedAnimationId(animation.id);
             setSelectedPieceId(null); setSelectedPieceIds([]);
-            if (state.id !== selectedState?.id) setIsPlaying(false);
           }}
           treeData={animationStates.filter(state => !stateSearch.trim() || `${state.name} ${state.animations.map(animation => `${animation.name} ${animationDisplayName(animation)}`).join(' ')}`.toLowerCase().includes(stateSearch.trim().toLowerCase())).map(state => ({
             key: JSON.stringify([state.id]),
@@ -1719,7 +1749,7 @@ const SpriteEditor: React.FC = () => {
             ),
             children: state.animations.filter(animation => !stateSearch.trim() || state.name.toLowerCase().includes(stateSearch.trim().toLowerCase()) || animation.name.toLowerCase().includes(stateSearch.trim().toLowerCase()) || animationDisplayName(animation).toLowerCase().includes(stateSearch.trim().toLowerCase())).map(animation => ({
               key: JSON.stringify([state.id, animation.id]),
-              title: <Button type="text" size="small" style={{ padding: 0, textAlign: 'start' }}>{animationDisplayName(animation)}</Button>,
+              title: <Typography.Text>{animationDisplayName(animation)}</Typography.Text>,
             })),
           }))}
         /></div>
@@ -1735,10 +1765,10 @@ const SpriteEditor: React.FC = () => {
       <ResourceDropSurface onFiles={handleDroppedSprites} onAssetPath={path => handleDroppedSprites([path])} hint="Drop a sprite image here">
       <Flex data-testid="sprite-center-view" vertical style={{ width: '100%', height: '100%', minWidth: 0, background: token.colorBgBase, overflow: 'hidden' }}>
         <Flex gap={8} align="center" justify="space-between" wrap="wrap" style={{ padding: 8, background: token.colorBorder, borderBottom: `1px solid ${token.colorBorderSecondary}` }}>
-          <Flex gap={8} align="center" style={{ flex: 1, minWidth: 300 }}>
+          <Flex gap={4} align="center" style={{ flex: 1, minWidth: 300 }}>
             <Typography.Text strong style={{ color: '#fff', whiteSpace: 'nowrap' }}>{t("sprites.interface.preview")}</Typography.Text>
-            <Tooltip title={t("sprites.previousFrame")}><Button size="small" icon={<StepBackwardOutlined />} onClick={() => stepFrame(-1)} /></Tooltip>
-            <Tooltip title={isPlaying ? t("sprites.pause") : t("topbar.play")}><Button size="small" icon={isPlaying ? <PauseOutlined /> : <PlaySquareOutlined />} onClick={() => {
+            <Tooltip color={token.colorBorder} title={t("sprites.previousFrame")}><Button type="text" size="small" aria-label={t("sprites.previousFrame")} icon={<StepBackwardOutlined />} onClick={() => stepFrame(-1)} /></Tooltip>
+            <Tooltip color={token.colorBorder} title={isPlaying ? t("sprites.pause") : t("topbar.play")}><Button type="text" size="small" aria-label={isPlaying ? t("sprites.pause") : t("topbar.play")} icon={isPlaying ? <PauseOutlined /> : <PlaySquareOutlined />} onClick={() => {
               if (!isPlaying) {
                 setSelectedPieceId(null);
                 setSelectedPieceIds([]);
@@ -1749,10 +1779,10 @@ const SpriteEditor: React.FC = () => {
               }
               setIsPlaying(value => !value);
             }} /></Tooltip>
-            <Tooltip title={t("sprites.nextFrame")}><Button size="small" icon={<StepForwardOutlined />} onClick={() => stepFrame(1)} /></Tooltip>
+            <Tooltip color={token.colorBorder} title={t("sprites.nextFrame")}><Button type="text" size="small" aria-label={t("sprites.nextFrame")} icon={<StepForwardOutlined />} onClick={() => stepFrame(1)} /></Tooltip>
             <Flex data-sprite-edit-controls="true" gap={4}>
-              {(['copy', 'cut', 'paste'] as const).map(command => <Tooltip key={command} title={`${t(`sprites.clipboard.${command}`)} (Ctrl+${command === 'copy' ? 'C' : command === 'cut' ? 'X' : 'V'})`}>
-                <span style={{ display: 'inline-flex' }}><Button size="small" aria-label={t(`sprites.clipboard.${command}`)} disabled={command === 'paste' ? !canPastePieces : isPlaying || !selectedPieces.length} icon={command === 'copy' ? <CopyOutlined /> : command === 'cut' ? <ScissorOutlined /> : <SnippetsOutlined />} onClick={() => editPreviewClipboard(command)} /></span>
+              {(['copy', 'cut', 'paste'] as const).map(command => <Tooltip key={command} color={token.colorBorder} title={`${t(`sprites.clipboard.${command}`)} (Ctrl+${command === 'copy' ? 'C' : command === 'cut' ? 'X' : 'V'})`}>
+                <span style={{ display: 'inline-flex' }}><Button type="text" size="small" aria-label={t(`sprites.clipboard.${command}`)} disabled={command === 'paste' ? !canPastePieces : isPlaying || !selectedPieces.length} icon={command === 'copy' ? <CopyOutlined /> : command === 'cut' ? <ScissorOutlined /> : <SnippetsOutlined />} onClick={() => editPreviewClipboard(command)} /></span>
               </Tooltip>)}
             </Flex>
             <Typography.Text style={{ color: '#fff', whiteSpace: 'nowrap' }}>{t("sprites.interface.speed")}</Typography.Text>
@@ -1773,10 +1803,13 @@ const SpriteEditor: React.FC = () => {
               {localizedANIMATION_SPEED_OPTIONS[previewAnimationSpeed]?.label} · {localizedANIMATION_SPEED_OPTIONS[previewAnimationSpeed]?.fps || 0}  {t("sprites.interface.fps")}
             </Typography.Text>
           </Flex>
-          <Flex gap={6} align="center">
+          <Flex gap={4} align="center">
 
             <Typography.Text style={{ color: '#fff' }}>{t("images.tiles")} {tilePreviews.length}  {t("sprites.interface.unique")} {new Set(tilePreviews).size}</Typography.Text>
-            <Tooltip title={t("sprites.toggleGrid")}><Button size="small" type={showGrid ? 'primary' : 'default'} icon={<TableOutlined />} onClick={() => setShowGrid(value => !value)} /></Tooltip>
+            <Tooltip color={token.colorBorder} title={t("sprites.toggleGrid")}>
+              <Button type="text" size="small" aria-label={t("sprites.toggleGrid")} aria-pressed={showGrid} icon={<TableOutlined />}
+                style={{ backgroundColor: showGrid ? token.colorPrimary : undefined }} onClick={() => setShowGrid(value => !value)} />
+            </Tooltip>
           </Flex>
         </Flex>
 
@@ -1915,6 +1948,9 @@ const SpriteEditor: React.FC = () => {
                 <Flex vertical align="center" gap={4}>
                   <Typography.Text type="secondary">{t('sprites.animationCanvas')}</Typography.Text>
                   <img src={animationCanvasPreview.source} alt={t('sprites.animationCanvas')} data-animation-canvas-preview="true" style={{ imageRendering: 'pixelated', width: animationCanvasPreview.width * 2, height: animationCanvasPreview.height * 2, backgroundColor: animationCanvasBackground ?? token.colorBgBase }} />
+                  <Typography.Text type="secondary" dir="ltr" data-testid="animation-graphic-sequence">
+                    {animationCanvasPreview.indices.map(index => index + 1).join(' → ')}
+                  </Typography.Text>
                 </Flex>
               )}
             </Flex>
@@ -1955,17 +1991,18 @@ const SpriteEditor: React.FC = () => {
               <Typography.Text strong style={{ color: '#fff', whiteSpace: 'nowrap' }}>{t("sprites.interface.tiles")}</Typography.Text>
             </Flex>
             {tilesPanelExpanded && <Space size={4} style={{ flex: 'none' }}>
-              <Tooltip title={t("sprites.interface.recenterTiles")}><Button type="text" size="small" aria-label={t("sprites.interface.recenterTiles")} icon={<AimOutlined />} style={{ padding: 4, borderRadius: token.borderRadius, color: '#fff', background: 'transparent' }} onClick={() => setTilesPanOffset({ x: 0, y: 0 })} /></Tooltip>
-              <Tooltip title={t("sprites.interface.zoomOutTiles")}>
-                <Button type="text" size="small" icon={<ZoomOutOutlined />} style={{ padding: 4, borderRadius: token.borderRadius, color: '#fff', background: 'transparent' }} onClick={decreaseTilesZoom} />
+              <Tooltip color={token.colorBorder} title={t("sprites.interface.recenterTiles")}><Button type="text" size="small" aria-label={t("sprites.interface.recenterTiles")} icon={<AimOutlined />} onClick={() => setTilesPanOffset({ x: 0, y: 0 })} /></Tooltip>
+              <Tooltip color={token.colorBorder} title={t("sprites.interface.zoomOutTiles")}>
+                <Button type="text" size="small" aria-label={t("sprites.interface.zoomOutTiles")} icon={<ZoomOutOutlined />} onClick={decreaseTilesZoom} />
               </Tooltip>
-              <span onClick={() => setSourceZoom(100)} title={t("sprites.interface.resetTilesZoomTo100")} style={{ width: 52, minWidth: 52, maxWidth: 52, flex: '0 0 52px', boxSizing: 'border-box', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', whiteSpace: 'nowrap', cursor: 'pointer' }}>
-                <Typography.Text style={{ flex: 'none', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', color: '#fff' }}>{sourceZoom}%</Typography.Text>
-              </span>
-              <Tooltip title={t("sprites.interface.zoomInTiles")}>
-                <Button type="text" size="small" icon={<ZoomInOutlined />} style={{ padding: 4, borderRadius: token.borderRadius, color: '#fff', background: 'transparent' }} onClick={increaseTilesZoom} />
+              <Tooltip color={token.colorBorder} title={t("sprites.interface.resetTilesZoomTo100")}>
+                <Button type="text" size="small" aria-label={t("sprites.interface.resetTilesZoomTo100")} onClick={() => setSourceZoom(100)}
+                  style={{ width: 52, paddingInline: 0, fontVariantNumeric: 'tabular-nums' }}>{sourceZoom}%</Button>
               </Tooltip>
-              <Button type="text" size="small" style={{ padding: 4, borderRadius: token.borderRadius, color: '#fff', background: 'transparent' }} onClick={() => placeSelection()} disabled={!selectedCanvasFrame || !sourceSelection}>{t("sprites.place")}</Button>
+              <Tooltip color={token.colorBorder} title={t("sprites.interface.zoomInTiles")}>
+                <Button type="text" size="small" aria-label={t("sprites.interface.zoomInTiles")} icon={<ZoomInOutlined />} onClick={increaseTilesZoom} />
+              </Tooltip>
+              <Button type="text" size="small" onClick={() => placeSelection()} disabled={!selectedCanvasFrame || !sourceSelection}>{t("sprites.place")}</Button>
             </Space>}
           </Flex>
           {tilesPanelExpanded && <>
@@ -2075,13 +2112,12 @@ const SpriteEditor: React.FC = () => {
               <CaretRightOutlined rotate={framesPanelExpanded ? 90 : 0} style={{ marginRight: 8, color: '#fff' }} />
         <Typography.Text strong ellipsis style={{ color: '#fff', whiteSpace: 'nowrap' }}>{t("sprites.interface.frames2")} {selectedAnimation ? animationDisplayName(selectedAnimation) : t("events.switch.default")}</Typography.Text>
             </Flex>
-            {framesPanelExpanded && <Tooltip title={t("sprites.interface.autoGenerateAnimationFramesFromTheSprite")}>
+            {framesPanelExpanded && <Tooltip color={token.colorBorder} title={t("sprites.interface.autoGenerateAnimationFramesFromTheSprite")}>
               <Button
                 type="text"
                 size="small"
                 aria-label={t("sprites.interface.autoGenerateAnimationFrames")}
-                icon={<PlusOutlined />}
-                style={{ padding: 4, borderRadius: token.borderRadius, color: '#fff', background: 'transparent' }}
+                icon={<Plus size="1em" aria-hidden />}
                 onClick={autoGenerateAnimationFrames}
               />
             </Tooltip>}

@@ -539,6 +539,8 @@ bool GraphicsManager::show_emote(const char* actor_id, const ShowEmoteEventData&
     const int frame = state->playback.frame();
     auto sprite = create_sprite(item.value(), screen_x, screen_y, frame);
     if(!sprite) { *state = EmoteAnimationState(); return false; }
+    // Emotes are above every scene background, including foreground layers.
+    sprite->set_bg_priority(0);
     sprite->set_z_order(-1);
     sprite->set_horizontal_flip(state->playback.mirrored);
     state->actor_id = actor_name;
@@ -4336,6 +4338,7 @@ void GraphicsManager::sync_shooter_hud(const ShooterKit& shooter)
     generator.set_bg_priority(0);
     generator.set_z_order(-2);
     if(!generator.generate_top_left_optional(4, 4, text, shooter_hud_sprites)) shooter_hud_sprites.clear();
+    for(auto& sprite : shooter_hud_sprites) sprite.set_blending_enabled(blend_fade_active);
 }
 
 #endif

@@ -54,7 +54,7 @@ async function launchSampleProject() {
       ?.setSize(2200, 1400);
   });
   await sendToEngine(electronApp, 'change-content-view', 1);
-  await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+  await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
   await expect(engine.getByTestId('left-panel')).toBeVisible({ timeout: 60_000 });
   await expect(engine.getByTestId('game-world-viewport')).toBeVisible({ timeout: 60_000 });
   return { electronApp, engine };
@@ -92,7 +92,8 @@ test('the infinite Game World grid follows zoom and pan without scrollbars', asy
     const resourceHud = engine.getByTestId('resource-usage-bars');
     await expect(viewport).toBeVisible();
     await expect(grid).toBeVisible();
-    await expect(content).toHaveCSS('will-change', 'transform');
+    // A permanent transform hint can retain a low-resolution raster after zooming in.
+    await expect(content).toHaveCSS('will-change', 'auto');
     await expect(navigatorButton).toBeVisible();
     await expect(positionHud).toContainText(/\d+%.*16/);
     await expect(resourceHud).toBeVisible();
@@ -115,6 +116,7 @@ test('the infinite Game World grid follows zoom and pan without scrollbars', asy
     await engine.mouse.wheel(0, -240);
     await engine.keyboard.up('Control');
 
+    await expect(content).toHaveCSS('will-change', 'auto');
     await expect.poll(() => grid.evaluate(element => getComputedStyle(element).backgroundSize))
       .not.toBe(initial.size);
 
@@ -124,12 +126,45 @@ test('the infinite Game World grid follows zoom and pan without scrollbars', asy
     await engine.mouse.move(panLane.left.x, panLane.left.y);
     await expect(positionHud).toContainText(/X: -?\d+, Y: -?\d+/);
     await engine.mouse.move(panLane.right.x, panLane.right.y);
+    await content.evaluate(element => {
+      const currentX = () => new DOMMatrixReadOnly(getComputedStyle(element).transform).m41;
+      window.__worldPanTrace = {};
+      const grid = document.querySelector('[data-testid="game-world-grid"]');
+      const samples = [];
+      const observer = new MutationObserver(() => {
+        const camera = new DOMMatrixReadOnly(getComputedStyle(element).transform);
+        const pitch = 80 * camera.a;
+        const origin = camera.m41 + 106 * camera.a;
+        const expected = ((origin % pitch) + pitch) % pitch;
+        const positions = grid.style.backgroundPosition.split(',');
+        const actual = parseFloat(positions.at(-1));
+        samples.push(Math.abs(actual - expected));
+      });
+      observer.observe(element, { attributes: true, attributeFilter: ['style'] });
+      window.addEventListener('mouseup', () => { window.__worldPanTrace.releasedX = currentX(); }, { capture: true, once: true });
+      const recordResume = event => {
+        if (event.detail.paused) return;
+        window.__worldPanTrace.resumedX = currentX();
+        window.__worldPanTrace.gridErrors = samples;
+        observer.disconnect();
+        window.removeEventListener('gba-studio:world-pan', recordResume);
+      };
+      window.addEventListener('gba-studio:world-pan', recordResume);
+    });
     const xBeforeFirstPan = Number(await viewport.getAttribute('data-world-x'));
     await engine.mouse.down({ button: 'middle' });
     await engine.mouse.move(panLane.right.x - 4, panLane.right.y);
     await expect.poll(async () => Number(await viewport.getAttribute('data-world-x'))).toBeCloseTo(xBeforeFirstPan - 4, 1);
     await engine.mouse.move(panLane.left.x + 43, panLane.left.y + 31, { steps: 3 });
+    // Feed a final sample with a measurable velocity before releasing the mouse.
+    await engine.waitForTimeout(40);
+    await engine.mouse.move(panLane.left.x + 15, panLane.left.y + 31);
     await engine.mouse.up({ button: 'middle' });
+    await expect.poll(() => engine.evaluate(() => Number.isFinite(window.__worldPanTrace.resumedX))).toBe(true);
+    const { releasedX, resumedX, gridErrors } = await engine.evaluate(() => window.__worldPanTrace);
+    expect(resumedX).toBeLessThan(releasedX);
+    expect(gridErrors.length).toBeGreaterThan(0);
+    expect(Math.max(...gridErrors)).toBeLessThan(0.05);
 
     await expect.poll(() => grid.evaluate(element => getComputedStyle(element).backgroundPosition))
       .not.toBe(positionAfterZoom);
@@ -190,6 +225,38 @@ test('the infinite Game World grid follows zoom and pan without scrollbars', asy
     }));
     expect(documentScroll.width).toBe(documentScroll.clientWidth);
     expect(documentScroll.height).toBe(documentScroll.clientHeight);
+  } finally {
+    await electronApp.evaluate(({ app }) => app.exit(0));
+  }
+});
+
+test('returning to the previous scene reuses its mounted On Init editor', async () => {
+  const { electronApp, engine } = await launchSampleProject();
+  try {
+    await engine.bringToFront();
+    const scenes = engine.locator('.game-element');
+    const sceneIds = await scenes.evaluateAll(elements => {
+      const topDown = '738ec3e3-374f-44a8-8bda-8a027cce1d08';
+      return [topDown, ...elements.map(element => element.id).filter(id => id !== topDown)].slice(0, 3);
+    });
+    expect(sceneIds).toHaveLength(3);
+    const inspector = engine.getByTestId('right-panel-scroll');
+    const addEvent = owner => owner.getByRole('button', { name: /\bAdd Event$/ }).last();
+    const select = async id => {
+      await engine.evaluate(sceneId => document.getElementById(sceneId).click(), id);
+      const owner = inspector.locator(`[data-scene-event-owner="${id}"]`);
+      await expect(addEvent(owner)).toBeVisible({ timeout: 15000 });
+      return owner;
+    };
+    const first = await select(sceneIds[0]);
+    await addEvent(first).evaluate(button => { window.__cachedInitButton = button; });
+    await select(sceneIds[1]);
+    await expect(first).toHaveAttribute('hidden', '');
+    const restored = await select(sceneIds[0]);
+    expect(await addEvent(restored).evaluate(button => button === window.__cachedInitButton)).toBe(true);
+    await select(sceneIds[2]);
+    await expect(inspector.locator('[data-scene-event-owner]')).toHaveCount(2);
+    await expect(inspector.locator(`[data-scene-event-owner="${sceneIds[1]}"]`)).toHaveCount(0);
   } finally {
     await electronApp.evaluate(({ app }) => app.exit(0));
   }
@@ -272,6 +339,7 @@ test('dragging scenes keeps 16 px world snapping at zoom out, baseline, and zoom
   const { electronApp, engine } = await launchSampleProject();
   const originalPreferences = await engine.evaluate(() => window.electronAPI.loadPreferences());
   const viewport = engine.getByTestId('game-world-viewport');
+  const worldContent = viewport.locator('.react-transform-component').first();
   try {
     await expect(viewport).toHaveAttribute('data-scene-movement-mode', originalPreferences?.gameWorldMovementMode === 'free' ? 'free' : 'grid');
     await engine.evaluate(async values => {
@@ -375,6 +443,7 @@ test('dragging scenes keeps 16 px world snapping at zoom out, baseline, and zoom
     await expect.poll(cameraScale)
       .toBeLessThan(baselineScale);
     const zoomOutScale = await cameraScale();
+    await expect(worldContent).toHaveCSS('will-change', 'auto');
     await dragAndCheckSnap('zoom out');
 
     await changeZoom('in');
@@ -386,6 +455,7 @@ test('dragging scenes keeps 16 px world snapping at zoom out, baseline, and zoom
     await expect.poll(cameraScale)
       .toBeGreaterThan(baselineScale);
     const zoomInScale = await cameraScale();
+    await expect(worldContent).toHaveCSS('will-change', 'auto');
     expect(zoomOutScale).toBeLessThan(baselineScale);
     expect(zoomInScale).toBeGreaterThan(baselineScale);
     await dragAndCheckSnap('zoom in');
@@ -528,6 +598,7 @@ test('group selection moves all minimap scenes and dims secondary selections', a
     expect(Number(await secondaryMapRect.getAttribute('fill-opacity')))
       .toBeLessThan(Number(await primaryMapRect.getAttribute('fill-opacity')));
 
+    await expect(viewport.locator('.react-transform-component').first()).toHaveCSS('will-change', 'auto');
     const secondaryBefore = {
       x: Number(await secondaryMapRect.getAttribute('x')),
       y: Number(await secondaryMapRect.getAttribute('y')),
@@ -536,9 +607,24 @@ test('group selection moves all minimap scenes and dims secondary selections', a
       x: Number(await primaryMapRect.getAttribute('x')),
       y: Number(await primaryMapRect.getAttribute('y')),
     };
-    const handleBounds = await primary.handle.boundingBox();
-    const startX = Math.max(handleBounds.x, viewportBounds.x) + Math.min(handleBounds.width / 2, 20);
-    const startY = Math.max(handleBounds.y, viewportBounds.y) + Math.min(handleBounds.height / 2, 15);
+    const visibleDragPoint = (handle, viewport) => {
+      const box = handle.getBoundingClientRect();
+      for (let y = Math.max(box.top, viewport.y) + 2; y < Math.min(box.bottom, viewport.y + viewport.height); y += 4) {
+        for (let x = Math.max(box.left, viewport.x) + 2; x < Math.min(box.right, viewport.x + viewport.width); x += 4) {
+          if (handle.contains(document.elementFromPoint(x, y))) return { x, y };
+        }
+      }
+      return null;
+    };
+    const currentViewport = await viewport.boundingBox();
+    let start = await primary.handle.evaluate(visibleDragPoint, currentViewport);
+    // Selection can center the artwork while leaving its title above the viewport.
+    for (let step = 0; step < 4 && !start; step++) {
+      await engine.getByTestId('game-world-minimap').press('ArrowUp');
+      start = await primary.handle.evaluate(visibleDragPoint, currentViewport);
+    }
+    expect(start).not.toBeNull();
+    const { x: startX, y: startY } = start;
     await engine.mouse.move(startX, startY);
     await engine.mouse.down();
     await engine.mouse.move(startX + 48, startY + 32, { steps: 4 });
@@ -723,7 +809,12 @@ test('the minimap navigates the infinite world and recenters all scenes above th
       y: element.dataset.worldY,
       scale: element.dataset.worldScale,
     }));
+    await engine.evaluate(() => {
+      window.__minimapPanPauses = [];
+      window.addEventListener('gba-studio:world-pan', event => window.__minimapPanPauses.push(event.detail.paused));
+    });
     await miniMap.click({ position: { x: 12, y: 12 } });
+    await expect.poll(() => engine.evaluate(() => window.__minimapPanPauses)).toEqual([true, false]);
     await expect.poll(() => viewport.evaluate(element => ({
       x: element.dataset.worldX,
       y: element.dataset.worldY,

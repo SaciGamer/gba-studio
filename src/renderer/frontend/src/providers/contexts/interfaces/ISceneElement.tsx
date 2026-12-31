@@ -58,6 +58,7 @@ export interface IArgs {
     /** Marks the Fade In inserted when a scene is created. */
     __automatic?: boolean;
     __name?: string;
+    __uiAlias?: string;
     __collapse?: boolean;
     __x?: number;
     __y?: number;

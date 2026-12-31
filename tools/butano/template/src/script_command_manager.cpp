@@ -8,7 +8,7 @@
 #endif
 #include "resource_registry.h"
 #include "script_event_handlers.h"
-#if GBA_STUDIO_FEATURE_CHOICES
+#if GBA_STUDIO_FEATURE_DIALOGUE
 #include "dialogue_manager.h"
 #endif
 #include "event_change_layer.h"

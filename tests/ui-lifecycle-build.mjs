@@ -17,6 +17,10 @@ try {
   assert.deepEqual(catalog.EVENT_DEFAULTS.EVENT_UI_SET_IMAGE, { spriteId: '', x: 0, y: 0 });
   assert.match(emitImage({ spriteId, x: 2, xUnit: 'tiles', y: 16 }),
     /UiSetImageEventData .* = \{ "2d70251c-4eef-4e40-8bda-c1e27d82ef68", "c1196a88-7e81-4305-9cc5-fe15182a5ba4", 32, 16 \}/);
+  assert.equal(emitImage({ spriteId, __uiAlias: 'Door notice' }), emitImage({ spriteId }));
+  const emitValue = args => builder.processResourceObject({ _resourceType: 'scene', id: 'ui_value', backgrounds: [],
+    script: [{ id: imageId, version: 1, command: 'EVENT_UI_SET_VALUE', args }] }).headerContent.toString('utf8');
+  assert.equal(emitValue({ label: 'Score', value: 10, __uiAlias: 'Score counter' }), emitValue({ label: 'Score', value: 10 }));
   assert.match(emitImage({ spriteId, x: { kind: 'engine', field: 'cameraX' } }), /offsetof\(UiSetImageEventData, x\)/);
   for (const args of [{}, { spriteId: ' ' }, { spriteId, x: -1 }, { spriteId, y: 161 }]) {
     assert.throws(() => emitImage(args), /sprite|Invalid/i);

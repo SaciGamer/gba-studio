@@ -86,6 +86,11 @@ try {
     assert.equal(JSON.parse(fs.readFileSync(path.join(prepared.sandboxDirectory,'Game.gbaproj'))).generation,1,'The new sandbox is complete before pruning');
     assert.throws(()=>isolated.prepareProjectSandbox(path.join(root,'missing','Game.gbaproj')));
     assert.equal(fs.existsSync(path.join(prepared.sandboxDirectory,'Game.gbaproj')),true,'Failed project opening preserves the active sandbox');
+    fs.writeFileSync(path.join(open, 'Game.gbaproj.saving'), 'incomplete');
+    const openedSandbox = await isolated.prepareProjectSandboxForOpen(projectFile);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(openedSandbox, 'Game.gbaproj'))).generation, 1);
+    assert.equal(fs.existsSync(path.join(openedSandbox, 'Game.gbaproj.saving')), false);
+    assert.equal(fs.existsSync(path.join(prepared.sandboxDirectory, 'Game.gbaproj')), true);
   } finally {os.tmpdir=tmpdir;}
   console.log('Project save safety: active/unknown workspace protection, backups, failed replacement and abrupt writer exit passed.');
 } finally {

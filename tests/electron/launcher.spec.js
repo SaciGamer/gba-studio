@@ -1,4 +1,5 @@
 import { _electron as electron, expect, test } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -19,8 +20,9 @@ async function launchApplication() {
   });
   electronApp.process().once('exit', () => fs.rmSync(temporaryProfile, { recursive: true, force: true, maxRetries: 5 }));
 
-  const splash = await electronApp.firstWindow();
-  await expect(splash).toHaveURL(/#splash/);
+  await expect
+    .poll(() => electronApp.windows().map((page) => page.url()), { timeout: 20_000 })
+    .toContainEqual(expect.stringMatching(/#splash/));
 
   await expect
     .poll(() => electronApp.windows().map((page) => page.url()), { timeout: 20_000, intervals: [100, 250, 500] })
@@ -35,17 +37,29 @@ async function launchApplication() {
     throw new Error('A janela do launcher não foi encontrada');
   }
 
+  await expect.poll(() => electronApp.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().some(window =>
+      window.isVisible() && window.webContents.getURL().includes('#/launcher')
+    )
+  ), { timeout: 20_000 }).toBe(true);
+
   return { electronApp, launcher };
 }
 
-async function launchProjectApplication() {
+function createProjectFixture(prepareProject) {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'gba-launcher-current-project-'));
-  const temporaryProfile = createTestProfile('gba-launcher-project-profile-');
   const template = path.join(repositoryRoot, 'templateEngineGame', 'sample_project_example');
   fs.cpSync(template, temporary, { recursive: true, filter: source => path.basename(source).toLowerCase() !== 'build' });
+  prepareProject?.(temporary);
   const projectFile = path.join(temporary, 'sample_project.gbaproj');
   const metadata = JSON.parse(fs.readFileSync(projectFile, 'utf8'));
   fs.writeFileSync(projectFile, JSON.stringify({ ...metadata, _version: '0.6.0', projectFormatVersion: PROJECT_FORMAT_VERSION }));
+  return { temporary, projectFile };
+}
+
+async function launchProjectApplication(prepareProject) {
+  const { temporary, projectFile } = createProjectFixture(prepareProject);
+  const temporaryProfile = createTestProfile('gba-launcher-project-profile-');
   const electronApp = await electron.launch({ args: ['--lang=en-US', `--user-data-dir=${temporaryProfile}`, electronEntryPoint, projectFile] }).catch(error => {
     fs.rmSync(temporary, { recursive: true, force: true });
     fs.rmSync(temporaryProfile, { recursive: true, force: true });
@@ -244,7 +258,7 @@ test('abre o editor de musica sem avisos de APIs obsoletas', async () => {
 test('carrega e reproduz WAV pelo protocolo local', async () => {
   const { electronApp, engine } = await launchProjectApplication();
   try {
-    await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
     const source = `local://${path.join(repositoryRoot, 'templateEngineGame/sample_project_example/assets/sounds/death.wav').replaceAll('\\', '/')}`;
     const result = await engine.evaluate(async source => {
       const audio = document.createElement('audio');
@@ -284,14 +298,14 @@ test('abre o projeto e o menu de prefabs sem avisos de findDOMNode', async () =>
 
 async function ensureLeftPanelVisible(electronApp, engine) {
   await sendToEngine(electronApp, 'change-content-view', 1);
-  await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+  await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
   await expect(engine.getByTestId('left-panel')).toBeVisible({ timeout: 15_000 });
 }
 
 test('mostra a posição de tile dentro do viewport do Game World', async () => {
   const { electronApp, engine } = await launchProjectApplication();
   try {
-    await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
     const canvas = engine.locator('canvas[data-scene-id]').first();
     await expect(canvas).toBeVisible();
     const canvasBox = await canvas.boundingBox();
@@ -316,7 +330,7 @@ test('mant\u00e9m o menu flutuante alinhado nos temas preto e novos', async () =
   const { electronApp, engine } = await launchProjectApplication();
 
   try {
-    await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
     const selectButton = engine.getByRole('button', { name: 'Select (v)', exact: true });
     await expect(selectButton).toBeVisible();
 
@@ -409,8 +423,60 @@ test('abre a janela Engine com um projeto existente', async () => {
   try {
     await expect(engine).toHaveURL(/#engine/);
     await expect(engine.locator('body')).toBeVisible();
+    const search = engine.getByTestId('topbar-search');
+    await expect(search).toBeVisible();
+    await sendToEngine(electronApp, 'change-content-view', 3);
+    await expect(search).toHaveCount(0);
+    await sendToEngine(electronApp, 'change-content-view', 1);
+    await expect(search).toBeVisible();
   } finally {
     await electronApp.close();
+  }
+});
+
+test('mostra o splash entre o launcher e o editor pronto', async () => {
+  const { temporary, projectFile } = createProjectFixture();
+  const { electronApp, launcher } = await launchApplication();
+
+  try {
+    await electronApp.evaluate(({ app }) => {
+      const layoutReady = new Promise(resolve => { globalThis.finishProjectLayout = resolve; });
+      app.on('browser-window-created', (_event, window) => {
+        const contents = window.webContents;
+        const delayEditorLayout = (_navigation, url, _inPlace, isMainFrame) => {
+          if (isMainFrame && url.includes('#engine')) {
+            contents.removeListener('did-start-navigation', delayEditorLayout);
+            contents.ipc.handle('loadLastPositionSplitters', async () => {
+              await layoutReady;
+              return null;
+            });
+          }
+        };
+        contents.on('did-start-navigation', delayEditorLayout);
+      });
+    });
+    await launcher.evaluate(file => window.electronAPI.send('load-project-window', file), projectFile);
+    await expect.poll(() => electronApp.windows().map(page => page.url()), { timeout: 20_000 })
+      .toEqual(expect.arrayContaining([expect.stringContaining('#/project-loading'), expect.stringContaining('#engine')]));
+    const splash = electronApp.windows().find(page => page.url().includes('#/project-loading'));
+    const engine = electronApp.windows().find(page => page.url().includes('#engine'));
+    const progress = splash.getByRole('progressbar', { name: 'Loading project' });
+    await expect(progress).toBeVisible();
+    await expect(progress).toHaveAttribute('max', '6');
+    await expect(progress).toHaveAttribute('value', '5', { timeout: 20_000 });
+    await expect(splash.getByTestId('project-loading').locator('img')).toBeVisible();
+    await expect.poll(() => electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
+      .filter(window => window.isVisible()).map(window => window.webContents.getURL())))
+      .toEqual([expect.stringContaining('#/project-loading')]);
+
+    await electronApp.evaluate(() => globalThis.finishProjectLayout());
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 20_000 });
+    await expect.poll(() => splash.isClosed()).toBe(true);
+    await expect.poll(() => electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
+      .some(window => window.isVisible() && window.webContents.getURL().includes('#engine'))).catch(() => false)).toBe(true);
+  } finally {
+    await electronApp.close();
+    fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 5 });
   }
 });
 
@@ -443,7 +509,7 @@ test('exibe o monitoramento global de ROM e a VRAM da cena selecionada', async (
   const { electronApp, engine } = await launchProjectApplication();
 
   try {
-    await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
     const monitor = engine.getByTestId('resource-usage-bars');
     await expect(monitor.getByText(/^(Estimated ROM|ROM estimada)$/)).toBeVisible();
     await expect(engine.getByTestId('scene-vram-usage')).toHaveCount(0);
@@ -491,7 +557,7 @@ test('mantém o painel esquerdo ao maximizar e restaurar a janela', async () => 
   };
 
   try {
-    await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
     await ensureLeftPanelVisible(electronApp, engine);
     await electronApp.evaluate(({ BrowserWindow }) => {
       const engineWindow = BrowserWindow.getAllWindows()
@@ -530,7 +596,7 @@ test('preserva o painel esquerdo ao mover o direito depois de restaurar a janela
   };
 
   try {
-    await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
     await ensureLeftPanelVisible(electronApp, engine);
     const initialLeftWidth = await getLeftPanelWidth();
     await electronApp.evaluate(({ BrowserWindow }) => {
@@ -567,7 +633,7 @@ test('recolhe completamente o painel esquerdo e exibe o controle de restauraçã
   const outerSplitter = engine.locator('.ant-splitter.ant-splitter-horizontal').filter({ has: engine.getByTestId('left-panel') }).first();
 
   try {
-    await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
     await ensureLeftPanelVisible(electronApp, engine);
     const leftDivider = outerSplitter.locator(':scope > .ant-splitter-bar').first().locator('.ant-splitter-bar-dragger');
     const dividerBox = await leftDivider.boundingBox();
@@ -588,7 +654,7 @@ test('mantém as seções do LeftPanel após maximizar e restaurar a janela', as
   const { electronApp, engine } = await launchProjectApplication();
 
   try {
-    await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
     await ensureLeftPanelVisible(electronApp, engine);
     const leftPanel = engine.getByTestId('left-panel');
     await expect(leftPanel.getByText('SCENES', { exact: true })).toBeVisible();
@@ -633,7 +699,7 @@ test('abre a aba deslizante de tiles apenas para a cena selecionada', async () =
   const { electronApp, engine } = await launchProjectApplication();
 
   try {
-    await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
     const topDownCanvas = engine.locator('canvas[data-scene-id="738ec3e3-374f-44a8-8bda-8a027cce1d08"]');
     const scene = engine.locator('.game-element').filter({ has: topDownCanvas });
     await expect(scene).toBeVisible();
@@ -659,7 +725,7 @@ test('seleciona a layer que será editada no modo de tiles', async () => {
   const { electronApp, engine } = await launchProjectApplication();
 
   try {
-    await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
     const topDownCanvas = engine.locator('canvas[data-scene-id="738ec3e3-374f-44a8-8bda-8a027cce1d08"]');
     const scene = engine.locator('.game-element').filter({ has: topDownCanvas });
     await scene.click();
@@ -671,11 +737,146 @@ test('seleciona a layer que será editada no modo de tiles', async () => {
   }
 });
 
-test('cria uma trigger por arrasto e abre sua configuração', async () => {
+test('limpa a seleção de prefab e alterna entre os recursos do painel esquerdo', async () => {
   const { electronApp, engine } = await launchProjectApplication();
 
   try {
-    await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
+    const inspector = engine.getByTestId('right-panel-scroll');
+    const prefab = engine.getByRole('treeitem', { name: /t_emote_button_a Add prefab/ });
+    const prefabName = inspector.getByRole('textbox', { name: 'Prefab name' });
+
+    await prefab.click();
+    await expect(prefabName).toHaveValue('t_emote_button_a');
+    await expect(inspector.getByRole('tabpanel', { name: 'On Enter' }).getByRole('button', { name: /add event/i })).toBeVisible();
+    await prefab.click();
+    await expect(prefabName).toHaveCount(0);
+
+    await prefab.click();
+    await expect(prefabName).toHaveValue('t_emote_button_a');
+    const viewport = engine.getByTestId('game-world-viewport');
+    await viewport.click({ position: { x: 10, y: 10 } });
+    await expect(prefabName).toHaveCount(0);
+
+    await engine.getByRole('treeitem', { name: /s_dead_zone/ }).click();
+    await expect(inspector.getByRole('tab', { name: 'Script', exact: true })).toBeVisible();
+    await expect(inspector.getByRole('tabpanel', { name: 'Script' }).getByRole('button', { name: /add event/i })).toBeVisible();
+    const references = inspector.locator('details').filter({ hasText: /Used in:/ });
+    await expect(references).toHaveJSProperty('open', false);
+    await references.locator('summary').click();
+    await expect(references).toHaveJSProperty('open', true);
+    await expect(references.locator('a').first()).toBeVisible();
+
+    const variables = engine.getByTestId('left-panel').locator('.ant-collapse-item').filter({ hasText: 'VARIABLES' });
+    await variables.getByRole('button', { name: 'Search', exact: true }).click();
+    await variables.getByPlaceholder('Search...').fill('v_change_scene');
+    await engine.getByRole('treeitem', { name: /v_change_scene$/ }).click();
+    await expect(inspector.getByRole('combobox', { name: 'Variable type' })).toBeVisible();
+
+    await expect(references).toHaveJSProperty('open', false);
+    await references.locator('summary').click();
+    await expect(references).toHaveJSProperty('open', true);
+    await expect(references.locator('a').first()).toBeVisible();
+    await references.locator('summary').click();
+    await expect(references).toHaveJSProperty('open', false);
+
+    await prefab.click();
+    await expect(prefabName).toHaveValue('t_emote_button_a');
+  } finally {
+    await electronApp.evaluate(({ app }) => app.exit(0));
+  }
+});
+
+test('mostra a origem de atores, triggers e scripts no Destroy UI', async () => {
+  const { electronApp, engine } = await launchProjectApplication(directory => {
+    const file = path.join(directory, 'project', 'scenes', 'fase_00', 'scene.gbasres');
+    const scene = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const actorUiId = randomUUID();
+    const scriptId = randomUUID();
+    const sharedScriptId = randomUUID();
+    const scriptsFile = path.join(directory, 'project', 'scripts.gbasres');
+    const scripts = JSON.parse(fs.readFileSync(scriptsFile, 'utf8'));
+    scripts.scripts.push(
+      { id: scriptId, name: 'Single caller', events: [
+        { id: randomUUID(), version: 1, command: 'EVENT_UI_SET_TEXT', args: { text: 'Script HUD', x: 0, y: 0 } },
+      ] },
+      { id: sharedScriptId, name: 'Shared HUD', events: [
+        { id: randomUUID(), version: 1, command: 'EVENT_UI_SET_TEXT', args: { text: 'Shared UI', x: 0, y: 0 } },
+      ] },
+    );
+    fs.writeFileSync(scriptsFile, JSON.stringify(scripts));
+    delete scene.actors[0].prefabId;
+    delete scene.triggers[0].prefabId;
+    scene.actors[0].onInteractScript = [
+      { id: actorUiId, version: 1, command: 'EVENT_UI_SET_TEXT', args: { text: 'Actor HUD', x: 0, y: 0 } },
+      { id: randomUUID(), version: 1, command: 'EVENT_CALL_SCRIPT', args: { scriptId: sharedScriptId } },
+    ];
+    scene.triggers[0].onEnterScript = [
+      { id: randomUUID(), version: 1, command: 'EVENT_UI_SET_TEXT', args: { text: 'Trigger HUD', x: 0, y: 0 } },
+      { id: randomUUID(), version: 1, command: 'EVENT_CALL_SCRIPT', args: { scriptId } },
+      { id: randomUUID(), version: 1, command: 'EVENT_CALL_SCRIPT', args: { scriptId: sharedScriptId } },
+      { id: randomUUID(), version: 1, command: 'EVENT_UI_DESTROY', args: { uiId: actorUiId, __collapse: true } },
+    ];
+    fs.writeFileSync(file, JSON.stringify(scene));
+  });
+
+  try {
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
+    await engine.getByRole('treeitem', { name: 'Trigger 1', exact: true }).click();
+    const picker = engine.getByTestId('right-panel-scroll').getByRole('combobox', { name: 'UI', exact: true });
+    await picker.press('ArrowDown', { timeout: 10_000 });
+    await expect(engine.getByText('Fase_00 → (Actor) a_door → UI: Actor HUD', { exact: true }).last()).toBeVisible();
+    await expect(engine.getByText('Fase_00 → (Trigger) Trigger 1 → UI: Trigger HUD', { exact: true })).toBeVisible();
+    await picker.fill('Script HUD');
+    await expect(engine.getByText('Fase_00 → (Trigger) Trigger 1 → Script: Single caller → UI: Script HUD', { exact: true })).toBeVisible();
+    await picker.fill('Shared UI');
+    await expect(engine.getByText('Script: Shared HUD → UI: Shared UI', { exact: true })).toBeVisible();
+  } finally {
+    await electronApp.evaluate(({ app }) => app.exit(0));
+  }
+});
+
+test('reabre as propriedades da porta depois de selecionar o trigger na Fase_00', async () => {
+  const { electronApp, engine } = await launchProjectApplication();
+
+  try {
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
+    const sceneId = '1d48336d-9f12-4fd0-995e-3fd4033f7bd5';
+    const canvas = engine.locator(`canvas[data-scene-id="${sceneId}"]`);
+    const scene = engine.locator('.game-element').filter({ has: canvas });
+    await scene.click();
+    const pencil = engine.locator('button[aria-label="Edit tiles"]');
+    await pencil.dispatchEvent('mouseover');
+    await pencil.dispatchEvent('click');
+    await engine.keyboard.press('5');
+
+    const doorId = '9ec58fa0-8139-4012-b1cc-eee47e0367f1';
+    const door = scene.locator(`[id="scene-edit-target-${sceneId}-${doorId}"]`);
+    const inspector = engine.getByTestId('right-panel-scroll');
+    const doorHeading = inspector.getByRole('heading', { name: 'a_door', exact: true });
+
+    await door.locator('[aria-label$="sprite preview"]').click();
+    await expect(doorHeading).toBeVisible();
+    const trigger = scene.locator('[title="Trigger 1"]');
+    const triggerBox = await trigger.boundingBox();
+    if (!triggerBox) throw new Error('Trigger 1 não encontrado no canvas');
+    await engine.mouse.click(triggerBox.x + triggerBox.width / 4, triggerBox.y + triggerBox.height / 4);
+    await expect(canvas).toHaveAttribute('data-active-object', '211685f1-9115-41ff-912e-f7a51132d7b3');
+    await expect(inspector.getByRole('heading', { name: 'Trigger 1', exact: true })).toBeVisible();
+    await expect(inspector.getByRole('tabpanel', { name: 'On Enter' }).getByRole('button', { name: /add event/i })).toBeVisible();
+    await door.locator('[aria-label$="sprite preview"]').click();
+    await expect(canvas).toHaveAttribute('data-active-object', doorId);
+    await expect(doorHeading).toBeVisible();
+  } finally {
+    await electronApp.evaluate(({ app }) => app.exit(0));
+  }
+});
+
+test('seleciona um trigger existente e depois um ator no editor de cena', async () => {
+  const { electronApp, engine } = await launchProjectApplication();
+
+  try {
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
     const topDownCanvas = engine.locator('canvas[data-scene-id="738ec3e3-374f-44a8-8bda-8a027cce1d08"]');
     const scene = engine.locator('.game-element').filter({ has: topDownCanvas });
     await scene.click();
@@ -683,9 +884,23 @@ test('cria uma trigger por arrasto e abre sua configuração', async () => {
     await pencil.dispatchEvent('mouseover');
     await pencil.dispatchEvent('click');
 
-    await engine.keyboard.press('t');
-
     const canvas = scene.locator('canvas[data-scene-id]');
+    await engine.keyboard.press('a');
+    await expect(canvas).toHaveAttribute('data-edit-tool', 'add:Actor');
+    const actorBox = await canvas.boundingBox();
+    if (!actorBox) throw new Error('Canvas da cena não encontrado');
+    await canvas.dispatchEvent('pointerdown', {
+      clientX: actorBox.x + actorBox.width / 2,
+      clientY: actorBox.y + actorBox.height / 2,
+      pointerId: 1,
+    });
+    const actorId = await canvas.getAttribute('data-active-object');
+    expect(actorId).toBeTruthy();
+    const actor = scene.locator(`[id$="-${actorId}"]`);
+    const actorName = await actor.getAttribute('title');
+    expect(actorName).toBeTruthy();
+
+    await engine.keyboard.press('t');
     await expect(canvas).toHaveAttribute('data-edit-tool', 'add:Trigger');
     await expect(canvas).toHaveAttribute('data-tile-editing', 'true');
     await expect(canvas).toHaveAttribute('data-selected', 'true');
@@ -708,10 +923,21 @@ test('cria uma trigger por arrasto e abre sua configuração', async () => {
     await engine.mouse.move(start.x + 20, start.y + 16);
     await engine.mouse.up();
 
-    await expect(scene.locator('span[title^="Trigger"]')).toHaveCount(1);
-    await expect(canvas).toHaveAttribute('data-active-object', /.+/);
+    const trigger = scene.locator('span[title^="Trigger"]');
+    await expect(trigger).toHaveCount(1);
+    await engine.keyboard.press('Escape');
+    await expect(canvas).toHaveAttribute('data-active-object', '');
+    await expect(canvas).toHaveAttribute('data-edit-tool', /^select:/);
+    await trigger.click();
     await expect(engine.getByText('On Enter', { exact: true })).toBeVisible();
     await expect(engine.getByText('On Leave', { exact: true })).toBeVisible();
+    const onLeave = engine.getByRole('tab', { name: 'On Leave', exact: true });
+    await onLeave.click();
+    await expect(onLeave).toHaveAttribute('aria-selected', 'true');
+    await expect(engine.getByRole('tabpanel').getByRole('button', { name: /\bAdd Event$/ })).toBeVisible();
+    await actor.locator('[aria-label$="sprite preview"]').click({ position: { x: 2, y: 2 } });
+    await expect(canvas).toHaveAttribute('data-active-object', actorId);
+    await expect(engine.getByRole('heading', { name: actorName, exact: true })).toBeVisible();
   } finally {
     await electronApp.evaluate(({ app }) => app.exit(0));
   }
@@ -721,7 +947,7 @@ test('sai da edição de tiles ao clicar fora ou ativar Add Scene', async () => 
   const { electronApp, engine } = await launchProjectApplication();
 
   try {
-    await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
     const scene = engine.locator('.game-element').first();
     await scene.click();
     const pencil = engine.locator('button[aria-label="Edit tiles"]');
@@ -762,7 +988,7 @@ test('botão Add Scene do painel Scenes encerra a edição', async () => {
   const { electronApp, engine } = await launchProjectApplication();
 
   try {
-    await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
     await ensureLeftPanelVisible(electronApp, engine);
     const leftPanel = engine.getByTestId('left-panel');
     const scene = engine.locator('.game-element').first();
@@ -784,7 +1010,7 @@ test('alterna a grade de tiles pelo atalho g', async () => {
   const { electronApp, engine } = await launchProjectApplication();
 
   try {
-    await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
     const scene = engine.locator('.game-element').first();
     await scene.click();
     const pencil = engine.locator('button[aria-label="Edit tiles"]');
@@ -805,7 +1031,7 @@ test('restringe Logo à Layer 2 e ao modo Direct Bitmap', async () => {
   const { electronApp, engine } = await launchProjectApplication();
 
   try {
-    await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
     const logoScene = engine.locator('.game-element').first();
     await logoScene.click();
     await engine.locator('[title="Select scene type"]').first().click();
@@ -830,7 +1056,7 @@ test('insere um Actor e abre sua configuração', async () => {
   const { electronApp, engine } = await launchProjectApplication();
 
   try {
-    await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
     const scene = engine.locator('.game-element').first();
     await scene.click();
     const pencil = engine.locator('button[aria-label="Edit tiles"]');
@@ -869,7 +1095,7 @@ test('edita visualmente a cor 1 com o painel completo do ColorPicker', async () 
   const { electronApp, engine } = await launchProjectApplication();
 
   try {
-    await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
     await electronApp.evaluate(({ BrowserWindow }) => {
       const engineWindow = BrowserWindow.getAllWindows().find((window) =>
         window.webContents.getURL().includes('#engine'),
@@ -898,7 +1124,7 @@ test('abre o Sprite Editor com painéis redimensionáveis e controles de preview
   const { electronApp, engine } = await launchProjectApplication();
 
   try {
-    await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
     await electronApp.evaluate(({ BrowserWindow }) => {
       const engineWindow = BrowserWindow.getAllWindows().find((window) =>
         window.webContents.getURL().includes('#engine'),

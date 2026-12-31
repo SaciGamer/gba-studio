@@ -18076,7 +18076,8 @@
       "height": 8,
       "anchor": "center",
       "direction": "right",
-      "keepRunningWhileOffscreen": false
+      "keepRunningWhileOffscreen": false,
+      "collideActors": false
     },
     {
       "spriteId": "f7d732cf-3516-4c3e-84ee-02692108000d",
@@ -18290,7 +18291,8 @@
       "height": 8,
       "anchor": "center",
       "direction": "right",
-      "keepRunningWhileOffscreen": false
+      "keepRunningWhileOffscreen": false,
+      "collideActors": false
     }
   ],
   "tileAnimations": [],

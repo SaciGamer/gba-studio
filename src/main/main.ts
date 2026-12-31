@@ -8,6 +8,7 @@ import { storageOf } from './services/pixelImage/sources';
 import { BuildWorkspace } from './services/BuildWorkspace';
 import { BuildCancellation, BuildCancelledError } from './services/BuildCancellation';
 import { readProjectIdentity } from './services/projectIdentity';
+import { PROJECT_OPEN_STAGE } from '../shared/projectOpenProgress';
 import { SFX_LIMITS, LEGACY_SFX_MAX_FREQUENCY, generateSfx, isSfxWaveform, isSfxHarmonics } from '../shared/events/sfxGenerator';
 import { deleteImageAsset, ensureImageAssetCatalog, readImageAssetCatalog, renameImageAssetIdentity, updateImageAssetRecord, updateRenamedImageReferences } from './services/imageAssetCatalog';
 import { IMAGE_PALETTE_FOLDERS, normalizeImagePaletteTreatment } from '../shared/imagePaletteTreatment';
@@ -27,7 +28,7 @@ import { createHash } from 'crypto';
 
 import windowStateKeeper from 'electron-window-state';
 import { getPreferences, updatePreferences, initializeDefaultPaths, getBuildConfig } from './handlers/preferenceHandlers';
-import { reviewingImageSave, prepareProjectSandbox, requestSaveChanges, setProjectDirectory, setProjectFile, waitForSaveComplete, copyDirectoryContents, isProjectSavePending } from './services/saveSettingsService';
+import { reviewingImageSave, prepareProjectSandbox, prepareProjectSandboxForOpen, requestSaveChanges, setProjectDirectory, setProjectFile, waitForSaveComplete, copyDirectoryContents, isProjectSavePending } from './services/saveSettingsService';
 import { createProjectStruct } from './structs/mainProjectStruct';
 import menuTemplate from './menuTemplate';
 import compileGBA from './utils/gbaCompiler/compile-gba';
@@ -180,7 +181,7 @@ if (!gotLock) {
         // No project arg: bring existing window to front
         if (windows.main) {
           try { if (windows.main.isMinimized()) windows.main.restore(); windows.main.focus(); } catch (e) {}
-        } else if (windows.launcher) {
+        } else if (windows.launcher?.isVisible()) {
           try { if (windows.launcher.isMinimized()) windows.launcher.restore(); windows.launcher.focus(); } catch (e) {}
         }
       }
@@ -190,15 +191,16 @@ if (!gotLock) {
   });
 }
 
-// Splash
-function createSplashWindow() {
-  windows.splash = new BrowserWindow({
+function createSplashSurface() {
+  const splash = new BrowserWindow({
     width: 660,
     height: 460,
     useContentSize: true,
     resizable: false,
     frame: false,
     transparent: true,
+    backgroundColor: '#00000000',
+    show: false,
     icon: iconPath,
     webPreferences: {
       preload: preloadPath,
@@ -206,44 +208,95 @@ function createSplashWindow() {
       contextIsolation: true, // Importante para segurança
     }
   });
+  splash.setMenu(null);
+  return splash;
+}
 
-  windows.splash.loadURL(
-    isDev
-      ? `http://localhost:5173#splash`
-      : `file://${path.join(__dirname, '../renderer', 'index.html')}#/splash`
-    );
+function splashUrl(loadingProject = false) {
+  const route = loadingProject ? '/project-loading' : '/splash';
+  return isDev
+    ? `http://localhost:5173#${loadingProject ? route : 'splash'}`
+    : `file://${path.join(__dirname, '../renderer', 'index.html')}#${route}`;
+}
 
-   // Após um tempo, fechar a splash screen e mostrar a janela principal
-   setTimeout(() => {
+// Splash
+function createSplashWindow() {
+  const splash = createSplashSurface();
+  windows.splash = splash;
+
+  let minimumElapsed = false;
+  let launcherReady = false;
+  let launcherError: Error | undefined;
+  let transitioning = false;
+  const existingLauncher = windows.launcher;
+  let startupLauncher: BrowserWindow | undefined;
+
+  splash.once('closed', () => {
+    if (windows.splash === splash) windows.splash = null;
+    if (!transitioning && startupLauncher && !startupLauncher.isDestroyed()) {
+      startupLauncher.destroy();
+    }
+  });
+
+  const finishStartup = () => {
+    if (!minimumElapsed || transitioning || splash.isDestroyed()) return;
     if (startupProjectToOpen) {
+      transitioning = true;
       const projectFile = startupProjectToOpen;
-      const splash = windows.splash;
       startupProjectToOpen = null;
+      // A project can arrive from a second instance while the launcher loads.
+      startupLauncher?.destroy();
       // Keep a window alive while the migration dialog awaits a response.
       void loadProject(projectFile).finally(() => {
-        if (splash && !splash.isDestroyed()) splash.close();
+        if (!splash.isDestroyed()) splash.close();
       });
       return;
     }
 
-    windows.splash?.close();
-    // Otherwise create/show the launcher normally
-    windows.launcher?.setAlwaysOnTop(true); // Garantir que a janela principal esteja sempre no topo
-    // If launcher window hasn't been created yet, create it
-    if (!windows.launcher) {
-      createLauncherWindow(null, false);
-    } else {
-      windows.launcher.show();
-      windows.launcher.focus();
-      void checkForUpdates({ currentVersion: packageJson.version, parentWindow: windows.launcher });
+    const launcher = existingLauncher ?? startupLauncher;
+    if (!launcher || launcher.isDestroyed()) return;
+    if (launcherError) {
+      transitioning = true;
+      dialog.showErrorBox('GBA Studio', launcherError.message);
+      launcher.destroy();
+      splash.close();
+      return;
     }
-    windows.launcher?.setAlwaysOnTop(false); // Desabilitar a configuração após trazer a janela para o topo
-  }, 3000); // 3 segundos
+    if (!existingLauncher && !launcherReady) return;
+
+    transitioning = true;
+    launcher.show();
+    launcher.focus();
+    splash.close();
+    void checkForUpdates({ currentVersion: packageJson.version, parentWindow: launcher });
+  };
+
+  splash.webContents.ipc.once('startup-splash-ready', () => {
+    splash.show();
+    setTimeout(() => {
+      minimumElapsed = true;
+      finishStartup();
+    }, 3000);
+  });
+  void splash.loadURL(splashUrl()).catch(error => {
+    if (splash.isDestroyed()) return;
+    console.error('Unable to load the startup splash:', error);
+    minimumElapsed = true;
+    finishStartup();
+  });
+
+  if (!startupProjectToOpen && !existingLauncher) {
+    startupLauncher = createLauncherWindow(null, true, error => {
+      launcherError = error;
+      launcherReady = !error;
+      finishStartup();
+    });
+  }
 }
 
 // Laucher
-export function createLauncherWindow(selectTab: string | null, isSplash: boolean): void {
-  windows.launcher = new BrowserWindow({
+export function createLauncherWindow(selectTab: string | null, isSplash: boolean, onStartupReady?: (error?: Error) => void): BrowserWindow {
+  const launcher = new BrowserWindow({
     width: 660,
     height: 460,
     useContentSize: true,
@@ -256,13 +309,18 @@ export function createLauncherWindow(selectTab: string | null, isSplash: boolean
       contextIsolation: true, // Importante para segurança
     },
   });
+  windows.launcher = launcher;
 
   
   windows.launcher.setMenu(null);
   
   // Carregar modo de desenvolvedor
   if (isDev) {
-    windows.launcher.webContents.openDevTools();
+    if (onStartupReady) {
+      launcher.once('show', () => launcher.webContents.openDevTools());
+    } else {
+      launcher.webContents.openDevTools();
+    }
   }
   
   // console.log('__dirname in DEV:', __dirname);
@@ -270,11 +328,19 @@ export function createLauncherWindow(selectTab: string | null, isSplash: boolean
   // console.log('Carregando packageJSON:',  packageJson.build.win.icon);
   console.log('Carregando tab:', `http://localhost:5173#/launcher?tab=${encodeURI(selectTab || '')}`);
 
-  windows.launcher.loadURL(
+  if (onStartupReady) {
+    launcher.webContents.ipc.once('launcher-ready', () => onStartupReady());
+  }
+
+  void launcher.loadURL(
     isDev
       ? `http://localhost:5173#/launcher?tab=${encodeURI(selectTab || '')}`
       : `file://${path.join(__dirname, '../renderer', 'index.html')}#/launcher?tab=${encodeURI(selectTab || '')}`
-  );
+  ).catch(error => {
+    if (launcher.isDestroyed()) return;
+    console.error('Unable to load the launcher:', error);
+    onStartupReady?.(error);
+  });
 
   if (!isSplash) {
     windows.launcher.once('ready-to-show', () => {
@@ -295,10 +361,11 @@ export function createLauncherWindow(selectTab: string | null, isSplash: boolean
   windows.launcher?.on('closed', () => {
     windows.launcher = null;
   });
+  return launcher;
 }
 
 // Criar Janela Programa
-function createProjectWindow(projectFilePath: string): void {
+async function createProjectWindow(projectFilePath: string, updateProgress: (stage: number) => void, beforeShow: () => void): Promise<void> {
   // Carregar o estado anterior da janela
   const engineWindowState = windowStateKeeper({
     defaultWidth: 1200,
@@ -331,17 +398,7 @@ function createProjectWindow(projectFilePath: string): void {
   // Registrar a janela com o windowStateKeeper
   engineWindowState.manage(windows.main);
 
-  // Carregar modo de desenvolvedor
-  if (isDev) {
-    windows.main?.webContents.openDevTools();
-  }
   console.log('..: createProjectWindow setting loaded:', projectFilePath);
-
-  windows.main.loadURL(
-    isDev
-      ? `http://localhost:5173#engine?path=${encodeURIComponent(projectFilePath)}`
-      : `file://${path.join(__dirname, '../renderer', 'index.html')}#/engine?path=${encodeURIComponent(projectFilePath)}`
-  );
 
   // Detecta quando a janela perde o foco
   // windows.main?.on('blur', () => {
@@ -353,10 +410,6 @@ function createProjectWindow(projectFilePath: string): void {
   //   windows.main?.webContents.send('window-focused');
   // });
 
-  windows.main?.once('ready-to-show', () => {
-    windows.main?.show(); // Show the window when the content has been loaded
-    // updateWindowTitle();
-  });
 
   let closeDecisionPending = false;
   engineWindow.on('close', async (event) => {
@@ -402,6 +455,42 @@ function createProjectWindow(projectFilePath: string): void {
     }
     mainWindowIsClosing = false;
   });
+
+  const contents = engineWindow.webContents;
+  const editorIpc = contents.ipc;
+  const onProgress = (_event: Electron.IpcMainEvent, stage: unknown) => {
+    if (stage === PROJECT_OPEN_STAGE.projectDataLoaded || stage === PROJECT_OPEN_STAGE.visualsPreloaded) updateProgress(stage);
+  };
+  editorIpc.on('project-editor-progress', onProgress);
+  try {
+    const ready = new Promise<void>((resolve, reject) => {
+      const onReady = () => {
+        engineWindow.removeListener('closed', onClosed);
+        contents.removeListener('render-process-gone', onCrash);
+        resolve();
+      };
+      const onClosed = () => reject(new Error('Project editor closed during loading'));
+      const onCrash = () => reject(new Error('Project editor renderer stopped during loading'));
+      engineWindow.once('closed', onClosed);
+      contents.once('render-process-gone', onCrash);
+      contents.ipc.once('project-editor-ready', onReady);
+    });
+    await Promise.all([
+      ready,
+      engineWindow.loadURL(isDev
+        ? `http://localhost:5173#engine?path=${encodeURIComponent(projectFilePath)}`
+        : `file://${path.join(__dirname, '../renderer', 'index.html')}#/engine?path=${encodeURIComponent(projectFilePath)}`),
+    ]);
+    updateProgress(PROJECT_OPEN_STAGE.editorReady);
+    beforeShow();
+    engineWindow.show();
+    if (isDev) contents.openDevTools();
+  } catch (error) {
+    if (!engineWindow.isDestroyed()) engineWindow.destroy();
+    throw error;
+  } finally {
+    editorIpc.removeListener('project-editor-progress', onProgress);
+  }
 }
 
 // Criar Janela de About
@@ -722,6 +811,8 @@ async function handleWindowClose(window: BrowserWindow) {
 async function loadProject(filePath: string) {
   if (projectSwitchInProgress) return;
   projectSwitchInProgress = true;
+  let loadingSplash: BrowserWindow | undefined;
+  let splashTimer: ReturnType<typeof setTimeout> | undefined;
   try {
   recoverImageTransaction(path.dirname(filePath), imageEditorState());
   const projectMetadata = readProjectMetadata(filePath);
@@ -740,20 +831,44 @@ async function loadProject(filePath: string) {
     }
   }
 
-  if (windows.launcher) {
-    console.log('..: Fechando Launcher')
-    // Native closing is animated on Windows. Hide first so restoring the
-    // editor's application menu cannot repaint a strip on the closing launcher.
-    windows.launcher.hide();
-    windows.launcher.close();
-  } else if (windows.main) {
-    console.log('..: Fechando mainWindow')
-    mainWindowIsClosing = await handleWindowClose(windows.main);
+  if (!windows.launcher && windows.main && !await handleWindowClose(windows.main)) return;
 
-    if (!mainWindowIsClosing) {
-      console.log('..: loadProject Fluxo interrompido. O fechamento da janela foi cancelado.');
-      return; // Interrompe o fluxo
+  const launcher = windows.launcher;
+  const startupSplash = windows.splash;
+  const closePreviousScreen = () => {
+    for (const previous of [launcher, startupSplash]) {
+      if (!previous || previous.isDestroyed()) continue;
+      previous.hide();
+      previous.close();
     }
+  };
+  let completedStage = 0;
+  let splashMounted = false;
+  const updateProgress = (stage: number) => {
+    completedStage = Math.max(completedStage, stage);
+    if (splashMounted && loadingSplash && !loadingSplash.isDestroyed()) {
+      loadingSplash.webContents.send('project-loading-progress', completedStage);
+    }
+  };
+  splashTimer = setTimeout(() => {
+    const splash = createSplashSurface();
+    loadingSplash = splash;
+    splash.webContents.ipc.once('project-loading-mounted', () => {
+      splashMounted = true;
+      updateProgress(completedStage);
+      splash.show();
+      closePreviousScreen();
+    });
+    void splash.loadURL(splashUrl(true)).catch(error => {
+      if (splash.isDestroyed()) return;
+      console.warn('Unable to display the project loading screen:', error);
+      splash.destroy();
+    });
+  }, 600);
+
+  if (!launcher && windows.main) {
+    console.log('..: Fechando mainWindow')
+    mainWindowIsClosing = true;
     windows.main.close();
   }
 
@@ -765,20 +880,14 @@ async function loadProject(filePath: string) {
   // source and sandbox paths. The old BrowserWindow is intentionally closed
   // from this flow, so its regular close handler does not clear these.
   await clearWatchers();
-  
-  // cleanAllTargetDir();
-  
-  // Criar o menu a partir do template
-  const menu = Menu.buildFromTemplate(menuTemplate());
-  // Definir o menu da aplicação
-  Menu.setApplicationMenu(menu)
-  
-  // Cria a janela
+  updateProgress(PROJECT_OPEN_STAGE.previousSessionReleased);
+
   console.log('..: loadProject filePath %s received', filePath);
   
   const file = path.basename(filePath);
   const directory = path.dirname(filePath);
-  const { sandboxDirectory } = prepareProjectSandbox(filePath);
+  const sandboxDirectory = await prepareProjectSandboxForOpen(filePath);
+  updateProgress(PROJECT_OPEN_STAGE.sandboxCopied);
   migrateProjectResources(sandboxDirectory, projectMetadata, packageJson.version);
   for (const folder of ['musics', 'sounds'] as const) listAudioAssets(sandboxDirectory, folder);
   setApprovedProjectMigration(filePath, packageJson.version);
@@ -793,11 +902,17 @@ async function loadProject(filePath: string) {
   const cartridgeImage = typeof projectMetadata.cartridgeImage === 'string' ? projectMetadata.cartridgeImage : null;
   updatePreferences('recentProjects', { title: file, path: directory, hasCartridgeImage: Boolean(cartridgeImage), cartridgeImage });
 
-  createProjectWindow(filePath);
+  updateProgress(PROJECT_OPEN_STAGE.resourcesPrepared);
+  await createProjectWindow(filePath, updateProgress, () => {
+    closePreviousScreen();
+    Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate()));
+  });
   } catch (error) {
     console.error('loadProject error', error);
     if (!windows.main && !windows.launcher) createLauncherWindow(null, false);
   } finally {
+    clearTimeout(splashTimer);
+    if (loadingSplash && !loadingSplash.isDestroyed()) loadingSplash.close();
     projectSwitchInProgress = false;
   }
 };
@@ -990,7 +1105,10 @@ ipcMain.on('run-live', async (event, emulatorSettings?: Record<string, unknown>)
   if (!beginBuild()) return;
   console.log('..: run-live requested');
   try {
-    const compileRes = await transcodeAndCompile();
+    const compileRes = await transcodeAndCompile({
+      demoPreview: true,
+      showStartupAnimation: typeof emulatorSettings?.demoShowStartup === 'boolean' ? emulatorSettings.demoShowStartup : undefined,
+    });
 
     if (!buildStopRequested && compileRes && compileRes.gbaPath) {
       // For Play, copy the generated .gba into a temp location and launch that
@@ -1297,7 +1415,7 @@ ipcMain.on('compile-project', async (event)  => {
   }
 });
 
-async function transcodeAndCompile(): Promise<CompileResult> {
+async function transcodeAndCompile(options: { demoPreview?: boolean; showStartupAnimation?: boolean } = {}): Promise<CompileResult> {
   if (!windows.main || !buildControl) throw new Error('No active build session');
   const control = buildControl;
   requestSaveChanges({ source: 'build', persistToOriginal: false, markAsSaved: false });
@@ -1305,7 +1423,12 @@ async function transcodeAndCompile(): Promise<CompileResult> {
   await control.checkpoint();
   const projectDir = directoryPathProject || originalProjectDirectory || '';
   if (!projectDir) throw new Error('No active project directory');
-  const workspace = new BuildWorkspace(path.join(os.tmpdir(), 'gba-studio-temp', 'gba-studio-build'), projectDir);
+  const projectSettings = SettingsController.getInstance().getSettingsData<Record<string, unknown>>('settings');
+  const projectStartupSetting = !Array.isArray(projectSettings) && typeof projectSettings?.demoShowStartup === 'boolean'
+    ? projectSettings.demoShowStartup : true;
+  const showStartupAnimation = options.demoPreview ? options.showStartupAnimation ?? projectStartupSetting : true;
+  const isolatedDemoBuild = options.demoPreview && !showStartupAnimation;
+  const workspace = new BuildWorkspace(path.join(os.tmpdir(), 'gba-studio-temp', isolatedDemoBuild ? 'gba-studio-demo-build' : 'gba-studio-build'), projectDir);
   const config = getBuildConfig();
   let success = false;
   try {
@@ -1315,6 +1438,7 @@ async function transcodeAndCompile(): Promise<CompileResult> {
       transitionAssetDir: path.join(originalProjectDirectory || projectDir, 'assets', 'transitions'),
       cancellation: control, shouldCancel: () => control.cancelled,
       parallel: config?.parallel, includeAssets: true,
+      showStartupAnimation,
       onProgress: (message, messageKey, messageParams) => {
         if (!control.cancelled) sendMainWindowMessage('compile-progress', { status: 'running', message, messageKey, messageParams });
       },

@@ -154,6 +154,10 @@ const Launcher = () => {
   }, [preferencesLoaded]);
 
   useEffect(() => {
+    if (!isLoading) window.electronAPI.send('launcher-ready', null);
+  }, [isLoading]);
+
+  useEffect(() => {
     let active = true;
     void window.electronAPI.getVersionsAPI().then((versions: { projectVersion: string }) => {
       if (active) setVersionAPI(versions.projectVersion);

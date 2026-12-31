@@ -134,6 +134,8 @@ const FloatButttons: React.FC<IFloatButttons> = ({ actions, onResetPanelSize, on
   }, [actions]);
 
   const columnButtonStyle: CSSProperties = {
+    // Keep the map tools below the tour and the application's dialogs.
+    zIndex: 900,
     position: 'absolute',
     insetBlockStart: '15px', // Alinha ao topo do contêiner
     insetBlockEnd: 'auto', // Alinha ao final do Block
@@ -158,7 +160,6 @@ const FloatButttons: React.FC<IFloatButttons> = ({ actions, onResetPanelSize, on
     borderBlock: 'none', // Remover Borda inferior
     paddingLeft: 0,
     paddingRight: 0,
-    zIndex: 1000,
   };
 
   const horizontalButtonStyle = {
@@ -167,6 +168,7 @@ const FloatButttons: React.FC<IFloatButttons> = ({ actions, onResetPanelSize, on
   };
 
   const subMenuStyle: CSSProperties = {
+    zIndex: columnButtonStyle.zIndex,
     position: floatingPosition ? 'fixed' : 'absolute',
     insetBlockStart: floatingPosition ? `var(--gba-world-top, ${floatingPosition.top}px)` : 15,
     insetBlockEnd: 'auto',

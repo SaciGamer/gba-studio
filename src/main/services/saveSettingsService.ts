@@ -93,6 +93,21 @@ export function prepareProjectSandbox(projectFilePath: string): { sandboxDirecto
     return { sandboxDirectory, originalDirectory };
 }
 
+export async function prepareProjectSandboxForOpen(projectFilePath: string): Promise<string> {
+    if (!(await fs.promises.stat(projectFilePath)).isFile()) throw new Error('Project entrypoint is not a file');
+    ensureProjectIdentity(projectFilePath);
+    const originalDirectory = path.resolve(path.dirname(projectFilePath));
+    const { sandboxRoot, sandboxDirectory } = projectSandboxPaths(originalDirectory);
+    await fs.promises.cp(originalDirectory, sandboxDirectory, {
+        recursive: true,
+        dereference: true,
+        filter: source => source === originalDirectory || !source.endsWith('.saving'),
+    });
+    finishProjectSandbox(sandboxRoot, sandboxDirectory, originalDirectory, path.basename(projectFilePath));
+    setCurrentActiveSandboxDirectory(sandboxDirectory, originalDirectory);
+    return sandboxDirectory;
+}
+
 // Requisitar FE para mandar arquivos para o Save
 export function requestSaveChanges(options: SaveOptions = {}) {
     const mergedOptions: SaveOptions = { source: 'save', ...options };
@@ -309,20 +324,26 @@ function emitSaveComplete(options: SaveOptions, success = true) {
 }
 
 function createProjectSandboxDirectory(originalDirectory: string, projectFilename: string): string {
+    const { sandboxRoot, sandboxDirectory } = projectSandboxPaths(originalDirectory);
+    copyDirectoryContents(originalDirectory, sandboxDirectory);
+    finishProjectSandbox(sandboxRoot, sandboxDirectory, originalDirectory, projectFilename);
+    return sandboxDirectory;
+}
+
+function projectSandboxPaths(originalDirectory: string) {
     const sandboxRoot = path.join(os.tmpdir(), 'gba-studio-temp', 'projects');
-    fs.mkdirSync(sandboxRoot, { recursive: true });
+    const sandboxName = `${path.basename(originalDirectory || 'project')}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    return { sandboxRoot, sandboxDirectory: path.join(sandboxRoot, sandboxName) };
+}
+
+function finishProjectSandbox(sandboxRoot: string, sandboxDirectory: string, originalDirectory: string, projectFilename: string) {
+    if (!fs.existsSync(path.join(sandboxDirectory, projectFilename))) {
+        throw new Error('Project copy is incomplete; preserving existing temporary copies');
+    }
 
     const preferences = getPreferences();
     const maxBackups = Number(preferences.tempProjectBackupLimit ?? 5);
     const safeMaxBackups = Number.isFinite(maxBackups) && maxBackups >= 0 ? Math.floor(maxBackups) : 5;
-
-    const sandboxName = `${path.basename(originalDirectory || 'project')}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    const sandboxDirectory = path.join(sandboxRoot, sandboxName);
-    fs.mkdirSync(sandboxDirectory, { recursive: true });
-    copyDirectoryContents(originalDirectory, sandboxDirectory);
-    if (!fs.existsSync(path.join(sandboxDirectory, projectFilename))) {
-        throw new Error('Project copy is incomplete; preserving existing temporary copies');
-    }
 
     if (safeMaxBackups >= 0) {
         const entries = removableProjectSandboxes(sandboxRoot, [sandboxDirectory, originalDirectory])
@@ -336,8 +357,6 @@ function createProjectSandboxDirectory(originalDirectory: string, projectFilenam
             }
         }
     }
-
-    return sandboxDirectory;
 }
 
 function copySandboxToOriginalProject(activeProjectDirectory: string) {

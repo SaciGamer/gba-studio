@@ -80,6 +80,7 @@ export interface IMainSettings extends IBaseSettings {
     };
     controls?: Object[];
     demoShowMenu?: boolean;
+    demoShowStartup?: boolean;
     demoShowFPS?: boolean;
     demoShowCPU?: boolean;
     demoFilter?: string;

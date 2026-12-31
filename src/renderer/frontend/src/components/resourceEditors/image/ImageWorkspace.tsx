@@ -157,7 +157,10 @@ export default function ImageWorkspace({ inline }: { inline: boolean }) {
     const ctx = icon.getContext('2d')!;
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(preview, 0, 0, icon.width, icon.height);
-    session.thumbnails.set(item.id, icon.toDataURL('image/png'));
+    const thumbnail = icon.toDataURL('image/png');
+    if (session.thumbnails.get(item.id) === thumbnail) return;
+    session.thumbnails.set(item.id, thumbnail);
+    session.update();
   }, [item.id, frame, session, staged, rendering]);
 
   useEffect(() => { if (d.textAt) collapse(false); }, [d.textAt]);

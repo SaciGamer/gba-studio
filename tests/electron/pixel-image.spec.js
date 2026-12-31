@@ -84,6 +84,12 @@ test('saves multiple drawings together and reopens a layered asset', async ({}, 
     await next.getByText('Pôr do sol #1%').first().click();
     await button(next, 'Edit Image').click();
     await expect(canvas(next)).toBeVisible();
+    const clouds = workspace(next).locator('.pixel-library-row').filter({ hasText: 'Clouds' });
+    await expect(clouds.locator('img')).toBeVisible();
+    await clouds.click();
+    await expect(clouds).toHaveAttribute('aria-current', 'true');
+    await expect(clouds.locator('img')).toHaveAttribute('src', /^data:image\/png/);
+    await workspace(next).locator('.pixel-library-row').filter({ hasText: 'Pôr do sol #1%' }).click();
     await expect(workspace(next).locator('.pixel-title')).toHaveText('Pôr do sol #1%');
     await button(workspace(next), 'Back').click();
     await expect(workspace(next)).toBeHidden();

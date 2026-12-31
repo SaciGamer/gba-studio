@@ -155,7 +155,9 @@ Game::Game() : running(true) {
 #endif
 
     // show_start_screen();
+#if !defined(GBA_STUDIO_SHOW_STARTUP_ANIMATION) || GBA_STUDIO_SHOW_STARTUP_ANIMATION
     start_screen_anim();
+#endif
     // Preserve the startup's white backdrop. Apply the project default only
     // after startup finishes, before the first scene can run any events.
     const Settings* background_settings = get_settings();
@@ -397,6 +399,9 @@ void Game::render() {
     // - Background scrolling
     // - UI rendering
 
+#if GBA_STUDIO_FEATURE_HBE && GBA_STUDIO_FEATURE_DIALOGUE
+    HbeManager::instance().clear_spotlight_ui_mask();
+#endif
     // Aqui atualiza sprites ou backgrounds
 #if GBA_STUDIO_FEATURE_SHOOTER && !defined(GBA_STUDIO_NATIVE_SCENE_LIFECYCLE)
     if(!ExecutionPause::paused.world)
@@ -415,6 +420,7 @@ void Game::render() {
 #endif
 #if GBA_STUDIO_FEATURE_DIALOGUE
     DialogueManager::instance().render();
+    DialogueManager::instance().sync_screen_fade();
 #if GBA_STUDIO_FEATURE_HBE
     HbeManager::instance().update_spotlight_dialogue();
 #endif

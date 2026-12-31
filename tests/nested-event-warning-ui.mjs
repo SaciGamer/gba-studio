@@ -6,6 +6,7 @@ import { build } from 'esbuild';
 import { chromium } from 'playwright';
 
 const frontend = path.resolve('src/renderer/frontend/src');
+const layoutOnly = process.argv.includes('--layout-only');
 const result = await build({ stdin: { resolveDir: frontend, loader: 'tsx', contents: `
 import React,{useState}from'react';import{createRoot}from'react-dom/client';import{ConfigProvider,theme}from'antd';import{I18nProvider}from'./i18n/I18n';import CollapseEventManager from'./components/events/CollapseEventManager';
 const leaf={id:'leaf',command:'EVENT_CALL_SCRIPT',args:{scriptId:'',__collapse:true}};
@@ -29,6 +30,61 @@ try {
     await page.locator('[data-reference-event="leaf"]').waitFor();
     for (const width of [360, 280]) {
       await page.locator('#inspector').evaluate((node, width) => node.style.width = width + 'px', width);
+      const eventArrow = await page.locator('.gba-event-header svg[data-icon="right"]').first().boundingBox();
+      const branchArrows = await page.locator('.ant-collapse-expand-icon svg[data-icon="right"]').all();
+      assert.equal(branchArrows.length, 4);
+      for (const arrow of branchArrows) {
+        const { width, height } = await arrow.boundingBox();
+        assert.equal(width, eventArrow.width);
+        assert.equal(height, eventArrow.height);
+      }
+      const dragHandle = 'button[aria-label^="Reorder "]';
+      for (const header of await page.locator('.ant-collapse-header')
+        .filter({ has: page.locator(dragHandle) }).all()) {
+        const handle = await header.locator(dragHandle).boundingBox();
+        const options = await header.getByRole('button', { name: 'Event options', exact: true }).boundingBox();
+        assert.equal(handle.height, options.height, 'Drag handle and event options have the same height');
+        assert.ok(handle.width < handle.height, 'Drag handle keeps its compact width');
+      }
+      for (const direction of ['rtl', 'ltr']) {
+        await page.locator('#inspector').evaluate((node, direction) => node.dir = direction, direction);
+        const rows = await page.locator('[data-reference-event]').evaluateAll(nodes =>
+          nodes.map(node => {
+            const { left, right } = node.closest('.ant-collapse-item').getBoundingClientRect();
+            return { left, right };
+          }));
+        assert.equal(rows.length, 3);
+        const [root, firstSubevent, ...deeperRows] = rows;
+        const endInset = direction === 'ltr' ? root.right - firstSubevent.right : firstSubevent.left - root.left;
+        const startInset = direction === 'ltr' ? firstSubevent.left - root.left : root.right - firstSubevent.right;
+        assert.ok(startInset > 2, `The first subevent keeps its center-side indentation in ${direction}`);
+        assert.equal(endInset, startInset, `The first subevent also keeps its outer indentation in ${direction}`);
+        const start = row => direction === 'ltr' ? row.left : -row.right;
+        const end = row => direction === 'ltr' ? row.right : row.left;
+        let previous = firstSubevent;
+        for (const row of deeperRows) {
+          assert.equal(end(row), end(firstSubevent), `Deeper subevents share the first subevent's outer edge in ${direction}`);
+          assert.ok(start(row) > start(previous), `Indentation increases toward the center in ${direction}`);
+          previous = row;
+        }
+        for (const [branch, event] of [['outer', firstSubevent], ['inner', deeperRows[0]]]) {
+          const zoneSelector = `[data-event-drop-zone="list:${branch}:then"]`;
+          const dropZone = await page.locator(zoneSelector).boundingBox();
+          const addEvent = page.locator(`${zoneSelector} + *`)
+            .getByRole('button', { name: /Add Event/ });
+          const { x, width } = await addEvent.boundingBox();
+          const button = { left: x, right: x + width };
+          assert.equal(dropZone.x, event.left, `Drop zone starts at the subevent edge in ${direction}`);
+          assert.equal(dropZone.x + dropZone.width, event.right, `Drop zone spans the full subevent width in ${direction}`);
+          assert.equal(start(button), start(event), `Add Event keeps the subevent's center-side edge in ${direction}`);
+          const buttonInset = direction === 'ltr' ? end(event) - end(button) : end(button) - end(event);
+          if (branch === 'outer') {
+            assert.equal(buttonInset, 0, `First-level Add Event shares the branch's existing outer inset in ${direction}`);
+          } else {
+            assert.ok(buttonInset > 0, `Deeper Add Event is inset on the outer side in ${direction}`);
+          }
+        }
+      }
       const notifications = await page.locator('.gba-event-list .ant-collapse-header .ant-badge-count').evaluateAll(nodes => nodes.map(node => {
         const badge = node.getBoundingClientRect(), header = node.closest('.ant-collapse-header').getBoundingClientRect();
         const hit = document.elementFromPoint(badge.x + badge.width / 2, badge.y + 2);
@@ -42,6 +98,11 @@ try {
       }
     }
     await page.screenshot({ path: path.join(os.tmpdir(), `gba-nested-warning-${dark ? 'dark' : 'light'}.png`) });
+    if (layoutOnly) {
+      assert.deepEqual(errors, []);
+      await page.close();
+      continue;
+    }
     await page.evaluate(() => window.replaceEvents([{id:'fade',command:'EVENT_FADE_IN',args:{speed:2,__automatic:true,__comment:true}}]));
     await page.locator('[data-reference-event="fade"]').waitFor();
     const fadeHeader = page.locator('[data-reference-event="fade"]').locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," ant-collapse-header ")][1]');
@@ -67,5 +128,5 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
   }
-  console.log('Nested event and branch badges anchor to their own title corner without clipping, in light/dark and narrow inspectors.');
+  console.log('Nested event edges and header badges passed in light/dark and narrow inspectors.');
 } finally { await browser.close(); }

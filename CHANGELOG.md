@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Localized guided tours for opening the bundled sample and getting started with
+  a new project, plus an illustrated keyboard shortcut reference.
+- Project opening progress for slower loads, from preparing the working copy
+  through loading project data and preloading editor visuals.
+- An emulator preview option to skip the ROM startup animation during iteration.
+- Optional aliases for UI events and scene, actor, trigger or script context in
+  the Destroy UI source picker.
 - A built-in Image Editor with pixel brushes, selection and transform tools,
   layers, masks, indexed palettes and live flattened and GBA previews.
 - Editable `.gbaimage` sources for backgrounds, sprite sheets and other graphics.
@@ -55,6 +62,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The world grid follows camera movement during panning and zooming. Scene event
+  panels load on demand and can reuse recently opened sections.
+- Sprite animation previews and builds reuse visually identical frames after
+  conversion to GBA colors while preserving animation order.
+- Release downloads use consistent platform and architecture names for installers
+  and standalone packages.
 - Generated TypeScript build caches and project backup files are excluded from
   version control.
 - Game Data Save and Game Data Load execute their own action branches; the
@@ -85,6 +98,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Play reloads the current preview ROM when a new build replaces it at the same
+  URL.
+- Dialogue reveal reuses rendered sprites between updates. Spotlight masks
+  follow the visible dialogue and UI sprites, and dialogue visibility stays in
+  sync with screen fades.
 - The Boy Picture sample uses zero-based menu results consistently in its While
   condition and Switch branches.
 - Local variable selections no longer disappear during automatic reference repair.

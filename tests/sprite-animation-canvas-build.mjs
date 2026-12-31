@@ -74,6 +74,29 @@ try{
  const overOam = { ...resource, playerAnimationStates: [{ id: 'normal', animations: [
   { id: 'idle', canvasFrames: [{ id: 'over', width: 8, height: 4128, pieces: [] }] }
  ] }] };
+ for (const orientation of ['horizontal', 'vertical']) {
+  const packed = structuredClone(resource);
+  packed.id = 'packed-' + orientation;
+  packed.playerAnimationStripOrientation = orientation;
+  const frame = (id, x, pieces = [{ ...piece, x }]) => ({ id, width: 80, height: 16, pieces });
+  const images = [frame('a', 0), frame('b', 8), frame('c', 68), frame('d', 0, [])];
+  packed.playerAnimationStates = [{ id: 'normal', flipRightToCreateLeftFacingFrames: false, animations: [
+   { id: 'idle', type: 'idle', canvasFrames: [0, 2, 1, 3, 0, 1, 3, 2].map((index, step) =>
+    ({ ...images[index], id: 'step-' + step })) },
+   { id: 'other', type: 'idle', canvasFrames: [{ ...images[1], id: 'other-b' }] },
+  ] }];
+  await materializeSpriteCanvas(packed, source, path.join(output, 'graphics'), magick);
+  const result = packed.__spriteCanvas;
+  const parts = result.partsColumns * result.partsRows;
+  assert.ok(parts > 1);
+  assert.deepEqual(result.animations.map(animation => animation.frames),
+   [[0, 1, 2, 3, 0, 2, 3, 1].map(index => index * parts), [2 * parts]]);
+  const sheet = fs.readFileSync(path.join(output, 'graphics', result.graphicsName + '.bmp'));
+  assert.equal(sheet.readInt32LE(18), result.frameWidth * (orientation === 'horizontal' ? 4 * parts : 1));
+  assert.equal(sheet.readInt32LE(22), result.frameHeight * (orientation === 'vertical' ? 4 * parts : 1));
+  const packedHeader = builder.processResourceObject(packed).headerContent.toString();
+  assert.ok(packedHeader.includes('FRAMES[] = { ' + result.animations[0].frames.join(', ') + ' }'));
+ }
  await materializeSpriteCanvas(overOam, source, path.join(output, 'graphics'), magick);
  assert.equal(overOam.__spriteCanvas.partsColumns * overOam.__spriteCanvas.partsRows, 129);
  const fullOam = { ...resource, playerAnimationStates: [{ id: 'normal', animations: [

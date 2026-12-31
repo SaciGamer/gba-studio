@@ -2261,7 +2261,7 @@ const openMusicLibrary = async (electronApp, { expectBeatEditor = true } = {}) =
   const engine = electronApp.windows().find(page => page.url().includes('#engine'));
   if (!engine) throw new Error('The Engine window did not open.');
   engine.setDefaultTimeout(5_000);
-  await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 60_000 });
+  await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 60_000 });
   const workspaceMenu = engine.locator('.ant-dropdown-trigger').first();
   await expect(workspaceMenu).toBeVisible({ timeout: 60_000 });
   await expect(workspaceMenu).toBeEnabled();
@@ -9862,7 +9862,7 @@ test('records a physical Windows microphone take and previews it', async () => {
     const engine = electronApp.windows().find(page => page.url().includes('#engine'));
     if (!engine) throw new Error('The Engine window did not open for physical microphone capture.');
     engine.setDefaultTimeout(10_000);
-    await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
     await engine.locator('.ant-dropdown-trigger').first().click();
     await engine.getByRole('menuitem').filter({ hasText: /m.sic/i }).click();
     await engine.getByRole('button', { name: /^(Create music|Criar m.sica)$/ }).click();

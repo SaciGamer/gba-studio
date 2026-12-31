@@ -15,7 +15,9 @@ import { PaletteSwatch } from '../PaletteSwatch';
 import { isModalOpen } from '@/utils/isModalOpen';
 import { defaultSfxParameters, generateSfx, encodePcm16Wav } from '@/utils/sfxGenerator';
 import { AudioOutlined, FolderOpenOutlined, PlayCircleOutlined, PlusOutlined, StopOutlined, UndoOutlined } from '@/components/common/EditorIcons';
+import { usePanelActionTooltip } from '@/components/common/PanelSearchButton';
 import { App, Button, Card, Divider, Drawer, Dropdown, Empty, Flex, Image, Input, List, Segmented, Space, Spin, Switch, Tag, theme, Tooltip, Typography } from 'antd';
+import { Plus } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { getLanguageDirection, useI18n } from '@/i18n/I18n';
@@ -99,6 +101,7 @@ function PaletteGrid({ colors, editable, onChange }: { colors: string[]; editabl
 }
 
 function PaletteEditor() {
+  const headerActionTooltip = usePanelActionTooltip();
   const { token } = theme.useToken();
   const { message, modal } = App.useApp();
   const { t, language } = useI18n();
@@ -222,7 +225,16 @@ function PaletteEditor() {
       onLibraryBackgroundClick={deselectPaletteOnBlank}
       searchOpen={searchOpen}
       onToggleSearch={() => { setSearchOpen(previous => !previous); if (searchOpen) setSearch(''); }}
-      libraryActions={<><Tooltip title={t("music.interface.create16ColorPalette")}><Button aria-label={t("music.interface.create16ColorPalette")} icon={<PlusOutlined />} size="small" type="text" onClick={createPalette} /></Tooltip><Tooltip title={t("music.interface.resetSelectedPaletteToDefault")}><Button aria-label={t("music.interface.resetSelectedPaletteToDefault")} disabled={draft.custom} icon={<UndoOutlined />} size="small" type="text" onClick={resetPalette} /></Tooltip></>}
+      libraryActions={<>
+        <Tooltip {...headerActionTooltip} title={t("music.interface.create16ColorPalette")}>
+          <Button aria-label={t("music.interface.create16ColorPalette")} icon={<PlusOutlined />} size="small" type="text" onClick={createPalette} />
+        </Tooltip>
+        <Tooltip {...headerActionTooltip} title={t("music.interface.resetSelectedPaletteToDefault")}>
+          <span style={{ display: 'inline-flex' }}>
+            <Button aria-label={t("music.interface.resetSelectedPaletteToDefault")} disabled={draft.custom} icon={<UndoOutlined />} size="small" type="text" onClick={resetPalette} />
+          </span>
+        </Tooltip>
+      </>}
       library={<>{searchOpen && <Input allowClear value={search} placeholder={t("world.library.search")} onChange={event => setSearch(event.target.value)} style={{ marginBottom: 8, background: token.colorBgBase }} />}<List size="small" split={false} dataSource={visiblePalettes} renderItem={(palette, index) => <React.Fragment key={palette.id}>
         {(index === 0 || Boolean(palette.custom) !== Boolean(visiblePalettes[index - 1].custom)) && <Divider orientation={groupAlignment} plain style={{ margin: '8px 0' }}>{t(palette.custom ? 'resources.paletteGroupCustom' : 'resources.paletteGroupDefault')}</Divider>}
         <List.Item onClick={() => selectPalette(palette.id)} style={{ cursor: 'pointer', borderRadius: token.borderRadius, paddingInline: 8, background: palette.id === selectedId ? token.colorPrimaryBg : undefined }}><Flex align="center" justify="space-between" style={{ width: '100%', minWidth: 0 }}><Flex align="center" gap={8} style={{ minWidth: 0 }}><span aria-label={t("music.interface.palettePreview", { value0: String(palette.name) })} style={{ width: 30, height: 30, flex: '0 0 30px', display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gridTemplateRows: 'repeat(4, 1fr)', overflow: 'hidden', border: '1px solid #888', borderRadius: 2 }}>{palette.colors.slice(0, 16).map((color, index) => <i key={index} style={{ background: color }} />)}</span><Typography.Text ellipsis>{palette.name}</Typography.Text></Flex></Flex></List.Item></React.Fragment>} /></>}
@@ -238,6 +250,7 @@ function PaletteEditor() {
 }
 
 function AssetLibraryAssetsEditor({ kind, musicWorkspaceMode = false }: { kind: Exclude<AssetEditorKind, 'palettes'>; musicWorkspaceMode?: boolean }) {
+  const headerActionTooltip = usePanelActionTooltip();
   const { token } = theme.useToken();
   const { message, modal } = App.useApp();
   const { t, language } = useI18n();
@@ -968,7 +981,11 @@ function AssetLibraryAssetsEditor({ kind, musicWorkspaceMode = false }: { kind: 
         { key: 'XM', label: t('music.create.xm'), title: t('music.create.xmHelp') },
         { key: 'S3M', label: t('music.create.s3m'), title: t('music.create.moduleHelp') },
         { key: 'IT', label: t('music.create.it'), title: t('music.create.moduleHelp') },
-      ], onClick: ({ key }) => { if (['MOD', 'XM', 'S3M', 'IT'].includes(key)) void createNewBeat(key as EditableTrackerFormat); } }}><Button size="small" type="primary" icon={<PlusOutlined />}>{t("music.interface.newMusic")}</Button></Dropdown> : !musicWorkspaceMode && kind === 'sounds' ? <Tooltip title={t('sfx.generate')} color={token.colorBorder}><Button size="small" type="text" aria-label={t('sfx.generate')} icon={<PlusOutlined />} style={{ padding: 4, borderRadius: token.borderRadius, color: '#fff' }} onClick={() => { void createNewSfx(); }} /></Tooltip> : undefined}
+      ], onClick: ({ key }) => { if (['MOD', 'XM', 'S3M', 'IT'].includes(key)) void createNewBeat(key as EditableTrackerFormat); } }}><Button size="small" type="primary" icon={<PlusOutlined />}>{t("music.interface.newMusic")}</Button></Dropdown> : !musicWorkspaceMode && kind === 'sounds' ? (
+        <Tooltip {...headerActionTooltip} title={t('sfx.generate')}>
+          <Button type="text" size="small" aria-label={t('sfx.generate')} icon={<Plus size="1em" aria-hidden />} onClick={() => { void createNewSfx(); }} />
+        </Tooltip>
+      ) : undefined}
       hideLibrary={musicWorkspaceMode}
       hideHeader={musicWorkspaceMode}
       library={musicWorkspaceMode ? null : <>

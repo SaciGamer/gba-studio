@@ -40,10 +40,19 @@ try {
   const releaseAssets = path.join(temporary, 'release-assets');
   const collected = run('scripts/collect-release-assets.mjs', artifactsRoot, releaseAssets);
   assert.equal(collected.status, 0, collected.stderr || collected.stdout);
-  assert.equal(fs.readdirSync(releaseAssets).length, 19);
-  assert.ok(fs.existsSync(path.join(releaseAssets, 'windows-x86-app-standalone.exe')));
-  assert.ok(fs.existsSync(path.join(releaseAssets, 'windows-x64-build-manifest.json')));
-  assert.ok(fs.existsSync(path.join(releaseAssets, 'linux-x64-checksums-sha256.txt')));
+  assert.deepEqual(fs.readdirSync(releaseAssets).sort(), [
+    'gba-studio-linux-x64-installer.AppImage',
+    'gba-studio-linux-x64-installer.deb',
+    'gba-studio-linux-x64-installer.snap',
+    'gba-studio-macos-x64-installer.dmg',
+    'gba-studio-macos-x64-installer.zip',
+    'gba-studio-windows-x64-installer.exe',
+    'gba-studio-windows-x64-installer.zip',
+    'gba-studio-windows-x64-standalone.exe',
+    'gba-studio-windows-x86-installer.exe',
+    'gba-studio-windows-x86-installer.zip',
+    'gba-studio-windows-x86-standalone.exe',
+  ]);
 
   fs.appendFileSync(path.join(artifactsRoot, 'gba-studio-linux-x64', 'app.AppImage'), 'tampered');
   const tampered = run('scripts/verify-build-artifacts.mjs', artifactsRoot, version, commit);

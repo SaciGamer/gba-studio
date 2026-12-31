@@ -44,6 +44,8 @@ export interface TranscodeOptions {
   outputDir?: string;
   projectName?: string;
   includeAssets?: boolean;
+  /** Set only for the editor's isolated Run Live ROM. Normal/export builds keep startup enabled. */
+  showStartupAnimation?: boolean;
 }
 
 export interface TranscodeResult {

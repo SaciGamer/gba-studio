@@ -20,15 +20,17 @@ import { EEvents, getEventLabel } from "./interfaces/IEvents";
 import MenuEventItem from "./MenuEventItem";
 import PanelEvents from "./PanelEvents";
 import SelectNewEvent from "./SelectNewEvent";
-import { EVENT_LIST_STYLE, EVENT_ROOT_DEPTH, getChildEventDepth, getEventBorderStyle, getEventDepthColor } from "./EventColors";
+import { EVENT_BORDER_WIDTH, EVENT_LIST_STYLE, EVENT_ROOT_DEPTH, getChildEventDepth, getEventBorderStyle, getEventDepthColor } from "./EventColors";
 import { motionEventTitle } from './motionEventTitle';
 import usePreparedEventClipboard from './usePreparedEventClipboard';
 import { EVENT_BRANCHES, cloneEventTree, eventInsertionError, findEventLocation, insertEvent, type EventDestination } from './eventTree';
 import { mergeEventArgs } from '../../../../../shared/events/sceneReferenceCleanup';
 import { EventEditorPermissions, EventFields, useEventEditorPermissions } from './EventEditorPermissions';
+import { SceneEventActivity } from './SceneEventActivity';
 import { applyPrefabEventOverrides, updatePrefabEventOverrides } from '../../../../../shared/prefabInstances';
 
 const COLLAPSED_EVENT_ROW_HEIGHT = 48;
+const NESTED_EVENT_INLINE_PADDING = 8;
 
 // DragOverlay is positioned against the source's initial rectangle. Keep that
 // same origin when the live placeholder moves or changes nesting level.
@@ -57,11 +59,11 @@ type EventDragPreview = {
 
 const EventDragContext = createContext<EventDragPreview | null>(null);
 
-function EventCollapseChevron({ expanded, style }: { expanded: boolean; style?: React.CSSProperties }) {
+export function EventCollapseChevron({ expanded, style, className }: { expanded: boolean; style?: React.CSSProperties; className?: string }) {
   const { language } = useI18n();
   const isRtl = getLanguageDirection(language) === 'rtl';
   const Chevron = isRtl ? LeftOutlined : RightOutlined;
-  return <Chevron style={{ ...style, transition: 'transform 180ms ease-in-out', transform: expanded ? `rotate(${isRtl ? -90 : 90}deg)` : undefined }} />;
+  return <Chevron className={className} style={{ fontSize: 10, ...style, transition: 'transform 180ms ease-in-out', transform: expanded ? `rotate(${isRtl ? -90 : 90}deg)` : undefined }} />;
 }
 
 function EventHeaderTitle({ title, color }: { title: string; color: string }) {
@@ -109,6 +111,7 @@ interface SortableEventHeaderProps {
 
 function NestedEventDragHandle({ event, title, color, isExpanded, isRenaming, renameValue, onRenameChange, onRenameCommit }: { event: IScriptsElement; title: string; color: string; isExpanded: boolean; isRenaming: boolean; renameValue: string; onRenameChange: (value: string) => void; onRenameCommit: () => void }) {
   const { t } = useI18n();
+  const { token } = theme.useToken();
   const { structureLocked } = useEventEditorPermissions();
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: event.id, disabled: structureLocked });
   const activeDrag = useContext(EventDragContext);
@@ -184,12 +187,13 @@ function NestedEventDragHandle({ event, title, color, isExpanded, isRenaming, re
         onClick={(mouseEvent) => mouseEvent.stopPropagation()}
         style={{
           color,
+          height: token.controlHeight,
           opacity: !activeDrag && isHovered ? 1 : 0,
           pointerEvents: !activeDrag && isHovered ? 'auto' : 'none',
           transition: 'opacity 120ms ease-in-out',
         }}
       />
-      <EventCollapseChevron expanded={isExpanded} style={{ fontSize: 10 }} />
+      <EventCollapseChevron expanded={isExpanded} />
       {isRenaming ? <Input style={{ minWidth: 0, flex: 1 }} size="small" variant="borderless" autoFocus value={renameValue} placeholder={getEventLabel(event.command, t)} onChange={e => onRenameChange(e.target.value)} onBlur={onRenameCommit} onPressEnter={onRenameCommit} onClick={e => e.stopPropagation()} /> : <EventHeaderTitle color={color} title={title} />}
     </Flex>
   );
@@ -232,6 +236,7 @@ function SortableEventHeader({
   onRenameCommit,
 }: SortableEventHeaderProps) {
   const { t } = useI18n();
+  const { token } = theme.useToken();
   const { structureLocked } = useEventEditorPermissions();
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: event.id, disabled: structureLocked });
   const activeDrag = useContext(EventDragContext);
@@ -321,13 +326,14 @@ function SortableEventHeader({
         type="text"
         onClick={(mouseEvent) => mouseEvent.stopPropagation()}
         style={{
+          height: token.controlHeight,
           opacity: !activeDrag && showDragHandle ? 1 : 0,
           pointerEvents: !activeDrag && showDragHandle ? "auto" : "none",
           transition: "opacity 120ms ease-in-out",
           touchAction: 'none',
         }}
       />
-      <EventCollapseChevron expanded={isExpanded} style={{ fontSize: 10 }} />
+      <EventCollapseChevron expanded={isExpanded} />
       {isRenaming ? <Input style={{ minWidth: 0, flex: 1 }} size="small" variant="borderless" autoFocus value={renameValue} placeholder={getEventLabel(event.command, t)} onChange={e => onRenameChange(e.target.value)} onBlur={onRenameCommit} onPressEnter={onRenameCommit} onClick={e => e.stopPropagation()} /> : <EventHeaderTitle color={titleColor} title={title} />}
     </Flex>
   );
@@ -367,7 +373,7 @@ function ActiveEventDragOverlay({
     <div data-event-drag-preview style={{ ...getEventBorderStyle(depth, false, token.colorBorder), background: token.colorBgElevated, padding: '6px 10px', boxSizing: 'border-box', width: activeDrag?.width ?? 240, height: activeDrag?.height ?? COLLAPSED_EVENT_ROW_HEIGHT, display: 'flex', alignItems: 'center', pointerEvents: 'none' }}>
       <Flex className="gba-event-header" align="center" gap={6} style={activeDrag?.titleTypography}>
         <HolderOutlined style={{ color }} />
-        <EventCollapseChevron expanded={false} style={{ fontSize: 10, color }} />
+        <EventCollapseChevron expanded={false} style={{ color }} />
         <EventHeaderTitle color={color} title={title} />
       </Flex>
     </div>
@@ -390,9 +396,10 @@ export default function CollapseEventManager(parameters: CollapseEventProps) {
   // const {elementSelected, setElementSelected} = useElementContext();
 
   const { setScenes, scenes, elementSelected, setElementSelected, settingUtils, userSettings, setUserSettings } = useAppContexts();
+  const sceneEventActive = useContext(SceneEventActivity);
   const preparedClipboard = usePreparedEventClipboard();
   const [addDestination, setAddDestination] = useState<EventDestination | null>(null);
-  useEffect(() => { setAddDestination(null); }, [elementSelected?.id, settingUtils.activeSceneObject?.id]);
+  useEffect(() => { setAddDestination(null); }, [elementSelected?.id, settingUtils.activeSceneObject?.id, sceneEventActive]);
   const [dragDestination, setDragDestination] = useState<EventDestination | null>(null);
   const [activeDrag, setActiveDrag] = useState<EventDragPreview | null>(null);
   const anchorEventPreview = useMemo(createEventPreviewAnchor, [activeDrag?.id]);
@@ -427,8 +434,8 @@ export default function CollapseEventManager(parameters: CollapseEventProps) {
   const focusedEvent = savedFocus ? findEventLocation(rootScripts, savedFocus)?.event : undefined;
   const focusedId = focusedEvent && EVENT_BRANCHES[focusedEvent.command] ? focusedEvent.id : undefined;
   useEffect(() => {
-    if (savedFocus && !focusedId) setUserSettings(previous => ({ ...previous, eventEditorFocus: { ...previous.eventEditorFocus, [focusKey]: undefined }, _saved: false }));
-  }, [savedFocus, focusedId, focusKey, setUserSettings]);
+    if (sceneEventActive && savedFocus && !focusedId) setUserSettings(previous => ({ ...previous, eventEditorFocus: { ...previous.eventEditorFocus, [focusKey]: undefined }, _saved: false }));
+  }, [sceneEventActive, savedFocus, focusedId, focusKey, setUserSettings]);
   const toggleMaximize = (id: string) => {
     setUserSettings(previous => ({ ...previous, eventEditorFocus: { ...previous.eventEditorFocus, [focusKey]: focusedId === id ? undefined : id }, _saved: false }));
   };
@@ -440,7 +447,7 @@ export default function CollapseEventManager(parameters: CollapseEventProps) {
     persistScripts(visit(rootScripts));
   };
   const [dismissedReferenceRequest, setDismissedReferenceRequest] = useState<number>();
-  const referenceEventId = settingUtils.referenceTarget?.requestId === dismissedReferenceRequest ? undefined : settingUtils.referenceTarget?.eventId;
+  const referenceEventId = !sceneEventActive || settingUtils.referenceTarget?.requestId === dismissedReferenceRequest ? undefined : settingUtils.referenceTarget?.eventId;
   const containsReference = (event: IScriptsElement): boolean => Boolean(referenceEventId && (event.id === referenceEventId
     || event.children?.then?.some(containsReference) || event.children?.else?.some(containsReference)));
   const previewScripts = useMemo(() => {
@@ -473,7 +480,7 @@ export default function CollapseEventManager(parameters: CollapseEventProps) {
     return () => window.clearTimeout(timer);
   }, [settingUtils.referenceTarget?.requestId, referenceEventId, focusKey, rootScripts]);
   const persistScripts = (updatedScripts: IScriptsElement[]) => {
-    if (parameters.disabled) return;
+    if (parameters.disabled || !sceneEventActive) return;
     if (parameters.parametersOnly) updatedScripts = applyPrefabEventOverrides(rootScripts, updatePrefabEventOverrides(rootScripts, rootScripts, updatedScripts));
     if (parameters.onScriptsChange) {
       parameters.onScriptsChange(updatedScripts);
@@ -715,19 +722,27 @@ export default function CollapseEventManager(parameters: CollapseEventProps) {
     const branchKeys = events.filter(item => (expanded(item) || containsReference(item)) && !item.args?.__comment).map(item => item.id);
     const branchKey = `${script.id}-${branch}-content`;
     const branchCollapsed = !events.some(containsReference) && (localBranches[`${script.id}:${branch}`] ?? script.children?.[`${branch}Collapsed` as 'thenCollapsed' | 'elseCollapsed'] ?? false);
+    // Align the outer edge while keeping the indentation toward the center.
+    const firstBranchLevel = depth === EVENT_ROOT_DEPTH;
+    const outlineInset = firstBranchLevel ? 0 : EVENT_BORDER_WIDTH;
     return (
       <Collapse
         key={branchKey}
         size="small"
+        expandIcon={({ isActive }) => <EventCollapseChevron expanded={Boolean(isActive)} />}
         activeKey={branchCollapsed ? [] : [branchKey]}
         onChange={(keys) => updateIfBranchCollapse(script.id, branch, !(Array.isArray(keys) ? keys.includes(branchKey) : keys === branchKey))}
-        style={EVENT_LIST_STYLE}
+        style={{
+          ...EVENT_LIST_STYLE,
+          marginInlineEnd: firstBranchLevel ? undefined : -(token.paddingSM + NESTED_EVENT_INLINE_PADDING + outlineInset),
+        }}
         items={[{
           key: branchKey,
           style: getEventBorderStyle(childDepth),
+          styles: firstBranchLevel ? undefined : { body: { paddingInlineEnd: 0 } },
           label: <AttentionLabel count={countEventAttention(events)} label={<span style={{ color: childColor }}>{label}</span>} />,
           children: (
-            <Flex vertical gap={4}>
+            <Flex vertical gap={4} style={{ marginInlineEnd: -outlineInset }}>
               <SortableContext items={events.map(child => child.id)} strategy={verticalListSortingStrategy}>
                 <Collapse
                   size="small"
@@ -745,7 +760,7 @@ export default function CollapseEventManager(parameters: CollapseEventProps) {
                   },
                   extra: <MenuEventItem maximized={focusedId === child.id} onToggleMaximize={EVENT_BRANCHES[child.command] ? toggleMaximize : undefined} events={events} hasClipboard={Boolean(preparedClipboard)} pasteError={pasteError(child.id)} onPaste={pasteEvent} onAdd={addEventAt} event={child} onRemove={(id) => updateIfBranch(script.id, branch, current => current.filter(item => item.id !== id))} onDuplicate={(id) => updateIfBranch(script.id, branch, current => duplicateInList(current, id))} onRename={startRename} onToggleDisable={(id) => updateIfBranch(script.id, branch, current => current.map(item => item.id === id ? { ...item, args: { ...item.args, __comment: !item.args?.__comment } } : item))} />,
                   children: (
-                    <Flex vertical gap={6} style={{ padding: '6px 8px' }}>
+                    <Flex vertical gap={6} style={{ paddingBlock: 6, paddingInline: NESTED_EVENT_INLINE_PADDING }}>
                       <EventFields><PanelEvents event={child} customTitle={() => undefined} switchValueType={switchValueType} onValueChange={(id, args) => updateIfBranch(script.id, branch, current => current.map(item => item.id === id ? { ...item, args: mergeEventArgs(item.args ?? {}, args) } : item))} /></EventFields>
                       {(child.command === EEvents.SAVE_WRITE || child.command === EEvents.SAVE_LOAD) && <Tabs size="small" items={[
                         { key: 'actions', label: t(child.command === EEvents.SAVE_WRITE ? 'events.save.onSave' : 'events.save.onLoad'), children: renderIfBranch(child, 'then', t(child.command === EEvents.SAVE_WRITE ? 'events.save.onSave' : 'events.save.onLoad'), childDepth) },
@@ -764,7 +779,13 @@ export default function CollapseEventManager(parameters: CollapseEventProps) {
                 />
               </SortableContext>
               <BranchDropZone id={`list:${script.id}:${branch}`} color={childColor} />
-              {allowAdd && <SelectNewEvent disabled={structureLocked} compact showFlowButton={false} pasteDestination={{ events: rootScripts, destination: { parentId: script.id, branch } }} onEventCreated={(event) => updateIfBranch(script.id, branch, current => [...current, event])} />}
+              {allowAdd && (
+                <div style={{ marginInlineEnd: firstBranchLevel ? undefined : token.paddingSM }}>
+                  <SelectNewEvent disabled={structureLocked} compact showFlowButton={false}
+                    pasteDestination={{ events: rootScripts, destination: { parentId: script.id, branch } }}
+                    onEventCreated={(event) => updateIfBranch(script.id, branch, current => [...current, event])} />
+                </div>
+              )}
             </Flex>
           ),
         }]}
@@ -885,7 +906,7 @@ export default function CollapseEventManager(parameters: CollapseEventProps) {
           />
         </SortableContext>}
         {!focusedId && <BranchDropZone id="list:root" color={token.colorBorder} />}
-        {addDestination && <SelectNewEvent
+        {sceneEventActive && addDestination && <SelectNewEvent
           compact hideTrigger showFlowButton={false} open
           onOpenChange={open => { if (!open) setAddDestination(null); }}
           isEventAllowed={isEventAllowedAtDestination}

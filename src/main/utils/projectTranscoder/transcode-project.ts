@@ -158,7 +158,7 @@ export async function transcodeProject(options: TranscodeOptions): Promise<Trans
       path.join(distribution, 'renderer', 'frontend', 'src', 'utils'),
       path.join(toolsRoot, '..', 'image-magick'), path.resolve(__dirname, '..', '..', '..', '..', 'bin', 'image-magick'), packageJsonPath,
       path.resolve(__dirname, '..', '..', '..', '..', 'src', 'renderer', 'frontend', 'src', 'img'),
-    ], { version: 5, images: imageBuild.signature, projectDir: projectId || path.resolve(projectDir), outputDir: path.resolve(outputDir), projectName, includeAssets, runtimeMode: options.runtimeMode, python: process.env.PYTHON },
+    ], { version: 5, images: imageBuild.signature, projectDir: projectId || path.resolve(projectDir), outputDir: path.resolve(outputDir), projectName, includeAssets, runtimeMode: options.runtimeMode, showStartupAnimation: options.showStartupAnimation !== false, python: process.env.PYTHON },
       path.join(outputDir, '.build-input-fingerprints.json'), projectId ? projectDir : undefined,
       earlyUsage ? location => imageBuild!.preparationInput(location) : undefined);
     const cachedPreparation = restoreBuildPreparation(outputDir, signature);
@@ -317,7 +317,9 @@ export async function transcodeProject(options: TranscodeOptions): Promise<Trans
     const runtimeResources = resourceFiles.map(file => toRuntimeResource(file.jsonContent)).filter((resource): resource is RuntimeResource => resource !== null);
     validateRuntimeReferences(runtimeResources);
     const selection = selectNativeRuntime(createRuntimeFeatureManifest(runtimeResources, options.runtimeMode));
-    templateBuilder.copyNativeRuntime(selection.manifest, selection.featureHeader);
+    const startupFlag = `#define GBA_STUDIO_SHOW_STARTUP_ANIMATION ${options.showStartupAnimation === false ? 0 : 1}`;
+    const featureHeader = selection.featureHeader.replace('#endif\n', `${startupFlag}\n#endif\n`);
+    templateBuilder.copyNativeRuntime(selection.manifest, featureHeader);
     resourceBuilder.transitionMasks = await prepareTransitionMasks(runtimeResources, transitionAssetDir, path.join(outputDir, 'src', 'transition_masks.cpp'), assetBuilder);
     if (resourceBuilder.transitionMasks.size === 0) {
       for (const extension of ['.o', '.d']) fs.rmSync(path.join(outputBuildDir, 'transition_masks' + extension), { force: true });

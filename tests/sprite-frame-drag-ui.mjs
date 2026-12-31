@@ -62,6 +62,15 @@ try {
  assert.deepEqual(await page.evaluate(()=>window.resources[0].playerAnimationStates[0].animations[0].canvasFrames.map(f=>f.id)),original,'cancel restores order');
  await first.dragTo(second);
  assert.deepEqual(await page.evaluate(()=>window.resources[0].playerAnimationStates[0].animations[0].canvasFrames.map(f=>f.id)),[...original].reverse());
+ const sheet = page.locator('[data-animation-canvas-preview]');
+ await expect(sheet).toBeVisible();
+ const initialSheetWidth = await sheet.evaluate(async image => { await image.decode(); return image.naturalWidth; });
+ const frameCards = page.locator('[data-canvas-frame-id]');
+ await frameCards.first().hover();
+ await frameCards.first().getByRole('button', { name: /^Clone / }).click();
+ await expect(frameCards).toHaveCount(3);
+ await expect(page.getByTestId('animation-graphic-sequence')).toHaveText(/^1 → 1 → [12]$/);
+ await expect.poll(() => sheet.evaluate(async image => { await image.decode(); return image.naturalWidth; })).toBe(initialSheetWidth);
  await page.getByRole('button',{name:'Add animation state',exact:true}).click();
  const state=await page.evaluate(()=>window.resources[0].playerAnimationStates.at(-1));
  assert.equal(state.name,'Default');
@@ -86,6 +95,20 @@ try {
  const allIds=all.flatMap(frame=>[frame.id,...frame.pieces.map(piece=>piece.id)]);
  assert.equal(new Set(allIds).size,allIds.length);
  for(const id of allIds) assert.match(id,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+ const preview = page.getByTestId('sprite-center-view');
+ const play = preview.getByRole('button', { name: 'play-square', exact: true });
+ const pause = preview.getByRole('button', { name: 'pause', exact: true });
+ const sidebar = page.getByTestId('sprite-sidebar');
+ await play.click();
+ await sidebar.getByText('State', { exact: true }).click();
+ await expect(pause).toBeVisible();
+ await expect(second.getByRole('button').first()).toHaveAttribute('aria-pressed', 'true');
+ await sidebar.getByText('Default', { exact: true }).click();
+ await expect(pause).toBeVisible();
+ await page.keyboard.press('Escape');
+ await expect(play).toBeVisible();
+ await sidebar.getByText('State', { exact: true }).click();
+ await expect(play).toBeVisible();
  await page.evaluate(()=>window.testContext.setSpriteResources(previous=>previous.map(resource=>resource.id==='sheet'?({...resource,
    playerAnimationStates:resource.playerAnimationStates.map((state,index)=>index===0?{...state,animations:state.animations.map(animation=>({...animation,frames:[0],canvasFrames:[]}))}:state),
  }):resource)));

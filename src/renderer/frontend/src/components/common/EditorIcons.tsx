@@ -5,11 +5,11 @@ import {
   CircleAlert, CircleCheck, CirclePlay, CircleX, CloudDownload, Copy, Crosshair, Download,
   Eye, EyeOff, FilePlus, FileText, Files, Folder, FolderOpen, GitBranch,
   Grid2X2, GripVertical, Headphones, House, Image, Inbox, Link, LoaderCircle,
-  MapPin, Maximize2, Mic, MicOff, Minimize2, PaintBucket, PanelsTopLeft, Pause,
+  MapPin, Maximize2, Mic, Minimize2, PaintBucket, PanelsTopLeft, Pause,
   Pencil, Plus, Redo2, RotateCw, Save, Scan, Scissors, Search,
   Settings, SkipBack, SkipForward, Square, SquarePlay, SquarePlus, Star, Table,
   Tag, Trash2, Triangle, TriangleAlert, Undo2, Unplug, Upload, UserRound,
-  UsersRound, Volume2, Wrench, X, Zap, ZoomIn, ZoomOut, type LucideIcon,
+  UsersRound, Volume2, VolumeX, Wrench, X, Zap, ZoomIn, ZoomOut, type LucideIcon,
 } from 'lucide-react';
 
 // Keep the span contract used by Ant Design controls, event headers and hit targets.
@@ -52,7 +52,7 @@ export const ArrowDownOutlined = /* @__PURE__ */ editorIcon(ArrowDown, 'arrow-do
 export const ArrowLeftOutlined = /* @__PURE__ */ editorIcon(ArrowLeft, 'arrow-left');
 export const ArrowRightOutlined = /* @__PURE__ */ editorIcon(ArrowRight, 'arrow-right');
 export const ArrowUpOutlined = /* @__PURE__ */ editorIcon(ArrowUp, 'arrow-up');
-export const AudioMutedOutlined = /* @__PURE__ */ editorIcon(MicOff, 'audio-muted');
+export const AudioMutedOutlined = /* @__PURE__ */ editorIcon(VolumeX, 'audio-muted');
 export const AudioOutlined = /* @__PURE__ */ editorIcon(Mic, 'audio');
 export const BgColorsOutlined = /* @__PURE__ */ editorIcon(PaintBucket, 'bg-colors');
 export const BookOutlined = /* @__PURE__ */ editorIcon(BookOpen, 'book');

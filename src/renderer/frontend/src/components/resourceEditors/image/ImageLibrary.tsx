@@ -1,43 +1,52 @@
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button, Dropdown, Empty, Input, theme, Tooltip, Typography } from 'antd';
-import { ChevronDown, ChevronRight, ImagePlus, Layers, Plus, Search, Upload, X } from 'lucide-react';
+import { Button, Dropdown, Empty, Input, Tooltip, Typography } from 'antd';
+import { ChevronDown, ChevronRight, ImagePlus, Layers, Plus, Upload, X } from 'lucide-react';
+import PanelSearchButton, { usePanelActionTooltip } from '@/components/common/PanelSearchButton';
 import { useI18n } from '@/i18n/I18n';
 import { fetchCachedProjectImages, projectImageUrl } from '@/utils/projectAssetCache';
 import {
   imageAssetFilename, imageAssetStem, type ImageAssetFolder, type ImageAssetIdentity,
 } from '../../../../../../shared/imageAssetIdentity';
-import { ImageContext, requestImage, useImageSession } from './ImageContext';
-import { isDirty, type Drawing } from './ImageSession';
+import { ImageContext, requestImage, useImageController, useImageSession } from './ImageContext';
+import { isDirty } from './ImageSession';
 import { IconButton, usePixelText } from './controls';
 import { imageFolders, imageLibraryFolders } from './presets';
 
 export function ImageLibraryActions({ folder = 'backgrounds' }: { folder?: ImageAssetFolder }) {
-  const p = usePixelText(), { token } = theme.useToken();
+  const p = usePixelText();
+  const headerActionTooltip = usePanelActionTooltip();
   return <>
-    <IconButton size="small" icon={Plus} label={p('new')} onClick={() => requestImage({ create: folder })} />
+    <Tooltip {...headerActionTooltip} title={p('new')}>
+      <Button type="text" size="small" aria-label={p('new')} icon={<Plus size="1em" aria-hidden />} onClick={() => requestImage({ create: folder })} />
+    </Tooltip>
     <Dropdown trigger={['click']} menu={{ items: [
       { key: 'raster', label: p('importRaster') },
       { key: 'gbaimage', label: p('layered') + ' (.gbaimage)' },
     ], onClick: ({ key }) => requestImage({ create: folder, import: key as 'raster' | 'gbaimage' }) }}>
-      <Tooltip title={p('import')} mouseEnterDelay={0.35} color={token.colorBorder}>
+      <Tooltip {...headerActionTooltip} title={p('import')}>
         <Button type="text" size="small" aria-label={p('import')} aria-haspopup="menu" icon={<Upload aria-hidden size="1em" />} />
       </Tooltip>
     </Dropdown>
   </>;
 }
 
-function DrawingRow({ item }: { item: Drawing }) {
-  const session = useImageSession();
+type Entry = ImageAssetIdentity & { url: string };
+
+function ImageRow({ id, entry }: { id: string; entry?: Entry }) {
+  const session = useImageController();
   const p = usePixelText();
-  const image = item.current;
-  if (!image) return null;
-  const source = session.thumbnails.get(item.id);
-  return <button type="button" className="pixel-library-row" aria-current={session.active && session.focus === item.id}
-    onClick={() => requestImage({ id: item.id })}>
-    {source ? <img className="pixel-checker" src={source} alt="" /> : <ImagePlus size={20} />}
-    <span>{imageAssetStem(image.filename)}</span>
-    {image.storage === 'gbaimage' && <Layers size={14} aria-label={p('layered')} />}
-    {isDirty(item) && <strong aria-label={p('pending')}>●</strong>}
+  const item = session.items.get(id);
+  const image = item?.current;
+  const filename = image?.filename ?? (entry && imageAssetFilename(entry));
+  if (!filename) return null;
+  const source = (image && session.thumbnails.get(id)) ?? entry?.url;
+  const layered = (image?.storage ?? entry?.sourceKind) === 'gbaimage';
+  return <button type="button" className="pixel-library-row" aria-current={session.active && session.focus === id}
+    onClick={() => requestImage({ id })}>
+    {source ? <img className="pixel-checker" src={source} alt="" loading={entry ? 'lazy' : undefined} /> : <ImagePlus size={20} />}
+    <span>{imageAssetStem(filename)}</span>
+    {layered && <Layers size={14} aria-label={p('layered')} />}
+    {item && isDirty(item) && <strong aria-label={p('pending')}>●</strong>}
   </button>;
 }
 
@@ -47,7 +56,7 @@ function PendingRows({ permanent }: { permanent: ReadonlySet<string> }) {
   if (!items.length) return null;
   return <div className="pixel-open">
     <Typography.Text type="secondary">{p('editing')}</Typography.Text>
-    {items.map(item => <DrawingRow key={item.id} item={item} />)}
+    {items.map(item => <ImageRow key={item.id} id={item.id} />)}
   </div>;
 }
 
@@ -64,8 +73,6 @@ function ImageIndicator({ id }: { id: string }) {
 export function ImageDirtyMark({ id }: { id: string }) {
   return useContext(ImageContext) ? <ImageIndicator id={id} /> : null;
 }
-
-type Entry = ImageAssetIdentity & { url: string };
 
 export function ImageLibrary() {
   const session = useImageSession(), p = usePixelText(), { t } = useI18n();
@@ -128,7 +135,7 @@ export function ImageLibrary() {
     <header className="pixel-library-actions">
       <Typography.Text strong ellipsis>{t('imageEditor.title').toUpperCase()}</Typography.Text>
       <ImageLibraryActions folder={session.focused?.current?.folder} />
-      <IconButton size="small" icon={Search} label={p('search')} active={searchOpen} onClick={() => {
+      <PanelSearchButton label={p('search')} open={searchOpen} onToggle={() => {
         if (searchOpen) filter('');
         setSearchOpen(!searchOpen);
       }} />
@@ -141,23 +148,14 @@ export function ImageLibrary() {
       {!!temporary.length && <>
         {header('editing', p('editing'), temporary.length)}
         {!collapsed.includes('editing') && temporary.map(item => <div className="pixel-temporary" key={item.id}>
-          <DrawingRow item={item} />
+          <ImageRow id={item.id} />
           <IconButton size="small" icon={X} label={p('removeTemporary')}
             onClick={() => { session.hiddenEntries.add(item.id); session.update(); }} />
         </div>)}
       </>}
       {groups.map(({ folder, rows }) => <section key={folder}>
         {header(folder, p('folder.' + folder), rows.length)}
-        {!collapsed.includes(folder) && rows.map(entry => {
-          const item = session.items.get(entry.id);
-          const name = imageAssetStem(imageAssetFilename(entry));
-          if (item?.current) return <DrawingRow key={entry.id} item={item} />;
-          return <button type="button" key={entry.id} className="pixel-library-row" onClick={() => requestImage({ id: entry.id })}>
-            <img loading="lazy" alt="" className="pixel-checker" src={entry.url} />
-            <span>{name}</span>
-            {entry.sourceKind === 'gbaimage' && <Layers size={14} aria-label={p('layered')} />}
-          </button>;
-        })}
+        {!collapsed.includes(folder) && rows.map(entry => <ImageRow key={entry.id} id={entry.id} entry={entry} />)}
       </section>)}
       {!temporary.length && !groups.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={p('noResults')} />}
     </div>

@@ -1,4 +1,5 @@
-import { LinkOutlined, SearchOutlined } from '@/components/common/EditorIcons';
+import { LinkOutlined } from '@/components/common/EditorIcons';
+import PanelSearchButton from '@/components/common/PanelSearchButton';
 import { App, Button, Empty, Flex, Input, Layout, Table, Tag, theme, Typography } from 'antd';
 import React, { useMemo, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
@@ -218,12 +219,12 @@ export default function DialogueReviewEditor({ onOpenScene }: { onOpenScene?: (s
   return (
     <DialogueEditorShell
       title={t('editor.dialogues')}
-      search={searchOpen && <Input allowClear prefix={<SearchOutlined />} value={search} placeholder={t('common.search')} onChange={event => setSearch(event.target.value)} />}
-      actions={<SearchOutlined style={{ padding: 4, borderRadius: token.borderRadius, backgroundColor: searchOpen ? token.colorPrimary : 'transparent', cursor: 'pointer' }} onClick={() => { setSearchOpen(previous => !previous); if (searchOpen) setSearch(''); }} />}
+      search={searchOpen && <Input allowClear value={search} placeholder={t('common.search')} onChange={event => setSearch(event.target.value)} />}
+      actions={<PanelSearchButton open={searchOpen} onToggle={() => { setSearchOpen(previous => !previous); if (searchOpen) setSearch(''); }} />}
     >
       <ResourceDropSurface onFiles={() => undefined} onText={createDialogueFromText} acceptFiles={false} hint={t('common.dropTextDialogue')}>
       {rows.length === 0 ? <Empty description={t('common.noItems')} /> : (
-        <Table rowKey={getRowKey} dataSource={rows} expandable={{ defaultExpandAllRows: true }} pagination={{ pageSize: 20 }} columns={[
+        <Table rowKey={getRowKey} dataSource={rows} expandable={{ defaultExpandAllRows: true }} pagination={{ defaultPageSize: 20 }} columns={[
           { title: t("dialogue.interface.ref"), key: 'ref', width: 56, onCell: subdialogueCell, render: (_value, row: DialogueRow) => <Button type="text" size="small" aria-label={t("dialogue.interface.openScene", { value0: String(row.scene) })} title={t("dialogue.interface.openScene", { value0: String(row.scene) })} icon={<LinkOutlined />} onClick={() => onOpenScene?.(row.sceneId)} /> },
           { title: t("dialogue.interface.scene"), dataIndex: 'scene', width: 180, onCell: subdialogueCell },
           { title: t("values.triggerName"), dataIndex: 'owner', width: 140, onCell: subdialogueCell },

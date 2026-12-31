@@ -22,6 +22,7 @@
 #include "bn_memory.h"
 #include "bn_rect_window.h"
 #include "bn_rect_window_boundaries_hbe_ptr.h"
+#include "bn_sprite_affine_mat_ptr.h"
 #include "bn_sprite_palette_item.h"
 #include "bn_sprite_palette_ptr.h"
 #include "bn_sprite_ptr.h"
@@ -163,20 +164,8 @@ namespace
     bool saved_sprite_window_blending;
     bool saved_sprite_window_visible;
 #if GBA_STUDIO_FEATURE_DIALOGUE
-    bn::fixed_rect saved_dialogue_boundaries;
-    bool saved_dialogue_blending;
-    bool saved_dialogue_visible;
-    bool dialogue_window_active;
-
-    void restore_dialogue_window()
-    {
-        if(!dialogue_window_active) return;
-        auto window = bn::rect_window::external();
-        window.set_boundaries(saved_dialogue_boundaries);
-        window.set_show_blending(saved_dialogue_blending);
-        window.set_visible(saved_dialogue_visible);
-        dialogue_window_active = false;
-    }
+    using SpotlightUiMask = bn::vector<bn::sprite_ptr, 128>;
+    SpotlightUiMask* spotlight_ui_mask;
 #endif
 
     constexpr int dither[4][4] = {
@@ -724,9 +713,12 @@ bool HbeManager::spotlight(int intensity, int center_x, int center_y, int radius
     if(!intensity) return true;
     auto inside = bn::rect_window::internal();
     auto outside = bn::window::outside();
+    auto sprite_window = bn::inside_window::sprites();
     saved_boundaries = inside.boundaries();
     saved_internal_blending = inside.show_blending();
     saved_external_blending = outside.show_blending();
+    saved_sprite_window_blending = sprite_window.show_blending();
+    saved_sprite_window_visible = sprite_window.visible();
     saved_fade_alpha = bn::blending::fade_alpha();
     saved_fade_color = bn::blending::fade_color();
     if(actor_id && *actor_id)
@@ -754,9 +746,6 @@ bool HbeManager::spotlight(int intensity, int center_x, int center_y, int radius
     }
     if(edge_softness)
     {
-        auto sprite_window = bn::inside_window::sprites();
-        saved_sprite_window_blending = sprite_window.show_blending();
-        saved_sprite_window_visible = sprite_window.visible();
         spotlight_softness = edge_softness;
         mask_left = 1000; // Force the first mask rasterization.
         const bool moving = !spotlight_actor.empty();
@@ -791,6 +780,7 @@ void HbeManager::set_spotlight_window_visible(bool visible, bool release_tiles)
 {
 #if defined(__arm__) || defined(__thumb__)
     if(spotlight_effect) spotlight_effect->set_visible(visible);
+    if(!visible) clear_spotlight_ui_mask();
 #if GBA_STUDIO_FEATURE_TRANSITION_MASK
     if(!visible && release_tiles && !spotlight_mask.empty())
     {
@@ -823,9 +813,7 @@ void HbeManager::suspend_spotlight_for_fade()
 {
 #if defined(__arm__) || defined(__thumb__)
     if(!spotlight_effect || spotlight_suspended) return;
-#if GBA_STUDIO_FEATURE_DIALOGUE
-    restore_dialogue_window();
-#endif
+    clear_spotlight_ui_mask();
     spotlight_suspended = true;
     bn::rect_window::internal().set_show_blending(true);
     if(spotlight_softness) bn::inside_window::sprites().set_show_blending(true);
@@ -914,27 +902,74 @@ void HbeManager::update_spotlight()
 #endif
 }
 
+void HbeManager::clear_spotlight_ui_mask()
+{
+#if (defined(__arm__) || defined(__thumb__)) && GBA_STUDIO_FEATURE_DIALOGUE
+    if(spotlight_ui_mask && !spotlight_ui_mask->empty())
+    {
+        spotlight_ui_mask->clear();
+        if(!spotlight_softness)
+        {
+            auto window = bn::inside_window::sprites();
+            window.set_visible(saved_sprite_window_visible);
+            window.set_show_blending(saved_sprite_window_blending);
+        }
+    }
+#endif
+}
+
 void HbeManager::update_spotlight_dialogue()
 {
 #if (defined(__arm__) || defined(__thumb__)) && GBA_STUDIO_FEATURE_DIALOGUE
-    if(!spotlight_effect || spotlight_suspended) return;
-    const auto bounds = DialogueManager::instance().spotlight_exclusion_bounds();
-    if(!bounds)
+    if(!spotlight_effect || !spotlight_effect->visible() || spotlight_suspended) return;
+    const auto& dialogue = DialogueManager::instance();
+    const auto dialogue_sprites = dialogue.spotlight_dialogue_sprites();
+    const auto ui_sprites = dialogue.spotlight_ui_sprites();
+    if(dialogue_sprites.empty() && ui_sprites.empty()) return;
+    if(!spotlight_ui_mask)
     {
-        restore_dialogue_window();
-        return;
+        auto* allocation = bn::memory::ewram_alloc(sizeof(SpotlightUiMask));
+        if(!allocation) return;
+        spotlight_ui_mask = new (allocation) SpotlightUiMask;
     }
-    auto window = bn::rect_window::external();
-    if(!dialogue_window_active)
+    // Mask sprites share the rendered tiles and palette. Color index zero
+    // remains transparent in OBJ-window mode, so padding cannot cut holes.
+    const auto add_masks = [](bn::span<const bn::sprite_ptr> sprites) {
+        for(const auto& sprite : sprites)
+        {
+            if(!sprite.visible()) continue;
+            if(spotlight_ui_mask->full()) return false;
+            auto mask = bn::sprite_ptr::create_optional(sprite.position(), sprite.shape_size(), sprite.tiles(), sprite.palette());
+            if(!mask) return false;
+            if(sprite.affine_mat())
+            {
+                mask->set_affine_mat(sprite.affine_mat());
+                mask->set_double_size_mode(sprite.double_size_mode());
+            }
+            else
+            {
+                mask->set_horizontal_flip(sprite.horizontal_flip());
+                mask->set_vertical_flip(sprite.vertical_flip());
+            }
+            mask->set_mosaic_enabled(sprite.mosaic_enabled());
+            mask->set_bg_priority(bn::sprites::min_bg_priority());
+            mask->set_z_order(bn::sprites::min_z_order());
+            mask->set_window_enabled(true);
+            spotlight_ui_mask->push_back(bn::move(*mask));
+        }
+        return true;
+    };
+    // Scene UI must remain above the spotlight even when a choice menu has
+    // already used most of the available sprite slots for its text and frame.
+    // Add it first, then spend only the remaining capacity on dialogue/menu.
+    add_masks(ui_sprites);
+    add_masks(dialogue_sprites);
+    if(!spotlight_ui_mask->empty())
     {
-        saved_dialogue_boundaries = window.boundaries();
-        saved_dialogue_blending = window.show_blending();
-        saved_dialogue_visible = window.visible();
+        auto window = bn::inside_window::sprites();
         window.set_show_blending(false);
         window.set_visible(true);
-        dialogue_window_active = true;
     }
-    window.set_boundaries(*bounds);
 #endif
 }
 
@@ -951,7 +986,12 @@ void HbeManager::disable_spotlight()
         released_spotlight_blocks = 0;
 #endif
 #if GBA_STUDIO_FEATURE_DIALOGUE
-        restore_dialogue_window();
+        if(spotlight_ui_mask)
+        {
+            spotlight_ui_mask->~SpotlightUiMask();
+            bn::memory::ewram_free(spotlight_ui_mask);
+            spotlight_ui_mask = nullptr;
+        }
 #endif
         if(spotlight_softness)
         {
@@ -960,10 +1000,10 @@ void HbeManager::disable_spotlight()
             spotlight_mask.clear();
             spotlight_softness = 0;
             visible_mask_blocks = 0;
-            auto sprite_window = bn::inside_window::sprites();
-            sprite_window.set_show_blending(saved_sprite_window_blending);
-            sprite_window.set_visible(saved_sprite_window_visible);
         }
+        auto sprite_window = bn::inside_window::sprites();
+        sprite_window.set_show_blending(saved_sprite_window_blending);
+        sprite_window.set_visible(saved_sprite_window_visible);
         spotlight_effect.reset();
         auto inside = bn::rect_window::internal();
         inside.set_boundaries(saved_boundaries);

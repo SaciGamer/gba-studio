@@ -53,7 +53,7 @@ try {
 #include <string>
 #include <cassert>
 namespace bn { template<int N> using string = std::string; }
-struct Sprite { int x=0,y=0; bool flipped=false; void set_horizontal_flip(bool flip){flipped=flip;} void set_z_order(int){} void set_position(int a,int b){x=a;y=b;} };
+struct Sprite { int x=0,y=0; bool flipped=false; int bg_priority=2; void set_horizontal_flip(bool flip){flipped=flip;} void set_bg_priority(int priority){bg_priority=priority;} void set_z_order(int){} void set_position(int a,int b){x=a;y=b;} };
 struct Shape { int width() const { return 16; } int height() const { return 16; } };
 struct Item { Shape shape_size() const { return {}; } };
 ${fs.readFileSync('tools/butano/template/include/runtime_name.h', 'utf8')}
@@ -96,6 +96,7 @@ int main(){
  GraphicsManager gm;
  assert(gm.show_emote("__PLAYER__", {nullptr, "happy"}));
  auto& state=gm.emote_animations[0]; assert(state.sprite->y==8);
+ assert(state.sprite->bg_priority==0);
  assert(gm.show_emote("__PLAYER__", {nullptr, "happy", 30})); assert(state.sprite->y==-10);
  gm.player_world_y=120; gm.update_emote_animations(); assert(state.sprite->y==9);
  for(int i=1;i<8;i++)gm.update_emote_animations(); assert(state.sprite->y==2);

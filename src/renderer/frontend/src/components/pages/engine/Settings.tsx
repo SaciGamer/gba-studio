@@ -6,8 +6,8 @@ import PointerSlider from '../../PointerSlider';
 import { loadPaletteLibrary } from '../../resourceEditors/paletteLibrary';
 import { WarningField } from '../../WarningIndicator';
 import React, { useEffect, useRef, useState } from 'react';
-import { Dropdown, Layout, Menu, Switch, Radio, Select, Typography, Button, Space, Input, message, Divider, Row, Col, Tooltip, Flex } from 'antd';
-import { LoadingOutlined, PictureOutlined } from '@/components/common/EditorIcons';
+import { Dropdown, Empty, Layout, Menu, Switch, Radio, Select, Typography, Button, Space, Input, message, Divider, Row, Col, Tooltip, Flex } from 'antd';
+import { LoadingOutlined, PictureOutlined, SearchOutlined } from '@/components/common/EditorIcons';
 import useAppContexts from '@/providers/contexts/AppContexts';
 import { AntdToken } from '../../common/AntDToken';
 import { getPaletteIndexZeroColor, loadPaletteTransparentImage } from '@/utils/paletteTransparency';
@@ -226,20 +226,26 @@ const Settings: React.FC = () => {
     return () => { mounted = false; };
   }, [commonFontImages, fontImages]);
   const sectionAttention = getSettingsSectionAttention(settings, palettes.palettes.length ? palettes.palettes : loadPaletteLibrary());
-  const menuItems = [
-    { key: 'project-options', label: t('settings.projectOptions') },
-    { key: 'auto-tiles', label: t('tiles.viewAutoTiles') },
-    { key: 'color-options', label: t("settings.interface.colorOptions") },
-    { key: 'controls', label: t("controls.title") },
-    { key: 'ui-elements', label: t("settings.interface.uiElements") },
-    { key: 'demo', label: t('settings.demoConfiguration') },
-  ].map(item => ({ ...item, label: <WarningField overlay warning={Boolean(sectionAttention[item.key])} message={t('events.hierarchyWarning')} style={{ paddingRight: 12 }}>{item.label}</WarningField> }));
-
-  const matchesContent = (label: string, description: string) => {
-    const normalized = contentFilter.trim().toLowerCase();
-    if (!normalized) return true;
-    return label.toLowerCase().includes(normalized) || description.toLowerCase().includes(normalized);
-  };
+  const sections = [
+    { key: 'project-options', label: t('settings.projectOptions'), searchText: [t('settings.projectTitle'), t('settings.author'), t('settings.cartridgeCover'), t('settings.webCartridgeIntro')] },
+    { key: 'auto-tiles', label: t('tiles.viewAutoTiles'), searchText: [t('tiles.projectAutoTileDescription')] },
+    { key: 'color-options', label: t('settings.interface.colorOptions'), searchText: [
+      t('settings.interface.paletteOptions'), t('settings.interface.fadeOptions'), t('backgroundColor.options'),
+      t('settings.interface.chooseAnAvailablePaletteForEachOf'), t('settings.interface.chooseTheColorUsedByTheFade'), t('backgroundColor.help'),
+    ] },
+    { key: 'controls', label: t('controls.title'), searchText: [t('settings.interface.controlsHelp')] },
+    { key: 'ui-elements', label: t('settings.interface.uiElements'), searchText: [t('settings.interface.fonts'), t('settings.interface.uiHelp')] },
+    { key: 'demo', label: t('settings.demoConfiguration'), searchText: [t('settings.interface.demoSearch')] },
+  ];
+  const query = contentFilter.trim().toLowerCase();
+  const visibleSections = sections.filter(({ label, searchText }) => [label, ...searchText].join(' ').toLowerCase().includes(query));
+  const noMatchingSections = visibleSections.length === 0;
+  const visibleSectionKeys = new Set(visibleSections.map(section => section.key));
+  const menuItems = visibleSections.map(({ key, label }) => ({
+    key,
+    style: { paddingInlineEnd: 8 },
+    label: <WarningField overlay warning={Boolean(sectionAttention[key])} message={t('events.hierarchyWarning')}>{label}</WarningField>,
+  }));
 
   const uiImageOptions = uiImages.map(image => ({
     value: image.id,
@@ -434,18 +440,21 @@ const Settings: React.FC = () => {
     <Layout hasSider >
       <Sider style={{ ...siderStyle, backgroundColor: token.colorBgLayout }}>
         <Content style={{ borderRadius: token.borderRadius, overflowY: 'auto', maxHeight: 'calc(100vh - 96px)', boxShadow: token.boxShadow }}>
-          <Tooltip title={t("settings.interface.filterSettingsBySectionNameOrDescription")}>
-          <Input.Search
-            placeholder={t("settings.interface.filterContent")}
-            allowClear
-            value={contentFilter}
-            onChange={(e) => setContentFilter(e.target.value)}
-            onSearch={(value) => setContentFilter(value)}
-            style={{ backgroundColor: token.colorBgElevated, padding: 6 }}
-          />
-          </Tooltip>
+          <div style={{ backgroundColor: token.colorBgElevated, padding: 6 }}>
+            <Tooltip title={t("settings.interface.filterSettingsBySectionNameOrDescription")}>
+              <Input
+                placeholder={t("settings.interface.filterContent")}
+                aria-label={t("settings.interface.filterContent")}
+                prefix={<SearchOutlined aria-hidden="true" />}
+                allowClear
+                value={contentFilter}
+                onChange={event => setContentFilter(event.target.value)}
+              />
+            </Tooltip>
+          </div>
           <Menu
             mode="inline"
+            inlineIndent={8}
             selectable={false}
             onClick={handleMenuClick}
             items={menuItems}
@@ -454,9 +463,14 @@ const Settings: React.FC = () => {
         </Content>
       </Sider>
 
-      <Content ref={contentScrollRef} style={{ ...contentStyle, scrollbarColor: token.colorBgMask + ' transparent', }}>
-        <Content style={{ position: 'sticky' }}>
-          {matchesContent(t('settings.projectOptions'), `${t('settings.projectTitle')} ${t('settings.author')} ${t('settings.cartridgeCover')} ${t('settings.webCartridgeIntro')}`) && (
+      <Content ref={contentScrollRef} style={{ ...contentStyle, paddingBottom: noMatchingSections ? contentStyle.paddingTop : undefined, scrollbarColor: token.colorBgMask + ' transparent' }}>
+        <Content style={{ position: 'sticky', height: noMatchingSections ? '100%' : undefined }}>
+          {noMatchingSections && (
+            <Content style={{ height: '50%', display: 'grid', placeItems: 'center', padding: 16, borderRadius: token.borderRadius, background: token.colorBgElevated, boxShadow: token.boxShadow }}>
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('common.noItems')} />
+            </Content>
+          )}
+          {visibleSectionKeys.has('project-options') && (
             <Content ref={projectOptionsRef} style={{ padding: 16, borderRadius: token.borderRadius, background: token.colorBgElevated, boxShadow: token.boxShadow, marginBottom: 16 }}>
               <Title level={4}>{t('settings.projectOptions')}</Title>
               <Paragraph>{t('settings.projectOptionsDescription')}</Paragraph>
@@ -499,7 +513,7 @@ const Settings: React.FC = () => {
               </Row>
             </Content>
           )}
-          {matchesContent(t('tiles.viewAutoTiles'), t('tiles.projectAutoTileDescription')) && (
+          {visibleSectionKeys.has('auto-tiles') && (
             <Content ref={autoTilesRef} style={{ padding: 16, borderRadius: token.borderRadius, background: token.colorBgElevated, boxShadow: token.boxShadow, marginBottom: 16 }}>
               <Title level={4}>{t('tiles.viewAutoTiles')}</Title>
               <Paragraph>{t('tiles.projectAutoTileDescription')}</Paragraph>
@@ -524,7 +538,7 @@ const Settings: React.FC = () => {
               />
             </Content>
           )}
-          {matchesContent([t('settings.interface.colorOptions'), t('settings.interface.paletteOptions'), t('settings.interface.fadeOptions'), t('backgroundColor.options')].join(' '), [t('settings.interface.chooseAnAvailablePaletteForEachOf'), t('settings.interface.chooseTheColorUsedByTheFade'), t('backgroundColor.help')].join(' ')) && <Content ref={colorOptionsRef} style={{ padding: 16, borderRadius: token.borderRadius, background: token.colorBgElevated, boxShadow: token.boxShadow, marginBottom: 16 }}>
+          {visibleSectionKeys.has('color-options') && <Content ref={colorOptionsRef} style={{ padding: 16, borderRadius: token.borderRadius, background: token.colorBgElevated, boxShadow: token.boxShadow, marginBottom: 16 }}>
             <Title level={4}>{t("settings.interface.colorOptions")}</Title>
             <Row gutter={[32, 24]}>
             <Col xs={24} lg={8}>
@@ -576,7 +590,7 @@ const Settings: React.FC = () => {
             </Col>
             </Row>
           </Content>}
-          {matchesContent(t('controls.title'), t('settings.interface.controlsHelp')) && (
+          {visibleSectionKeys.has('controls') && (
             <Content ref={controlsRef} style={{ padding: 16, borderRadius: token.borderRadius, background: token.colorBgElevated, boxShadow: token.boxShadow, marginBottom: 16 }}>
               <Title level={4}>{t("controls.title")}</Title>
               <Paragraph>{t("settings.interface.settingOfTheValuesButtonsToMap")}</Paragraph>
@@ -590,7 +604,7 @@ const Settings: React.FC = () => {
               </Flex>
             </Content>
           )}
-          {matchesContent(t('settings.interface.uiElements') + ' ' + t('settings.interface.fonts'), t('settings.interface.uiHelp')) && (
+          {visibleSectionKeys.has('ui-elements') && (
             <Content ref={uiElementsRef} style={{ padding: 16, borderRadius: token.borderRadius, background: token.colorBgElevated, boxShadow: token.boxShadow, marginBottom: 16 }}>
               <Title level={4}>{t("settings.interface.uiElements")}</Title>
               <Title level={5}>UI</Title>
@@ -624,7 +638,7 @@ const Settings: React.FC = () => {
               </Flex>
             </Content>
           )}
-          {matchesContent(t('settings.demoConfiguration'), t('settings.interface.demoSearch')) && (
+          {visibleSectionKeys.has('demo') && (
             <Content ref={demoRef} style={{ padding: 16, borderRadius: token.borderRadius, background: token.colorBgElevated, boxShadow: token.boxShadow, marginBottom: 16 }}>
               <Title level={4}>{t('settings.demoConfiguration')}</Title>
               <Paragraph>{t("settings.interface.configureDisplayAndAudioDefaultsForThe")}</Paragraph>
@@ -657,6 +671,8 @@ const Settings: React.FC = () => {
                   <Tooltip title={t('settings.demoMonitorCPUHint')}><Switch checked={settings?.demoShowCPU === true} onChange={value => markUnsaved({ demoShowCPU: value })} /></Tooltip>
                   <Typography.Text>{t("settings.interface.showMenu")}</Typography.Text>
                   <Tooltip title={t("settings.interface.showEmulatorControlsInThePreview")}><Switch checked={(settings && settings.demoShowMenu) || false} onChange={(v) => markUnsaved({ demoShowMenu: v })} /></Tooltip>
+                  <Typography.Text>{t('settings.interface.showStartup')}</Typography.Text>
+                  <Tooltip title={t('settings.interface.showStartupAnimationInThePreview')}><Switch aria-label={t('settings.interface.showStartup')} checked={settings?.demoShowStartup !== false} onChange={value => markUnsaved({ demoShowStartup: value })} /></Tooltip>
                   {/* <Content style={{ paddingLeft: 10 }}>Show Right Click to License: </Content>
                     <Switch checked={(settings && settings.demoShowLicense) || false} onChange={(v) => markUnsaved({ demoShowLicense: v })} /> */}
                 </Flex>

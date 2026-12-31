@@ -345,6 +345,13 @@ if (process.argv.includes('--tile-palettes')) {
  const sprite=files.find(file=>file.jsonContent._resourceType==='sprite').jsonContent;
  sprite.playerAnimationStates[0].animations[0].canvasFrames[0].pieces[0].paletteSlot=0;
 }
+const repeatedFrames = process.argv.includes('--repeated-sprite-frames');
+if (repeatedFrames) {
+ const sprite = files.find(file => file.jsonContent._resourceType === 'sprite').jsonContent;
+ const frames = sprite.playerAnimationStates[0].animations[0].canvasFrames;
+ frames.push({ ...structuredClone(frames[0]), id: crypto.randomUUID() });
+ frames.push({ ...structuredClone(frames[2]), id: crypto.randomUUID() });
+}
 await assetBuilder.copyAssets(assets,files,{preserveStructure:false});
 if(dialogueScenario) {
  await assetBuilder.prepareUiDefaults([path.join(root,'src/renderer/frontend/src/img')]);
@@ -354,6 +361,10 @@ if(dialogueScenario) {
 const derived=await assetBuilder.materializeTileLayerEdits(files);
 const preparedSprite=files.find(file=>file.jsonContent._resourceType==='sprite').jsonContent.__spriteCanvas;
 const preparedFrameCount=(preparedSprite.width/preparedSprite.frameWidth)*(preparedSprite.height/preparedSprite.frameHeight);
+if (repeatedFrames) {
+ assert.equal(preparedFrameCount, 3);
+ assert.deepEqual(preparedSprite.animations[0].frames, [0, 1, 2, 0, 2]);
+}
 if(layerScenario)assert.equal(derived.length,3,'Each edited layer must produce its own prepared background');
 for(const resource of derived)files.push({resourceName:'derived',resourceType:'gbasres',headerContent:Buffer.alloc(0),jsonContent:resource});
 if(process.argv.includes('--painted-map'))assert.equal(derived.length,1,'Painted layer must become a real background');

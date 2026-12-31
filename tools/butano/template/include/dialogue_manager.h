@@ -3,10 +3,9 @@
 
 #include "bn_string.h"
 #include "bn_sprite_ptr.h"
-#include "bn_regular_bg_ptr.h"
 #include "bn_vector.h"
 #include "bn_array.h"
-#include "bn_fixed_rect.h"
+#include "bn_span.h"
 #include "resource_types.h"
 #include "sprite_animation_timing.h"
 #include "menu_layout.h"
@@ -133,9 +132,9 @@ class DialogueManager {
 #endif
     bn::vector<bn::sprite_ptr, 256> rendered_sprites;
     int dialogue_sprite_count = 0;
-    // Wrapped text offsets are stored in EWRAM; avoid placing 32 strings of
-    // 256 bytes (over 8 KiB) on the GBA stack every render.
-    bn::optional<bn::regular_bg_ptr> rendered_frame_bg;
+    int dialogue_frame_sprite_count = 0;
+    int16_t cached_dialogue_reveal_count = -1;
+    int16_t cached_portrait_frame = -1;
 
     void load_page();
     void clear_rendered();
@@ -188,7 +187,17 @@ public:
 #endif
     bool is_choice_visible() const { return choice_visible; }
     void render();
-    [[nodiscard]] bn::optional<bn::fixed_rect> spotlight_exclusion_bounds() const;
+    void sync_screen_fade();
+    [[nodiscard]] bn::span<const bn::sprite_ptr> spotlight_dialogue_sprites() const {
+        return { rendered_sprites.data(), rendered_sprites.size() };
+    }
+    [[nodiscard]] bn::span<const bn::sprite_ptr> spotlight_ui_sprites() const {
+#if GBA_STUDIO_FEATURE_UI
+        return { ui_rendered_sprites.data(), ui_rendered_sprites.size() };
+#else
+        return {};
+#endif
+    }
 };
 
 #endif

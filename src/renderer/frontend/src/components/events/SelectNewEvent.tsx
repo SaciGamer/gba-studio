@@ -541,9 +541,8 @@ const SelectNewEvent: React.FC<ISelectEventProps> = ({ disabled = false, tabInde
         <Flex gap="small" style={{ width: '100%' }}>
           <Button
             disabled={disabled}
-            type={compact ? 'text' : 'default'}
             icon={<PlusSquareOutlined style={{fontSize: 20}}/>}
-            style={{ flex: 1, ...(compact && !disabled ? { backgroundColor: '#6b6b6b', color: '#fff' } : {}) }}
+            style={{ flex: 1 }}
             onClick={() => { setSearchTerm(''); setOpen(true); }}
           >
             {t('events.picker.add')}

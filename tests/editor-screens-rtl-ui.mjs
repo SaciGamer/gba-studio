@@ -52,6 +52,8 @@ window.electronAPI.imageEditor = {
 function MusicSidebarFixture(){const workspace=useMusicEditorWorkspace();React.useEffect(()=>{workspace.setAssets([{id:'music-fixture',name:'fixture.xm',url:location.origin+'/fixture.xm',extension:'xm',musicRole:'project'}]);workspace.setSelectedAssetId('music-fixture');workspace.setEditorInfo({title:'Fixture',artist:'',format:'XM',capabilities:{maxInstruments:4},channels:2,patterns:1,instruments:2,tempo:125,speed:6,speedEditable:true,selectedChannel:0,selectedPattern:0,patternName:'',patternRows:64,patternMinimumRows:1,patternEvents:0,patternNameEditable:false,patternLengthEditable:false,patternOrderEditable:false,selectedInstrument:1,scratch:false,canonicalProject:true,channelMuteStates:[false,false],channelMuted:false,channelVolume:64,channelPan:0,instrumentCategories:{'1':'Duty','2':'Wave'}})},[]);return <LeftPanel musicEditorMode/>;}
 function Views({view,rect}){const{t,language}=useI18n();window.uiText=t;const direction=getLanguageDirection(language);
 if(view==='image-editor')return <div dir={direction}><ImageFixture/></div>;
+if(view==='sound-library')return <div dir={direction} style={{height:850}}><AssetLibraryEditor kind="sounds"/></div>;
+if(view==='palettes')return <div dir={direction} style={{height:850}}><AssetLibraryEditor kind="palettes"/></div>;
 if(view==='world')return <div dir={direction} style={{position:'absolute',left:rect.left+(direction==='rtl'?90:0),top:rect.top,width:rect.width,height:rect.height}}><GameWorld resetPanelSize={()=>{}} setShowFloatButton={()=>{}} showFloatButton={true}/></div>;
 return <div dir={direction} style={{height:850,width:'100%',minWidth:0}}>{view==='settings'?<Settings/>:view==='defaults'?<div style={{width:400,marginInlineStart:24}}><Defaults controllerView={()=>{}}/></div>:view==='sprites'?<SpriteEditor/>:view==='tile-animation'?<TileAnimationEditor scene={{...initialScene,tileAnimations:[{id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',layerId:0,targetTileIndex:0,frameTileIndices:[0,1],durationFrames:8,loop:true,initialFrame:0,collapsed:true}]}} layerId={0} onChange={()=>{}}/>:view==='dialogue'?<DialogueReviewEditor/>:view==='sound'?<SfxGenerator onSaved={()=>{}}/>:view==='events'?<CollapseEventManager scripts={initialScene.script}/>:view==='left-panel'?<div style={{paddingLeft:400}}><LeftPanel/></div>:view==='music-panel'?<MusicEditorWorkspaceProvider><MusicSidebarFixture/></MusicEditorWorkspaceProvider>:<AssetLibraryEditor kind={view==='background'?'images':'music'}/>}</div>;}
 function Harness(){const[language,setLanguage]=useState('en_US'),[view,setView]=useState('settings'),[rect,setRect]=useState({left:170,top:70,width:700,height:520});const[dark,setDark]=useState(false);window.setDark=setDark;window.setLanguage=setLanguage;window.setView=setView;window.setRect=setRect;
@@ -72,6 +74,11 @@ const pilotOnly = process.argv.includes('--left-panel');
 const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1400, height: 1050 } });
+  const checkHeaderTooltip = async (button, label) => {
+    await button.hover();
+    await expect(page.locator('.ant-tooltip-placement-top:visible, .ant-tooltip-placement-bottom:visible')
+      .getByRole('tooltip').filter({hasText:label})).toBeVisible();
+  };
   const errors = []; page.on('pageerror', error => errors.push(error.stack ?? error.message));
   await page.route('https://gba-editor.test/**', route => route.fulfill({ contentType: 'text/html', body: '<meta charset="utf-8"><style>body{margin:0}</style><div id="root"></div>' }));
   await page.goto('https://gba-editor.test/');
@@ -95,6 +102,35 @@ try {
   assert.equal(await page.evaluate(() => window.context.project.webCartridgeIntro), false);
   const near = (a,b,message) => assert.ok(Math.abs(a-b) <= 1.5, `${message}: ${a} vs ${b}`);
   const grid = page.getByTestId('settings-palette-slots'), holder = page.getByTestId('settings-palette-alignment');
+  const settingsSidebar = page.getByRole('complementary');
+  const settingsFilterLabel = await page.evaluate(() => window.uiText('settings.interface.filterContent'));
+  const settingsFilter = settingsSidebar.getByRole('textbox', { name: settingsFilterLabel });
+  const settingsSections = settingsSidebar.getByRole('menuitem');
+  await expect(settingsSections).toHaveCount(6);
+  const searchField = settingsSidebar.locator('.ant-input-affix-wrapper').filter({ has: page.getByRole('textbox', { name: settingsFilterLabel }) });
+  const [sidebarBox, searchBox] = await Promise.all([searchField.locator('..').boundingBox(), searchField.boundingBox()]);
+  near(searchBox.x - sidebarBox.x, 6, 'Settings search left inset');
+  near(sidebarBox.x + sidebarBox.width - searchBox.x - searchBox.width, 6, 'Settings search right inset');
+  const backgroundOptions = await page.evaluate(() => window.uiText('backgroundColor.options'));
+  await settingsFilter.fill(backgroundOptions);
+  await expect(settingsSections).toHaveCount(1);
+  await expect(grid).toBeVisible();
+  await settingsFilter.fill('no matching settings section');
+  await expect(settingsSections).toHaveCount(0);
+  await expect(grid).toHaveCount(0);
+  const noSettings = await page.evaluate(() => window.uiText('common.noItems'));
+  const emptySettings = page.locator('main > .ant-empty').filter({ hasText: noSettings });
+  await expect(emptySettings.getByText(noSettings, { exact: true })).toBeVisible();
+  await expect(emptySettings.locator('svg')).toBeVisible();
+  const [panelBox, contentBox] = await Promise.all([
+    emptySettings.locator('..').boundingBox(),
+    emptySettings.locator('../../..').boundingBox(),
+  ]);
+  near(panelBox.y - contentBox.y, 20, 'Settings empty panel top inset');
+  near(panelBox.height, (contentBox.height - 40) / 2, 'Settings empty panel half height');
+  await settingsFilter.clear();
+  await expect(settingsSections).toHaveCount(6);
+  await expect(emptySettings).toHaveCount(0);
   await expect(grid).toBeVisible();
   let gridBox=await grid.boundingBox(), holderBox=await holder.boundingBox();
   near(gridBox.x,holderBox.x,'English palette grid starts on the left');
@@ -168,14 +204,56 @@ try {
     await page.waitForTimeout(250);
     assert.deepEqual(errors,[],`${view} screen must mount cleanly`);
     if (view === 'sprites') {
+      const spriteSearch = page.getByTestId('sprite-sidebar').getByRole('button', {name:await page.evaluate(() => window.uiText('common.search')), exact:true});
+      await spriteSearch.press('Enter');
+      await expect(spriteSearch).toHaveAttribute('aria-pressed', 'true');
+      await spriteSearch.press('Space');
+      await expect(spriteSearch).toHaveAttribute('aria-pressed', 'false');
       await expect(page.getByRole('listitem').filter({hasText:'SpriteOnly-'})).toHaveCount(3);
       const layered = page.getByRole('listitem').filter({hasText:'Layered'});
       await expect(layered.locator('.ant-tag')).toHaveText('.gbaimage');
       await expect(layered).not.toContainText('.bmp');
       await page.getByRole('listitem').filter({hasText:'FixtureSprite.png'}).click();
+      const addState = page.getByRole('button', {name:await page.evaluate(() => window.uiText('sprites.addState')), exact:true});
+      const stateSearch = page.getByRole('button', {name:await page.evaluate(() => window.uiText('sprites.searchStates')), exact:true});
+      await expect(addState).toHaveClass(/ant-btn-sm/);
+      await checkHeaderTooltip(addState, await addState.getAttribute('aria-label'));
+      await stateSearch.press('Enter');
+      await expect(stateSearch).toHaveAttribute('aria-pressed', 'true');
+      await stateSearch.press('Space');
+      await expect(stateSearch).toHaveAttribute('aria-pressed', 'false');
+      const center = page.getByTestId('sprite-center-view');
+      const centerButton = async key => center.getByRole('button', {name:await page.evaluate(key => window.uiText(key), key), exact:true});
+      for (const key of ['sprites.previousFrame', 'sprites.nextFrame', 'sprites.interface.zoomInTiles', 'sprites.interface.autoGenerateAnimationFrames']) {
+        await expect(await centerButton(key)).toHaveClass(/ant-btn-text/);
+      }
+      const buttonGap = async (first, second) => {
+        const buttons = await Promise.all([centerButton(first), centerButton(second)]);
+        const [left, right] = (await Promise.all(buttons.map(button => button.boundingBox()))).sort((a, b) => a.x - b.x);
+        return right.x - left.x - left.width;
+      };
+      const tilesGap = await buttonGap('sprites.interface.recenterTiles', 'sprites.interface.zoomOutTiles');
+      near(await buttonGap('sprites.previousFrame', 'topbar.play'), tilesGap, 'Preview playback button gap matches Tiles');
+      near(await buttonGap('sprites.nextFrame', 'sprites.clipboard.copy'), tilesGap, 'Preview clipboard group gap matches Tiles');
+      const grid = await centerButton('sprites.toggleGrid');
+      const gridPressed = await grid.getAttribute('aria-pressed');
+      await grid.press('Space');
+      await expect(grid).toHaveAttribute('aria-pressed', gridPressed === 'true' ? 'false' : 'true');
+      await grid.press('Space');
+      const resetZoom = await centerButton('sprites.interface.resetTilesZoomTo100');
+      await (await centerButton('sprites.interface.zoomInTiles')).click();
+      await expect(resetZoom).not.toHaveText('100%');
+      await resetZoom.press('Enter');
+      await expect(resetZoom).toHaveText('100%');
       for (const key of ['sprites.animation.static', 'sprites.animation.hover']) {
         const name = await page.evaluate(key => window.uiText(key),key);
-        await expect(page.getByRole('treeitem',{name,exact:true})).toBeVisible();
+        const animationRow = page.getByRole('treeitem', {name, exact:true});
+        await expect(animationRow).toBeVisible();
+        await expect(animationRow.getByRole('button')).toHaveCount(0);
+        if (key === 'sprites.animation.hover') {
+          await animationRow.locator('.ant-tree-node-content-wrapper').click({position:{x:4, y:10}});
+          await expect(animationRow).toHaveClass(/ant-tree-treenode-selected/);
+        }
       }
     }
     if (view === 'background') {
@@ -212,6 +290,18 @@ try {
       }
     }
     if(view==='dialogue'){
+      await page.evaluate(() => window.context.setScenes(scenes => scenes.map((scene, index) => index === 0 ? {
+        ...scene,
+        script: [...scene.script, ...Array.from({ length: 55 }, (_, dialogueIndex) => ({
+          id: crypto.randomUUID(), version: 1, command: 'EVENT_DISPLAY_DIALOGUE',
+          args: { text: 'Dialogue ' + (dialogueIndex + 1) },
+        }))],
+      } : scene)));
+      const dialogues = page.locator('.ant-table-row-level-0');
+      await expect(dialogues).toHaveCount(20);
+      await page.locator('.ant-pagination-options .ant-select-selector').click();
+      await page.locator('.ant-select-item-option-content').filter({ hasText: /^10\b/ }).click();
+      await expect(dialogues).toHaveCount(10);
       assert.ok((await page.locator('textarea').evaluateAll(nodes=>nodes.map(node=>node.value))).includes('Authored dialogue stays unchanged'));
       await expect(page.getByText('عند التهيئة',{exact:true}).first()).toBeVisible();
     }
@@ -232,8 +322,8 @@ try {
   const scriptHeader = headers.nth(2);
   const scriptSearch = scriptHeader.locator('button').last();
   await expect(scriptSearch.locator('svg.lucide-search')).toBeVisible();
-  await navigation.locator('svg.lucide-search').first().hover();
-  await expect(page.locator('.ant-tooltip-placement-left:visible')).toBeVisible();
+  await scriptSearch.hover();
+  await expect(page.locator('.ant-tooltip-placement-top:visible')).toBeVisible();
   if ((await scriptHeader.getAttribute('aria-expanded')) === 'false') {
     await scriptHeader.locator('.ant-collapse-header-text').click();
   }
@@ -247,6 +337,25 @@ try {
   await expect(scriptHeader.locator(`svg.lucide-chevron-${expandedBeforeSearch === 'true' ? 'left' : 'down'}`)).toBeVisible();
   for (const [language, dark] of [['ar_SA', false], ['en_US', false], ['ar_SA', true], ['en_US', true]]) {
     await page.evaluate(([language, dark]) => { window.setLanguage(language); window.setDark(dark); }, [language, dark]);
+    for (const header of await headers.all()) {
+      const tooltipColors = [];
+      const actions = await header.locator('button').all();
+      const buttonBounds = await Promise.all(actions.map(action => action.boundingBox()));
+      const buttonTop = Math.min(...buttonBounds.map(({y}) => y));
+      const buttonBottom = Math.max(...buttonBounds.map(({y, height}) => y + height));
+      for (const action of actions) {
+        const label = await action.getAttribute('aria-label');
+        await action.hover();
+        const tooltip = page.locator('.ant-tooltip-placement-top:visible, .ant-tooltip-placement-bottom:visible')
+          .getByRole('tooltip').filter({hasText:label});
+        await expect(tooltip).toBeVisible();
+        const { y, height } = await tooltip.boundingBox();
+        assert.ok(y + height <= buttonTop || y >= buttonBottom,
+          'The tooltip must stay above or below both header buttons');
+        tooltipColors.push(await tooltip.evaluate(node => getComputedStyle(node).backgroundColor));
+      }
+      assert.equal(tooltipColors[0], tooltipColors[1], 'Add and search tooltips must use the same color');
+    }
     for (const width of [320, 180]) {
       await navigation.evaluate((node, width) => { node.style.width = width + 'px'; }, width);
       const centers = await headers.evaluateAll(nodes => nodes.map(node => {
@@ -277,6 +386,36 @@ try {
   await expect(page.getByText(await page.evaluate(()=>window.uiText('music.interface.channels2')),{exact:true})).toBeVisible();
   await expect(page.getByText(await page.evaluate(()=>window.uiText('music.interface.instruments')),{exact:true})).toBeVisible();
   await expect(page.getByText(await page.evaluate(()=>window.uiText('music.instruments.instrumentNumber',{number:'01'}),{exact:true})).first()).toBeVisible();
+  const instrumentsName = await page.evaluate(() => window.uiText('music.interface.instruments'));
+  const instrumentHeader = page.getByRole('button', {name:instrumentsName, exact:true}).locator('..');
+  const instrumentButtons = instrumentHeader.locator('button');
+  await expect(instrumentButtons).toHaveCount(4);
+  const instrumentBounds = await instrumentButtons.evaluateAll(buttons => buttons.map(button => {
+    const { y, width, height } = button.getBoundingClientRect();
+    return { y, width, height };
+  }));
+  for (const bounds of instrumentBounds) assert.deepEqual(bounds, instrumentBounds[0]);
+  const addInstrumentName = await page.evaluate(() => window.uiText('music.instruments.add'));
+  const addInstrument = instrumentHeader.getByRole('button', {name:addInstrumentName, exact:true});
+  await checkHeaderTooltip(addInstrument, addInstrumentName);
+  await addInstrument.click();
+  await expect(page.getByRole('menuitem').first()).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.evaluate(() => window.setView('sound-library'));
+  const soundLibrary = page.locator('[data-asset-kind="sounds"] aside').first();
+  const addSoundName = await page.evaluate(() => window.uiText('sfx.generate'));
+  const addSound = soundLibrary.getByRole('button', {name:addSoundName, exact:true});
+  const soundSearch = soundLibrary.getByRole('button', {name:await page.evaluate(() => window.uiText('common.search')), exact:true});
+  await expect(addSound.locator('svg.lucide-plus')).toBeVisible();
+  const [addBounds, searchBounds] = await Promise.all([addSound.boundingBox(), soundSearch.boundingBox()]);
+  assert.equal(addBounds.width, searchBounds.width);
+  assert.equal(addBounds.height, searchBounds.height);
+  await checkHeaderTooltip(addSound, addSoundName);
+
+  await page.evaluate(() => window.setView('palettes'));
+  const paletteCreateName = await page.evaluate(() => window.uiText('music.interface.create16ColorPalette'));
+  await checkHeaderTooltip(page.getByRole('button', {name:paletteCreateName, exact:true}), paletteCreateName);
 
   await page.evaluate(()=>window.setView('events'));
   await page.waitForTimeout(300);
@@ -296,6 +435,12 @@ try {
   const opener = page.locator('#open-pixels');
   await opener.click();
   const pixels = page.locator('[data-pixel-workspace]');
+  const imageSearch = pixels.getByRole('button', {name:await page.evaluate(() => window.uiText('pixelImage.search')), exact:true});
+  await checkHeaderTooltip(imageSearch, await imageSearch.getAttribute('aria-label'));
+  await imageSearch.press('Enter');
+  await expect(imageSearch).toHaveAttribute('aria-pressed', 'true');
+  await imageSearch.press('Space');
+  await expect(imageSearch).toHaveAttribute('aria-pressed', 'false');
   const rail = pixels.locator('.pixel-rail');
   const canvas = pixels.locator('[data-pixel-canvas]');
   const preview = pixels.locator('.pixel-pinned canvas');

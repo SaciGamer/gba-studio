@@ -330,6 +330,7 @@ const App: React.FC = () => {
                 <Route path="/launcher" element={<Launcher />} />
                 <Route path="/engine" element={<Engine />} />
                 <Route path="/splash" element={<SplashScreen />} />
+                <Route path="/project-loading" element={<SplashScreen loadingProject />} />
                 <Route path="/emulator" element={<Emulator />} />
                 <Route path="/runtime-monitor" element={<RuntimeMonitor />} />
                 <Route path="/about" element={<About />} />

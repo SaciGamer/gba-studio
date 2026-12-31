@@ -4,7 +4,7 @@
     "homepage":  "https://github.com/SaciGamer/gba-studio",
     "productName":  "GBA Studio",
     "description":  "Project for creating and compiling GBA",
-    "version":  "0.6.0",
+    "version":  "0.7.0",
     "license":  "GPL-3.0 license",
     "private":  true,
     "type":  "module",

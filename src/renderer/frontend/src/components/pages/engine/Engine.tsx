@@ -7,12 +7,13 @@ import { applyImageAssetRename } from '../../../../../../shared/imageAssetIdenti
 import { hasDeletedProjectEntries, pruneDeletedProjectEntries } from '../../../../../../shared/projectCollectionEntries';
 import { usePanelResizeHandlers } from '@/utils/panelResize';
 import { normalizeSceneResource } from '../../../../../../shared/sceneResource';
+import { PROJECT_OPEN_STAGE } from '../../../../../../shared/projectOpenProgress';
 import { resolveScenePrefabInstances } from '../../../../../../shared/prefabInstances';
 import { cacheWorkspaceLayout, loadWorkspaceLayout, workspaceLayoutKey } from '@/utils/workspaceLayout';
 import useBackgroundCompatibilityValidation from '@/utils/useBackgroundCompatibilityValidation';
 import { reconcileBackgroundFiles } from '@/utils/reconcileBackgroundFiles';
 import { v4 as uuidv4 } from 'uuid';
-import { App as AntDApp, Flex, FloatButton, Layout, Spin, Splitter, Typography, notification } from 'antd';
+import { App as AntDApp, Flex, FloatButton, Layout, Splitter, Typography, notification } from 'antd';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { sceneSearchAfterSelection } from '../../../utils/sceneSearch';
 
@@ -39,12 +40,12 @@ import { ISpriteSettings } from '@/providers/contexts/interfaces/ISpriteElement'
 import { ISettingUtils } from '@/providers/contexts/interfaces/ISettingUtils';
 import { createEmptyPrefabs, normalizePrefabs } from '@/providers/contexts/interfaces/IPrefabElement';
 import { migrateBlob47Parts } from '@/utils/blobAutoTile';
-import { LayoutOutlined } from '@/components/common/EditorIcons';
 import ErrorBoundary from 'antd/es/alert/ErrorBoundary';
 import { useLocation } from 'react-router-dom';
 import { AntdToken } from '../../common/AntDToken';
 import { IUserSettings } from '@/providers/contexts/interfaces/IUserSettings';
 import Settings from './Settings';
+import ProjectTours from './ProjectTours';
 import { Header } from 'antd/es/layout/layout';
 import AssetLibraryEditor from '../../resourceEditors/AssetLibraryEditor';
 import DialogueReviewEditor from '../../resourceEditors/DialogueReviewEditor';
@@ -65,6 +66,8 @@ import { useI18n } from '@/i18n/I18n';
 import { MusicEditorWorkspaceProvider, useMusicEditorWorkspace } from '../../resourceEditors/MusicEditorWorkspace';
 
 const { Content } = Layout;
+
+const SceneInspector = React.memo(RightPanel);
 
 const baseLayoutStyle = { 
   flex: 1,
@@ -149,6 +152,11 @@ const Engine: React.FC = () => {
 
   const layoutProjectIdentity = settingUtils.projectId || layoutProjectPath;
   const layoutProjectKey = workspaceLayoutKey(layoutProjectIdentity);
+  const editorReady = !loading && readyLayoutProject === layoutProjectKey;
+
+  useEffect(() => {
+    if (editorReady) window.electronAPI?.send?.('project-editor-ready', null);
+  }, [editorReady]);
 
   useEffect(() => window.electronAPI.subscribe?.('image-asset-renamed', (_event: unknown, detail: any) => {
     if (!detail?.asset || typeof detail.oldFilename !== 'string') return;
@@ -514,6 +522,7 @@ collisionSide: 'solid',
           if (loadGeneration === loadGenerationRef.current) setLoading(false);
           return;
         }
+        window.electronAPI.send('project-editor-progress', PROJECT_OPEN_STAGE.projectDataLoaded);
 
         const categorized = file.reduce((acc, obj) => {
           const rawObject = JSON.parse(obj);
@@ -672,6 +681,7 @@ collisionSide: 'solid',
         await visualPreload;
         if (loadGeneration !== loadGenerationRef.current) return;
 
+        window.electronAPI.send('project-editor-progress', PROJECT_OPEN_STAGE.visualsPreloaded);
         setLoading(false);
 
       } catch (error) {
@@ -737,7 +747,7 @@ collisionSide: 'solid',
 
   useEffect(() => {
     if (!window.electronAPI?.on) return;
-    const playPreview = () => window.electronAPI.send('run-live', null);
+    const playPreview = () => window.electronAPI.send('run-live', settingsRef.current);
     const buildGame = () => {
       setBuilding(true);
       window.electronAPI.send('compile-project', null);
@@ -747,7 +757,9 @@ collisionSide: 'solid',
       exportDialogInProgress = true;
       try {
         const result = await window.electronAPI.exportBuildAs();
-        if (!result?.success && !result?.cancelled) {
+        if (result?.success) {
+          notification.success({ message: result.filePath, placement: 'topRight' });
+        } else if (!result?.cancelled) {
           const description = result?.message || 'Não foi possível exportar o projeto Butano. Faça um Build antes de exportar.';
           notification.error({
             message: 'Exportação não realizada',
@@ -764,7 +776,9 @@ collisionSide: 'solid',
       exportDialogInProgress = true;
       try {
         const result = await window.electronAPI.exportExecutable();
-        if (!result?.success && !result?.cancelled) {
+        if (result?.success) {
+          notification.success({ message: result.filePath, placement: 'topRight' });
+        } else if (!result?.cancelled) {
           const description = result?.message || 'Não foi possível exportar o executável. Faça um Build antes de exportar.';
           notification.error({
             message: 'Exportação não realizada',
@@ -807,7 +821,7 @@ collisionSide: 'solid',
       window.electronAPI.removeListener('game-export-butano', exportButano);
       window.electronAPI.removeListener('game-export-executable', exportExecutable);
     };
-  }, [setBuilding]);
+  }, [setBuilding, settingsRef]);
 
   // Pega informações do projeto aberto para salvar
   useEffect(() => {
@@ -1073,24 +1087,31 @@ collisionSide: 'solid',
   //   };
   // }, []);
 
-  if (loading || readyLayoutProject !== layoutProjectKey) {
-    return (
-      <Layout style={{
-        width: '100vw',
-        height: '100vh',
-      }}>
-        <Spin fullscreen size="large" percent={50} tip="Carregando projeto..." indicator={<LayoutOutlined spin />} />
-      </Layout>
-    )
-  }
+  if (!editorReady) return null;
 
+  const beginnerScene = project?.createdFromBlank
+    ? scenes.find(scene => !scene._deleted && scene.id === elementSelected?.id) ?? scenes.find(scene => !scene._deleted)
+    : undefined;
   return (
     <ErrorBoundary>
       <AntDApp>
-        <Layout >
+        <Layout data-testid="project-editor">
           <Header style={{ height: 42, padding: 0, background: token.colorBgContainer }}>
             <TopBar contenView={contentView} setContentView={setContentView} />
           </Header>
+          <ProjectTours key={layoutProjectKey} projectId={project?.id} createdFromBlank={project?.createdFromBlank}
+            hasScene={scenes.some(scene => !scene._deleted)}
+            hasStartingScene={scenes.some(scene => !scene._deleted && scene.id === settings.startSceneId)}
+            placingScene={settingUtils.activeButton === 'add' && settingUtils.activeSubButton === 'Scene'}
+            setStartingScene={beginnerScene ? () => {
+              // The project stores player coordinates in 16-pixel tiles.
+              setSettings(previous => ({
+                ...previous, startSceneId: beginnerScene.id,
+                startX: beginnerScene.width / 32, startY: beginnerScene.height / 32, _saved: false,
+              }));
+              openDialogueScene(beginnerScene.id);
+              setSettingUtils(previous => ({ ...previous, activeButton: 'select', activeSubButton: '' }));
+            } : undefined} />
           <Content>
             {contentView == 1 && (
               <Layout style={ baseLayoutStyle }>
@@ -1152,7 +1173,7 @@ collisionSide: 'solid',
 
                   {/* PAINEL DIREITO */}
                   <Splitter.Panel defaultSize="35%" min={365} size={panelSizes[2]} style={{ minWidth: 365, flexShrink: 0, overflow: 'hidden' }} >
-                    <RightPanelScroll><RightPanel controllerView={setContentView} /></RightPanelScroll>
+                    <RightPanelScroll><SceneInspector controllerView={setContentView} /></RightPanelScroll>
                   </Splitter.Panel>
                 </Splitter>
               </Layout>

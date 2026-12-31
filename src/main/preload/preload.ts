@@ -83,6 +83,7 @@ const electronAPI = {
   createProjectPath: (projectPath: any, template?: string) => ipcRenderer.invoke('create-project-path', projectPath, template),
   checkProjectFile: (projectPath: any) => ipcRenderer.invoke('check-project-file', projectPath),
   loadPreferences: loadSharedPreferences,
+  dismissOnboardingTour: (kind: 'engine' | 'beginner', projectId?: string): Promise<void> => ipcRenderer.invoke('dismiss-onboarding-tour', kind, projectId),
   setEmulatorPreferences: (values: { emulatorPauseWhenHidden: boolean }) => ipcRenderer.invoke('set-emulator-preferences', values),
   setGameWorldPreferences: (values: { panInertia: boolean; movementMode: 'free' | 'grid'; sceneObjectSnapSize?: 8 | 16; recenterEnabled?: boolean; recenterScenes?: boolean; recenterActors?: boolean; recenterTriggers?: boolean }) => ipcRenderer.invoke('set-game-world-preferences', values),
   removePreferences: (key: any, value: any) => ipcRenderer.invoke('removePreferences', key, value),

@@ -19,6 +19,7 @@ public:
                    bool legacy = false, int edge_softness = 0, const char* actor_id = nullptr,
                    int dead_zone_width = 0, int dead_zone_height = 0);
     void update_spotlight();
+    void clear_spotlight_ui_mask();
     void update_spotlight_dialogue();
     void suspend_spotlight_for_fade();
     void set_spotlight_window_visible(bool visible, bool release_tiles = false);

@@ -63,18 +63,36 @@ async function openTilesetEditor() {
   }
   engine.setDefaultTimeout(5_000);
 
-  await expect(engine.locator('.ant-spin-fullscreen')).toHaveCount(0, { timeout: 15_000 });
+  await expect(engine.getByTestId('project-editor')).toBeVisible({ timeout: 15_000 });
 
   const topDownSceneCanvas = engine.locator('canvas[data-scene-id="738ec3e3-374f-44a8-8bda-8a027cce1d08"]');
   const scene = engine.locator('.game-element').filter({ has: topDownSceneCanvas });
   await expect(scene).toHaveCount(1, { timeout: 15_000 });
   await expect(topDownSceneCanvas).toBeVisible();
-  await scene.evaluate(element => element.click());
+  await scene.evaluate(element => {
+    const panel = document.querySelector('[data-testid="right-panel-scroll"]');
+    window.__sceneInspectorLoadingSeen = false;
+    const observer = new MutationObserver(() => {
+      if (!panel.querySelector('[data-testid="scene-events-loading"]')) return;
+      window.__sceneInspectorLoadingSeen = true;
+      observer.disconnect();
+    });
+    observer.observe(panel, { subtree: true, childList: true });
+    element.click();
+  });
+  await expect(topDownSceneCanvas).toHaveAttribute('data-selected', 'true');
+  const inspector = engine.getByTestId('right-panel-scroll');
+  await expect(inspector.getByRole('tab', { name: /On Init/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(inspector.getByRole('button', { name: /\bAdd Event$/ })).toBeVisible();
+  expect(await engine.evaluate(() => window.__sceneInspectorLoadingSeen)).toBe(true);
   await scene.hover();
   const editTilesButton = engine.locator('button[aria-label="Edit tiles"]');
   await expect(editTilesButton).toBeVisible();
   await editTilesButton.dispatchEvent('click');
   await expect(topDownSceneCanvas).toHaveAttribute('data-tile-editing', 'true');
+  await expect(engine.getByTestId('game-world-viewport').locator('.react-transform-component').first())
+    .toHaveCSS('will-change', 'auto');
+  await expect(topDownSceneCanvas).toHaveCSS('image-rendering', 'pixelated');
   await engine.keyboard.press('3');
   const tilesTool = engine.locator('button[aria-label="Tiles (l)"]');
   await expect(tilesTool).toHaveCount(1);

@@ -207,7 +207,7 @@ export class AssetBuilder {
     const toolSignature = assetConverterSignature('asset-conversion-v2', this.getMagickPath());
     const projectScope = readProjectIdentity(path.dirname(sourceAssetDir)) || path.resolve(sourceAssetDir);
     const assetCache = new DiskAssetCache(this.buildDir, '.asset-copy-cache.json', projectScope, toolSignature);
-    const spriteCache = new DiskAssetCache(this.buildDir, '.generated-graphics-cache.json', projectScope, toolSignature + ':sprite-canvas-v3');
+    const spriteCache = new DiskAssetCache(this.buildDir, '.generated-graphics-cache.json', projectScope, toolSignature + ':sprite-canvas-v4');
     const spriteSources: Array<{ folder: string; filename: string; path: string }> = [];
     const animatedImages = new Set(resourceFiles.map(file => animatedImageSource(file.jsonContent))
       .filter(asset => asset !== undefined).map(asset => `${asset.folder}/${asset.symbol}`));
